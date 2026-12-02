@@ -53,7 +53,7 @@ public class UpdateVerifier {
             String actualHash = computeSha256(file);
             return actualHash.equalsIgnoreCase(expectedSha256.trim());
         } catch (Exception e) {
-            System.err.println("[UpdateVerifier] Verification failed with exception: " + e.getMessage());
+            System.err.println("[UpdateVerifier] Could not verify the update file: " + e.getClass().getSimpleName());
             return false;
         }
     }

@@ -53,7 +53,9 @@ test('does not assign work to a worker that failed before its first task', { tim
   };
   try {
     const pool = new WorkerPool(1);
-    worker.onerror(new Error('Worker failed to load'));
+    const event = new Event('error', { cancelable: true });
+    worker.onerror(event);
+    assert.equal(event.defaultPrevented, true);
     await assert.rejects(pool.runTask('first', {}), /No processing workers/);
     pool.terminate();
   } finally {
@@ -61,13 +63,14 @@ test('does not assign work to a worker that failed before its first task', { tim
   }
 });
 
-test('rejects pending tasks if a crashed worker cannot be replaced', { timeout: 2000 }, async () => {
+test('reports a worker crash without exposing raw errors and rejects pending tasks if replacement fails', { timeout: 2000 }, async t => {
   const previousWorker = globalThis.Worker;
+  const consoleError = t.mock.method(console, 'error', () => {});
   let worker;
   let created = false;
   globalThis.Worker = class {
     constructor() {
-      if (created) throw new Error('Worker creation failed');
+      if (created) throw new Error('Private worker module path');
       created = true;
       worker = this;
     }
@@ -78,9 +81,13 @@ test('rejects pending tasks if a crashed worker cannot be replaced', { timeout: 
   try {
     const pool = new WorkerPool(1);
     const results = Promise.allSettled([pool.runTask('first', {}), pool.runTask('second', {})]);
-    worker.onerror(new Error('Worker crashed'));
+    const event = Object.assign(new Event('error', { cancelable: true }), { message: 'Private file details' });
+    worker.onerror(event);
+    assert.equal(event.defaultPrevented, true);
     const settled = await results;
     assert.deepEqual(settled.map(result => result.status), ['rejected', 'rejected']);
+    assert.equal(settled[0].reason.message, 'The metadata worker failed while processing this file.');
+    assert.deepEqual(consoleError.mock.calls.map(call => call.arguments), [['Could not replace the failed metadata worker.']]);
     await assert.rejects(pool.runTask('third', {}), /No processing workers/);
     pool.terminate();
   } finally {
@@ -100,7 +107,7 @@ test('continues processing after a task cannot be sent', { timeout: 2000 }, asyn
 
   try {
     const pool = new WorkerPool(1);
-    await assert.rejects(pool.runTask('invalid', {}), /Cannot send task/);
+    await assert.rejects(pool.runTask('invalid', {}), /Could not send the task to the metadata worker/);
     assert.equal(await pool.runTask('valid', {}), 'processed');
     pool.terminate();
   } finally {

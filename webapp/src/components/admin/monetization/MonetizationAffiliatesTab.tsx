@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import type {
   AffiliateProvider,
   AffiliateLink,
@@ -14,7 +14,6 @@ import {
   Trash2,
   ToggleLeft,
   ToggleRight,
-  Sparkles,
   ExternalLink,
   Save,
   X,
@@ -64,8 +63,8 @@ export default function MonetizationAffiliatesTab({
     try {
       const token = await auth?.currentUser?.getIdToken();
       if (!token) throw new Error("Sign in as an administrator to extract product details.");
-      const res = await apiClient.get("/api/extract-metadata", {
-        params: { url }, headers: { Authorization: `Bearer ${token}` }
+      const res = await apiClient.post("/api/extract-metadata", { url }, {
+        headers: { Authorization: `Bearer ${token}` }
       });
       const data = res.data;
       if (data.success) {
@@ -265,7 +264,6 @@ export default function MonetizationAffiliatesTab({
                   <div className="space-y-1.5 flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-700 dark:text-amber-300 flex items-center gap-1">
-                        <Sparkles className="w-2.5 h-2.5" />
                         {link.tag || "Deal"}
                       </span>
                       <span className="text-xs text-zinc-600 dark:text-zinc-400 font-medium">
@@ -351,8 +349,8 @@ export default function MonetizationAffiliatesTab({
 
       {/* ─── Modal: Edit / New Affiliate Link ─── */}
       {editingLink && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-xl bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 animate-in fade-in">
+          <div className="w-full max-w-xl bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-md space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <div>
                 <h3 className="text-base font-bold text-white">Configure Affiliate Deal</h3>
@@ -415,8 +413,7 @@ export default function MonetizationAffiliatesTab({
                   <p className="text-[11px] text-red-400 mt-1">{extractError}</p>
                 )}
                 <div className="flex items-center gap-1.5 text-[11px] text-emerald-400">
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>Auto-Adjusted: Automatically cycles across all placements (Home, Sidebars & Banners).</span>
+                  <span>Rotates across the home page, sidebars, and banners.</span>
                 </div>
               </div>
 
@@ -585,8 +582,8 @@ export default function MonetizationAffiliatesTab({
 
       {/* ─── Modal: Edit / New Provider ─── */}
       {editingProvider && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 animate-in fade-in">
+          <div className="w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-md space-y-4">
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <h3 className="text-base font-bold text-white">Add Affiliate Network</h3>
               <button onClick={() => setEditingProvider(null)} className="text-zinc-500 hover:text-white">
@@ -652,8 +649,8 @@ export default function MonetizationAffiliatesTab({
 
       {/* ─── Modal: Quick Preview Link ─── */}
       {previewLink && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-lg bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 animate-in fade-in">
+          <div className="w-full max-w-lg bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-md space-y-4">
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <h3 className="text-sm font-bold text-white">Preview: {previewLink.title}</h3>
               <button onClick={() => setPreviewLink(null)} className="text-zinc-500 hover:text-white">
@@ -664,7 +661,6 @@ export default function MonetizationAffiliatesTab({
             <div className="p-4 bg-zinc-900/50 border border-dashed border-zinc-800 rounded-xl space-y-3">
               <div className="flex items-center gap-1.5">
                 <span className="text-[9px] font-bold uppercase tracking-wider text-amber-400 bg-amber-950/40 border border-amber-800/60 px-1.5 py-0.5 rounded flex items-center gap-1">
-                  <Sparkles className="w-2.5 h-2.5" />
                   {previewLink.tag || "Featured"}
                 </span>
                 <span className="text-[8px] uppercase tracking-wider text-zinc-500 bg-zinc-900 px-1.5 py-0.5 rounded">
@@ -672,14 +668,9 @@ export default function MonetizationAffiliatesTab({
                 </span>
               </div>
 
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-lg shrink-0">
-                  🎁
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold text-white">{previewLink.title}</h4>
-                  <p className="text-[11px] text-zinc-400 mt-0.5">{previewLink.description}</p>
-                </div>
+              <div>
+                <h4 className="text-xs font-bold text-white">{previewLink.title}</h4>
+                <p className="text-[11px] text-zinc-400 mt-0.5">{previewLink.description}</p>
               </div>
 
               <div className="pt-2">

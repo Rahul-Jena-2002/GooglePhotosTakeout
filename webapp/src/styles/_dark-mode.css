@@ -1,11 +1,9 @@
-/* --- Pure Dark Mode Styling (#000000 Pure Pitch Black) --- */
+/* Dark-mode compatibility overrides */
 html.dark, 
 html.dark body {
-  background-color: #000000 !important;
+  background-color: hsl(var(--background)) !important;
   color: #f4f4f5 !important;
-  --background: 0 0% 0%;
   --foreground: 0 0% 98%;
-  --card: 240 10% 3.9%;
   --card-foreground: 0 0% 98%;
   --border: 240 3.7% 15.9%;
 }
@@ -15,18 +13,17 @@ html.dark .bg-zinc-950,
 html.dark .bg-\[\#0A0A0A\],
 html.dark .bg-background,
 html.dark #mobile-menu {
-  background-color: #000000 !important;
+  background-color: hsl(var(--background)) !important;
 }
 
-/* Card surfaces in Pure Dark Mode */
+/* Raised card surfaces */
 html.dark .glass-card,
-html.dark .compare-card,
 html.dark .bg-zinc-900,
 html.dark .bg-zinc-950\/45,
 html.dark .bg-zinc-950\/50,
 html.dark .bg-zinc-950\/60,
 html.dark .bg-zinc-950\/40 {
-  background-color: #09090b !important;
+  background-color: hsl(var(--card)) !important;
   border-color: #27272a !important;
 }
 
@@ -38,7 +35,7 @@ html.dark .border-zinc-900 {
   border-color: #27272a !important;
 }
 
-/* Text readability in Pure Dark Mode */
+/* Dark-mode text readability */
 html.dark .text-zinc-400,
 html.dark .text-zinc-500,
 html.dark .text-zinc-550,

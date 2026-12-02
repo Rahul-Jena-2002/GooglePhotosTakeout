@@ -45,17 +45,8 @@ export const detectAndStoreCountry = async () => {
       // Ignore cdn-cgi trace failure
     }
 
-    if (!countryCode) {
-      try {
-        const res = await fetch("https://freeipapi.com/api/json");
-        if (res.ok) {
-          const data = await res.json();
-          countryCode = data.countryCode || "";
-        }
-      } catch {
-        // Fall back to timeZone / language detection
-      }
-    }
+    // Skip third-party IP geolocation (freeipapi.com) for data minimization;
+    // fall back to local timezone / browser language below if /cdn-cgi/trace is unavailable.
   }
 
   if (!countryCode) {

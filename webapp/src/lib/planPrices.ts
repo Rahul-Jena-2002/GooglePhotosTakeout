@@ -79,7 +79,7 @@ export const REGION_PRICING_CONFIGS: Record<string, RegionPricingConfig> = {
 };
 
 // Helper utility to safely format currency
-export const formatPrice = (symbol: string, val: number, currency: string): string => {
+export const formatPrice = (symbol: string, val: number, _currency: string): string => {
   return `${symbol}${val.toFixed(2)}`;
 };
 

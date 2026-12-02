@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -14,6 +16,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @DisplayName("TimestampRestorer Metadata & Timestamp Application Tests")
 public class TimestampRestorerTest {
+
+    @Test
+    void boundsSidecarReadsByUtf8BytesAndLeavesMediaUntouchedOnFailure(@TempDir Path tempDir) throws IOException {
+        var json = tempDir.resolve("photo.jpg.json");
+        var media = Files.createFile(tempDir.resolve("photo.jpg"));
+        String metadata = "{\"title\":\"Café\",\"photoTakenTime\":{\"timestamp\":1623751200}}";
+        int padding = TakeoutSidecar.MAX_BYTES - metadata.getBytes(StandardCharsets.UTF_8).length;
+        Files.writeString(json, metadata + " ".repeat(padding));
+        var restorer = new TimestampRestorer();
+        assertEquals(Instant.ofEpochSecond(1623751200), restorer.parseInstantFromJson(json.toFile(), Optional.empty()));
+
+        Files.writeString(json, " ", StandardOpenOption.APPEND);
+        var originalTime = Files.getLastModifiedTime(media);
+        assertTrue(restorer.parseJsonTimestamp(json.toFile(), Optional.empty()).isEmpty());
+        assertThrows(IOException.class, () -> restorer.restoreFromJson(media.toFile(), json.toFile(), Optional.empty()));
+        assertEquals(originalTime, Files.getLastModifiedTime(media));
+    }
 
     @Test
     void missingOrUnreadableSidecarDateIsAvailableToFallback(@TempDir Path tempDir) throws IOException {

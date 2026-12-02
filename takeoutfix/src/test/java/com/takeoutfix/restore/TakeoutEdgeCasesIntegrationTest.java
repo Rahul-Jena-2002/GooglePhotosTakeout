@@ -1,188 +1,122 @@
 package com.takeoutfix.restore;
 
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
-
+import com.takeoutfix.restore.infrastructure.ExtractionService;
+import com.takeoutfix.restore.infrastructure.FileOperationService;
+import com.takeoutfix.restore.infrastructure.MediaScanner;
 import com.takeoutfix.restore.infrastructure.MetadataMatcher;
-import com.takeoutfix.restore.infrastructure.MetadataInjector;
 import com.takeoutfix.restore.infrastructure.NativeExifToolEngine;
+import com.takeoutfix.restore.infrastructure.TimestampRestorer;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
+import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.util.*;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-public class TakeoutEdgeCasesIntegrationTest {
-
-    private static final File TEST_CORPUS = new File("G:\\projectssss\\Google Takeout\\TAKEOUT_EDGE_CASES_TEST_SUITE");
-    private static MetadataMatcher matcher;
-    private static MetadataInjector injector;
-    private static NativeExifToolEngine exifTool;
-
-    @BeforeAll
-    public static void setUp() {
-        matcher = new MetadataMatcher();
-        exifTool = new NativeExifToolEngine();
-        injector = new MetadataInjector(exifTool);
-    }
+class TakeoutEdgeCasesIntegrationTest {
+    private static final DateTimeFormatter EXIF_DATE =
+            DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.ROOT).withZone(ZoneOffset.UTC);
 
     @Test
-    public void testAllEdgeCasesMatchingAndInjection() throws Exception {
-        assumeTrue(TEST_CORPUS.isDirectory(), "Takeout edge-case test corpus is unavailable");
+    void restoresCorpusAndVerifiesEmbeddedDates(@TempDir Path output) throws Exception {
+        String corpusPath = System.getProperty("takeoutfix.test.corpus", "");
+        assumeTrue(!corpusPath.isBlank(), "Set takeoutfix.test.corpus to a local Takeout test folder");
+        Path source = Path.of(corpusPath).toRealPath();
+        assertTrue(Files.isDirectory(source), "The selected corpus must be a directory");
 
-        Path tempDir = Files.createTempDirectory("takeout_edge_test_run_");
-        try {
-            List<File> allMedia = new ArrayList<>();
-            findMediaFiles(TEST_CORPUS, allMedia);
-
-            System.out.println("\n================================================================================");
-            System.out.println("RUNNING TAKEOUT EDGE-CASE METADATA INJECTION VERIFICATION");
-            System.out.println("Test Corpus: " + TEST_CORPUS.getAbsolutePath());
-            System.out.println("Total Media Files Found: " + allMedia.size());
-            System.out.println("================================================================================\n");
-
-            Map<String, File[]> dirCache = new HashMap<>();
-            int matchedCount = 0;
-            int injectedCount = 0;
-            int verifiedCount = 0;
-
-            for (File media : allMedia) {
-                String relPath = TEST_CORPUS.toPath().relativize(media.toPath()).toString();
-                System.out.println("-> Testing Asset: " + relPath);
-
-                Optional<File> jsonOpt = matcher.findMatchingJson(media, dirCache);
-                if (jsonOpt.isEmpty()) {
-                    // Check if it's an expected true orphan
-                    boolean isOrphan = media.getName().contains("(1)") || media.getName().contains("IMG20230602184424");
-                    System.out.println("   [MATCH] No sidecar found (Expected orphan: " + isOrphan + ")");
-                    continue;
-                }
-
-                File jsonFile = jsonOpt.get();
-                matchedCount++;
-                System.out.println("   [MATCH] Paired with sidecar: " + jsonFile.getName());
-
-                // Copy to temp file to verify injection
-                Path tempMedia = tempDir.resolve(UUID.randomUUID().toString() + "_" + media.getName());
-                Files.copy(media.toPath(), tempMedia, StandardCopyOption.REPLACE_EXISTING);
-
-                // Determine album name
-                String albumName = getAlbumTitle(media);
-                if (albumName != null) {
-                    System.out.println("   [ALBUM] User Album Detected: \"" + albumName + "\"");
-                } else {
-                    System.out.println("   [ALBUM] Organizational / System Section (No Album Tagged)");
-                }
-
-                // Inject metadata
-                boolean success = injector.injectMetadataAndAlbum(tempMedia.toFile(), jsonFile, albumName);
-                if (success) {
-                    injectedCount++;
-                    System.out.println("   [INJECT] SUCCESS");
-
-                    // Read back tags with ExifTool to verify
-                    List<String> tags = readTags(tempMedia.toFile());
-                    System.out.println("   [VERIFY] Injected EXIF/QuickTime Tags:");
-                    for (String tag : tags) {
-                        System.out.println("      " + tag);
-                    }
-                    verifiedCount++;
-                } else {
-                    System.out.println("   [INJECT] FAILED");
-                }
-                System.out.println();
+        var scanner = new MediaScanner();
+        List<File> originals = scanner.listMediaFiles(source.toFile());
+        assertTrue(!originals.isEmpty(), "The corpus must contain supported media");
+        Map<Path, String> originalHashes = sourceHashes(source);
+        var engine = new NativeExifToolEngine();
+        var service = new ExtractionService(engine) {
+            @Override public boolean isGuestUser() { return false; }
+        };
+        var errors = new AtomicInteger();
+        service.addRestorationListener(new ExtractionService.RestorationListener() {
+            @Override public void onLog(String level, String message) {}
+            @Override public void onProgress(int processed, int total, long bytes, String action) {}
+            @Override public void onStats(int scanned, int total, int restored, int unmatched, int failed) {
+                errors.set(failed);
             }
+        });
 
-            System.out.println("================================================================================");
-            System.out.println("VERIFICATION SUMMARY");
-            System.out.println("Total Media Files   : " + allMedia.size());
-            System.out.println("Matched with Sidecar: " + matchedCount);
-            System.out.println("Metadata Injected   : " + injectedCount);
-            System.out.println("Tags Verified       : " + verifiedCount);
-            System.out.println("================================================================================\n");
+        try {
+            service.startExtraction(source.toString(), output.toString(), PowerManager.PostAction.KEEP_AWAKE_ONLY,
+                    Optional.empty(), false, false, -1, 0, false, false).get(120, TimeUnit.SECONDS);
+            assertEquals(0, errors.get(), "Corpus restore errors");
+            File results = FileOperationService.resolveRestoreDirectory(source.toFile(), output.toFile());
+            assertEquals(originals.size(), scanner.listMediaFiles(results).size(), "Number of media copies");
 
-            assertTrue(matchedCount > 0, "Should match at least one media-sidecar pair");
-            assertTrue(injectedCount > 0, "Should successfully inject metadata into media files");
+            var matcher = new MetadataMatcher();
+            var timestamps = new TimestampRestorer();
+            var sidecarCache = new HashMap<String, File[]>();
+            Path exifArguments = output.resolve("read-dates.args");
+            int datesVerified = 0;
+            for (File original : originals) {
+                var expected = matcher.findMatchingJson(original, sidecarCache)
+                        .flatMap(json -> timestamps.parseJsonTimestamp(json, Optional.empty()));
+                if (expected.isEmpty()) continue;
 
+                Path relative = source.relativize(original.toPath());
+                Path copy = results.toPath().resolve(relative);
+                String filename = original.getName().toLowerCase(Locale.ROOT);
+                boolean video = filename.endsWith(".mp4") || filename.endsWith(".mov") || filename.endsWith(".m4v");
+                List<String> tags = video ? List.of("-QuickTime:CreateDate", "-TrackCreateDate", "-MediaCreateDate")
+                        : List.of("-DateTimeOriginal", "-CreateDate");
+                var arguments = new ArrayList<>(List.of("-charset", "filename=UTF8", "-s3"));
+                arguments.addAll(tags);
+                arguments.add(copy.toString());
+                Files.write(exifArguments, arguments);
+                List<String> dates = engine.executeWithOutput(List.of("-@", exifArguments.toString()));
+                String utc = EXIF_DATE.format(expected.orElseThrow());
+                if (video) {
+                    assertEquals(List.of(utc, utc, utc), dates, () -> "QuickTime creation dates differ for " + relative);
+                } else {
+                    assertTrue(dates.contains(utc), () -> "Embedded capture date differs for " + relative);
+                }
+                datesVerified++;
+            }
+            assertTrue(datesVerified > 0, "The corpus must contain at least one dated sidecar");
+            assertEquals(originalHashes, sourceHashes(source), "Source files changed during restoration");
+            System.out.printf("Corpus copies: %d. Embedded dates verified: %d. Source files unchanged: %d.%n",
+                    originals.size(), datesVerified, originalHashes.size());
         } finally {
-            // Cleanup temp dir
-            deleteRecursively(tempDir.toFile());
+            engine.cleanup();
         }
     }
 
-    private static String getAlbumTitle(File mediaFile) {
-        try {
-            File parent = mediaFile.getParentFile();
-            if (parent == null) return null;
-
-            String folderName = parent.getName().trim().toLowerCase();
-            if (folderName.matches("^photos from \\d{4}$")
-                || folderName.equals("archive")
-                || folderName.equals("locked folder")
-                || folderName.equals("bin")
-                || folderName.equals("trash")
-                || folderName.equals("similar shots")) {
-                return null;
-            }
-
-            File metadataJson = new File(parent, "metadata.json");
-            if (metadataJson.isFile()) {
-                String content = Files.readString(metadataJson.toPath());
-                org.json.JSONObject json = new org.json.JSONObject(content);
-                if (json.has("title") && !json.isNull("title")) {
-                    String title = json.getString("title").trim();
-                    if (!title.isEmpty() && !title.toLowerCase().matches("^photos from \\d{4}$")) {
-                        return title;
-                    }
+    private static Map<Path, String> sourceHashes(Path root) throws Exception {
+        var hashes = new HashMap<Path, String>();
+        var digest = MessageDigest.getInstance("SHA-256");
+        try (var paths = Files.walk(root)) {
+            for (Path file : (Iterable<Path>) paths::iterator) {
+                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
+                try (var input = new DigestInputStream(Files.newInputStream(file), digest)) {
+                    input.transferTo(OutputStream.nullOutputStream());
                 }
-            }
-        } catch (Exception ignored) {
-        }
-        return null;
-    }
-
-    private static List<String> readTags(File file) {
-        List<String> cmd = new ArrayList<>();
-        cmd.add("-s");
-        cmd.add("-DateTimeOriginal");
-        cmd.add("-CreateDate");
-        cmd.add("-QuickTime:CreateDate");
-        cmd.add("-GPSPosition");
-        cmd.add("-Subject");
-        cmd.add("-Keywords");
-        cmd.add(file.getAbsolutePath());
-        return exifTool.executeWithOutput(cmd);
-    }
-
-    private static void findMediaFiles(File dir, List<File> result) {
-        File[] files = dir.listFiles();
-        if (files == null) return;
-        for (File f : files) {
-            if (f.isDirectory()) {
-                findMediaFiles(f, result);
-            } else {
-                String name = f.getName().toLowerCase();
-                if (name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png")
-                    || name.endsWith(".heic") || name.endsWith(".mp4") || name.endsWith(".mov") || name.endsWith(".3gp")) {
-                    result.add(f);
-                }
+                hashes.put(root.relativize(file), HexFormat.of().formatHex(digest.digest()));
             }
         }
-    }
-
-    private static void deleteRecursively(File file) {
-        if (file.isDirectory()) {
-            File[] children = file.listFiles();
-            if (children != null) {
-                for (File child : children) {
-                    deleteRecursively(child);
-                }
-            }
-        }
-        file.delete();
+        return hashes;
     }
 }

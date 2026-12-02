@@ -1,7 +1,13 @@
 ---
 export const prerender = true;
 import Layout from "../../layouts/Layout.astro";
-import Icon from "../../components/ui/Icon.astro";
+
+const sampleSidecar = {
+  "title": "IMG_0427.jpg",
+  "photoTakenTime": {
+    "timestamp": "1609459200"
+  }
+};
 
 const articleSchema = {
   "@context": "https://schema.org",
@@ -26,61 +32,51 @@ const articleSchema = {
 ---
 
 <Layout
-  title="Google Takeout Extra Photo Files: A Simple Guide | TakeoutFix"
+  title="Google Takeout JSON Files Explained | TakeoutFix"
   description="Learn what the extra .json files in a Google Photos download may contain, how to match them with photos, and how to restore dates or locations safely."
 >
   <script type="application/ld+json" set:html={JSON.stringify(articleSchema)} />
 
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 mt-12 font-sans text-zinc-300">
+  <div class="mx-auto w-full max-w-6xl px-4 pb-16 pt-12 sm:px-6 lg:px-8">
     
     <!-- Breadcrumb & Metadata Header -->
-    <div class="mb-12">
-      <nav class="flex items-center gap-2 text-xs text-zinc-500 font-mono mb-4">
-        <a href="/" class="hover:text-zinc-300 transition-colors">Home</a>
-        <span>/</span>
-        <a href="/guides" class="hover:text-zinc-300 transition-colors">Guides</a>
-        <span>/</span>
-        <span class="text-zinc-400">Extra .json files</span>
+    <header class="mb-8 border-b border-border pb-6">
+      <nav aria-label="Breadcrumb" class="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <a href="/" class="underline underline-offset-4">Home</a>
+        <span aria-hidden="true">/</span>
+        <a href="/guides" class="underline underline-offset-4">Guides</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">Takeout JSON files</span>
       </nav>
 
-      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-500 dark:text-indigo-400 text-xs font-semibold uppercase tracking-wider mb-4 font-mono">
-        <Icon name="file-text" class="w-3.5 h-3.5" />
-        Photo file guide
-      </div>
-
-      <h1 class="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight text-zinc-900 dark:text-white mb-6 leading-tight max-w-4xl">
-        Google Takeout Extra Photo Files: A Simple Guide
+      <h1 class="max-w-4xl text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+        What are Google Takeout JSON files?
       </h1>
 
-      <div class="flex flex-wrap items-center gap-4 text-xs text-zinc-500 font-mono pb-6 border-b border-zinc-200 dark:border-zinc-800">
+      <div class="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
         <span>By <strong>Rahul Jena</strong></span>
-        <span>&bull;</span>
+        <span aria-hidden="true">&bull;</span>
         <span>Published September 2026 · Updated November 19, 2026</span>
-        <span>&bull;</span>
+        <span aria-hidden="true">&bull;</span>
         <span>About 5 min read</span>
       </div>
-    </div>
+    </header>
 
-    <!-- 2-Column Responsive Layout -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-10">
-      
-      <!-- Main Editorial Content (lg:col-span-8) -->
-      <article class="lg:col-span-8 space-y-10 text-base leading-relaxed font-normal">
-        
-        <!-- Executive Summary Box -->
-        <div class="bg-indigo-500/5 border border-indigo-500/20 rounded-2xl p-6 sm:p-8">
-          <h2 class="text-lg font-bold text-zinc-900 dark:text-white mb-2 flex items-center gap-2">
-            <Icon name="info" class="w-5 h-5 text-indigo-500" />
-            Executive Summary
-          </h2>
-          <p class="text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
-            A Google Photos download may include extra .json files beside some photos. This guide explains what they are, how to tell which photo they belong to, and what to do if a photo's date or location looks wrong.
-          </p>
-        </div>
+    <div class="grid min-w-0 gap-8 lg:grid-cols-[15rem_minmax(0,1fr)]">
+      <nav aria-label="On this page" class="self-start border-b border-border pb-4 text-sm text-muted-foreground lg:sticky lg:top-24 lg:border-b-0 lg:border-r lg:pr-4">
+        <p class="mb-2 font-semibold text-foreground">On this page</p>
+        <a href="#why-json" class="block rounded px-1 py-2 underline underline-offset-4">1. What are these extra files?</a>
+        <a href="#anatomy-schema" class="block rounded px-1 py-2 underline underline-offset-4">2. What details might they contain?</a>
+        <a href="#why-programs-fail" class="block rounded px-1 py-2 underline underline-offset-4">3. Why does an app show a different date?</a>
+        <a href="#restoration-mechanism" class="block rounded px-1 py-2 underline underline-offset-4">4. What happens during restore?</a>
+        <a href="#solution-comparison" class="block rounded px-1 py-2 underline underline-offset-4">5. Which option should I use?</a>
+      </nav>
 
+      <article class="min-w-0 max-w-prose space-y-9 break-words leading-relaxed text-muted-foreground">
+        <p>A Google Photos download may include extra <code>.json</code> files beside some photos. These files, also called sidecars, may hold capture dates or locations that a photo app cannot read from the image alone.</p>
 
-        <section id="why-json" class="space-y-4">
-          <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
+        <section id="why-json" class="scroll-mt-28 space-y-4">
+          <h2 class="text-2xl font-bold text-foreground">
             1. What are the extra files for?
           </h2>
           <p class="text-zinc-600 dark:text-zinc-300">
@@ -96,8 +92,8 @@ const articleSchema = {
           </p>
         </section>
 
-        <section id="anatomy-schema" class="space-y-4">
-          <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
+        <section id="anatomy-schema" class="scroll-mt-28 space-y-4">
+          <h2 class="text-2xl font-bold text-foreground">
             2. What details might be included?
           </h2>
           <p class="text-zinc-600 dark:text-zinc-300">
@@ -112,12 +108,17 @@ const articleSchema = {
             <li>When it was taken, if that date is available.</li>
             <li>Where it was taken, if a location is available.</li>
           </ul>
+          <figure class="space-y-2">
+            <figcaption class="text-sm font-medium text-foreground">The matching JSON file from the TakeoutFix sample</figcaption>
+            <pre class="overflow-x-auto rounded-md border border-border bg-muted p-4 text-sm text-foreground"><code>{JSON.stringify(sampleSidecar, null, 2)}</code></pre>
+            <p class="text-sm">The title matches <code>IMG_0427.jpg</code>. The timestamp records <time datetime="2021-01-01T00:00:00Z">January 1, 2021 at 00:00 UTC</time>. This example has no location field. <a href="/samples/takeout-sample.zip" download class="underline underline-offset-4">Download the sample ZIP</a> to inspect both files.</p>
+          </figure>
           <p class="text-zinc-600 dark:text-zinc-300">The extra file might not have every detail. TakeoutFix only restores information it can find, so some photos may stay unchanged.</p>
         </section>
 
 
-        <section id="why-programs-fail" class="space-y-4">
-          <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
+        <section id="why-programs-fail" class="scroll-mt-28 space-y-4">
+          <h2 class="text-2xl font-bold text-foreground">
             3. Why might another app show a different date?
           </h2>
           <p class="text-zinc-600 dark:text-zinc-300">
@@ -128,8 +129,8 @@ const articleSchema = {
           </p>
         </section>
 
-        <section id="restoration-mechanism" class="space-y-4">
-          <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
+        <section id="restoration-mechanism" class="scroll-mt-28 space-y-4">
+          <h2 class="text-2xl font-bold text-foreground">
             4. What happens when you restore a photo?
           </h2>
           <p class="text-zinc-600 dark:text-zinc-300">
@@ -145,78 +146,31 @@ const articleSchema = {
           </ol>
         </section>
 
-        <section id="solution-comparison" class="space-y-4">
-          <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
+        <section id="solution-comparison" class="scroll-mt-28 space-y-4">
+          <h2 class="text-2xl font-bold text-foreground">
             5. Which TakeoutFix option should I use?
           </h2>
           <p class="text-zinc-600 dark:text-zinc-300">
             Use the browser tool for a typical archive. If you have an exceptionally large library, see the desktop app page for its requirements and limits.
           </p>
-          <div class="grid sm:grid-cols-2 gap-4">
-            <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 p-5">
-              <h3 class="font-bold text-zinc-900 dark:text-white mb-2">Use the browser tool</h3>
-              <p class="text-sm text-zinc-600 dark:text-zinc-400">Best for most libraries. Choose the Takeout folder and save restored copies on your device.</p>
+          <dl class="divide-y divide-border border-y border-border">
+            <div class="py-3">
+              <dt class="font-semibold text-foreground"><a href="/tool" class="underline underline-offset-4">Browser restore tool</a></dt>
+              <dd class="mt-1 text-sm">Try it on a small ZIP or extracted folder and save restored copies on your device.</dd>
             </div>
-            <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 p-5">
-              <h3 class="font-bold text-zinc-900 dark:text-white mb-2">Use the desktop app</h3>
-              <p class="text-sm text-zinc-600 dark:text-zinc-400">Consider it for very large libraries. Check the download page for supported computers and current limits.</p>
+            <div class="py-3">
+              <dt class="font-semibold text-foreground"><a href="/download" class="underline underline-offset-4">Desktop app</a></dt>
+              <dd class="mt-1 text-sm">For larger libraries, check the supported platforms and restore from an extracted Takeout folder.</dd>
             </div>
-          </div>
+          </dl>
         </section>
 
-
-        <!-- Conclusion & CTA -->
-        <section class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 text-center shadow-sm">
-          <h3 class="text-2xl font-bold text-zinc-900 dark:text-white mb-3">Put your photo dates and locations back</h3>
-          <p class="text-sm text-zinc-600 dark:text-zinc-400 max-w-xl mx-auto mb-6">
-            The browser tool processes selected media locally. Keep your original export and review a sample of the output before you migrate or delete anything.
-          </p>
-          <div class="flex flex-wrap gap-4 justify-center">
-            <a href="/tool" class="px-6 py-3 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 hover:opacity-90 font-semibold text-sm transition-opacity shadow-sm">
-              Launch Restore Tool &rarr;
-            </a>
-            <a href="/guides" class="px-6 py-3 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-900 dark:text-white font-semibold text-sm border border-zinc-200 dark:border-zinc-700 transition-colors shadow-sm">
-              Browse All Guides
-            </a>
-          </div>
+        <section class="space-y-3 border-t border-border pt-6">
+          <h2 class="text-2xl font-bold text-foreground">Verify a restored photo</h2>
+          <p>Keep the original export and check a small set of restored copies in the photo app you plan to use.</p>
+          <a href="/restore-data#before-after" class="font-medium text-foreground underline underline-offset-4">Follow the sample walkthrough</a>
         </section>
-
       </article>
-
-      <!-- Sticky Table of Contents & Quick Action Sidebar (lg:col-span-4) -->
-      <aside class="lg:col-span-4 space-y-6">
-        <div class="sticky top-28 space-y-6">
-          
-          <div class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 shadow-sm">
-            <h3 class="text-sm font-bold uppercase tracking-wider text-zinc-900 dark:text-white mb-4 flex items-center gap-2">
-              <Icon name="book-open" class="w-4 h-4 text-zinc-900 dark:text-white" />
-              Table of Contents
-            </h3>
-            <nav class="space-y-2 text-sm text-zinc-600 dark:text-zinc-400">
-              <a href="#why-json" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">1. What are these extra files?</a>
-              <a href="#anatomy-schema" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">2. What details might they contain?</a>
-              <a href="#why-programs-fail" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">3. Why does an app show a different date?</a>
-              <a href="#restoration-mechanism" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">4. What happens during restore?</a>
-              <a href="#solution-comparison" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">5. Which option should I use?</a>
-            </nav>
-          </div>
-
-          <div class="bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-2xl p-6 shadow-md">
-            <h4 class="font-bold text-base mb-2">Restore your photos</h4>
-            <p class="text-xs leading-relaxed text-zinc-300 dark:text-zinc-600 mb-4">
-              Check whether dates and locations can be restored on your device.
-            </p>
-            <a 
-              href="/tool" 
-              class="inline-flex items-center gap-2 text-xs font-semibold px-4 py-2.5 rounded-xl bg-white/10 dark:bg-zinc-100 hover:bg-white/20 dark:hover:bg-zinc-200 transition-colors"
-            >
-              Open Restore Tool &rarr;
-            </a>
-          </div>
-
-        </div>
-      </aside>
-
     </div>
   </div>
 </Layout>

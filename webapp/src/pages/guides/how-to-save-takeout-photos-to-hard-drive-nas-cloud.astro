@@ -1,7 +1,6 @@
 ---
 export const prerender = true;
 import Layout from "../../layouts/Layout.astro";
-import Icon from "../../components/ui/Icon.astro";
 
 const howToSchema = {
   "@context": "https://schema.org",
@@ -63,57 +62,48 @@ const articleSchema = {
   <script type="application/ld+json" set:html={JSON.stringify(howToSchema)} />
   <script type="application/ld+json" set:html={JSON.stringify(articleSchema)} />
 
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 mt-12 font-sans text-zinc-300">
-    
-    <!-- Breadcrumb & Header -->
-    <div class="mb-12">
-      <nav class="flex items-center gap-2 text-xs text-zinc-500 font-mono mb-4">
-        <a href="/" class="hover:text-zinc-300 transition-colors">Home</a>
-        <span>/</span>
-        <a href="/guides" class="hover:text-zinc-300 transition-colors">Guides</a>
-        <span>/</span>
-        <span class="text-zinc-400">Save to Hard Drive &amp; Cloud</span>
+  <div class="mx-auto mt-12 max-w-6xl px-4 py-12 text-foreground sm:px-6">
+    <header class="mb-8 border-b border-border pb-6">
+      <nav aria-label="Breadcrumb" class="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <a href="/" class="underline underline-offset-4">Home</a>
+        <span aria-hidden="true">/</span>
+        <a href="/guides" class="underline underline-offset-4">Guides</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">Back up Takeout photos</span>
       </nav>
 
-      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 dark:text-emerald-400 text-xs font-semibold uppercase tracking-wider mb-4 font-mono">
-        <Icon name="hard-drive" class="w-3.5 h-3.5" />
-        Storage &amp; Digital Preservation
-      </div>
-
-      <h1 class="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight text-zinc-900 dark:text-white mb-6 leading-tight max-w-4xl">
+      <h1 class="max-w-4xl text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
         How to Save Google Takeout Photos to External Hard Drive, NAS &amp; Cloud
       </h1>
 
-      <div class="flex flex-wrap items-center gap-4 text-xs text-zinc-500 font-mono pb-6 border-b border-zinc-200 dark:border-zinc-800">
+      <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
         <span>By <strong>Rahul Jena</strong></span>
-        <span>&bull;</span>
-        <span>Published September 2026</span>
-        <span>&bull;</span>
-        <span>Updated November 19, 2026</span>
-        <span>&bull;</span>
-        <span>Storage workflow &bull; About 6 min read</span>
+        <time datetime="2026-09-18">Published September 2026</time>
+        <time datetime="2026-11-19">Updated November 19, 2026</time>
+        <span>About 6 min read</span>
       </div>
-    </div>
+    </header>
 
-    <!-- 2-Column Responsive Layout -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-10">
-      
-      <!-- Main Content (lg:col-span-8) -->
-      <article class="lg:col-span-8 space-y-10 text-base leading-relaxed font-normal">
-        
-        <!-- Executive Summary Box -->
-        <div class="bg-emerald-500/5 border border-emerald-500/20 rounded-2xl p-6 sm:p-8">
-          <h2 class="text-lg font-bold text-zinc-900 dark:text-white mb-2 flex items-center gap-2">
-            <Icon name="check-circle-2" class="w-5 h-5 text-emerald-500" />
-            Key Takeaway Before You Copy Files
-          </h2>
+    <div class="grid min-w-0 gap-8 lg:grid-cols-[15rem_minmax(0,1fr)]">
+      <nav aria-label="On this page" class="self-start border-b border-border pb-4 text-sm text-muted-foreground lg:sticky lg:top-24 lg:border-b-0 lg:border-r lg:pr-4">
+        <p class="mb-2 font-semibold text-foreground">On this page</p>
+        <a href="#step-1" class="block rounded px-1 py-2 underline underline-offset-4">1. Extract the ZIP files</a>
+        <a href="#step-2" class="block rounded px-1 py-2 underline underline-offset-4">2. Restore photo metadata</a>
+        <a href="#step-3" class="block rounded px-1 py-2 underline underline-offset-4">3. Choose a drive format</a>
+        <a href="#step-4" class="block rounded px-1 py-2 underline underline-offset-4">4. Back up to a home NAS</a>
+        <a href="#step-5" class="block rounded px-1 py-2 underline underline-offset-4">5. Import into Apple Photos</a>
+      </nav>
+
+      <article class="min-w-0 space-y-10 break-words leading-relaxed text-foreground">
+        <div class="rounded-lg border border-border bg-muted/40 p-5">
+          <h2 class="mb-2 text-lg font-bold">Before you copy your library</h2>
           <p class="text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
             Google Takeout may store capture details in JSON sidecars separate from the media files. Some photo apps do not use those sidecars when importing, so check a small sample before moving a full library. This workflow keeps the original export intact while you extract, process, verify, and back up a copy.
           </p>
         </div>
 
 
-        <section id="step-1" class="space-y-4">
+        <section id="step-1" class="scroll-mt-28 space-y-4">
           <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
             Step 1: Properly Extracting Multi-Part Takeout Archives
           </h2>
@@ -130,7 +120,7 @@ const articleSchema = {
           </ol>
         </section>
 
-        <section id="step-2" class="space-y-4">
+        <section id="step-2" class="scroll-mt-28 space-y-4">
           <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
             Step 2: Re-Inject EXIF Headers Locally
           </h2>
@@ -142,13 +132,6 @@ const articleSchema = {
             <p class="text-sm text-zinc-600 dark:text-zinc-400 mb-3">
               Processing files on a local drive can avoid network interruptions, but speed depends on your device, browser, and library size. TakeoutFix can write supported metadata fields into supported media formats; review the completion report and inspect sample output before importing the whole library.
             </p>
-            <div class="flex items-center gap-3 text-xs text-emerald-600 dark:text-emerald-400 font-semibold font-mono">
-              <span>✓ Metadata-focused edits</span>
-              <span>&bull;</span>
-              <span>✓ Zero Re-encoding</span>
-              <span>&bull;</span>
-              <span>✓ Local media processing</span>
-            </div>
           </div>
           <p class="text-zinc-600 dark:text-zinc-300">
             Keep the JSON sidecars with the original export as a source of truth. After processing, inspect several output files in a metadata viewer and import a small test folder into your target app. Do not delete the sidecars or original export unless you have another verified backup.
@@ -156,7 +139,7 @@ const articleSchema = {
         </section>
 
 
-        <section id="step-3" class="space-y-4">
+        <section id="step-3" class="scroll-mt-28 space-y-4">
           <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
             Step 3: Choosing the Optimal File System for External Drives
           </h2>
@@ -164,8 +147,8 @@ const articleSchema = {
             If you are moving your library to an external USB hard drive or portable SSD (such as a Samsung T7 or SanDisk Extreme), the file system format you choose dictates which devices can read your memories:
           </p>
 
-          <div class="overflow-x-auto mb-6">
-            <table class="w-full text-left text-xs border border-zinc-200 dark:border-white/10 rounded-xl overflow-hidden">
+          <div class="mb-6 overflow-x-auto rounded-lg border border-border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" role="region" aria-label="Drive format comparison" tabindex="0">
+            <table class="w-full min-w-[32rem] text-left text-sm">
               <thead class="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-white font-mono uppercase tracking-wider">
                 <tr>
                   <th class="p-3 border-b border-zinc-200 dark:border-white/10">File System</th>
@@ -206,7 +189,7 @@ const articleSchema = {
           </p>
         </section>
 
-        <section id="step-4" class="space-y-4">
+        <section id="step-4" class="scroll-mt-28 space-y-4">
           <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
             Step 4: Storing on Home NAS &amp; Personal Cloud Servers
           </h2>
@@ -223,7 +206,7 @@ const articleSchema = {
           </ul>
         </section>
 
-        <section id="step-5" class="space-y-4">
+        <section id="step-5" class="scroll-mt-28 space-y-4">
           <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
             Step 5: Migrating to Apple Photos &amp; iCloud
           </h2>
@@ -257,40 +240,6 @@ const articleSchema = {
         </section>
 
       </article>
-
-      <!-- Sticky Table of Contents & Quick Action Sidebar (lg:col-span-4) -->
-      <aside class="lg:col-span-4 space-y-6">
-        <div class="sticky top-28 space-y-6">
-          
-          <div class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 shadow-sm">
-            <h3 class="text-sm font-bold uppercase tracking-wider text-zinc-900 dark:text-white mb-4 flex items-center gap-2">
-              <Icon name="book-open" class="w-4 h-4 text-zinc-900 dark:text-white" />
-              Table of Contents
-            </h3>
-            <nav class="space-y-2 text-sm text-zinc-600 dark:text-zinc-400">
-              <a href="#step-1" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">Step 1: Extract Multi-Part ZIPs</a>
-              <a href="#step-2" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">Step 2: Re-Inject EXIF Locally</a>
-              <a href="#step-3" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">Step 3: Optimal File System</a>
-              <a href="#step-4" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">Step 4: Synology &amp; Home NAS</a>
-              <a href="#step-5" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">Step 5: Apple Photos &amp; iCloud</a>
-            </nav>
-          </div>
-
-          <div class="bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-2xl p-6 shadow-md">
-            <h4 class="font-bold text-base mb-2">Preserve Your Archive</h4>
-            <p class="text-xs leading-relaxed text-zinc-300 dark:text-zinc-600 mb-4">
-              Fix photo dates and locations before moving them to external drives or NAS servers.
-            </p>
-            <a 
-              href="/tool" 
-              class="inline-flex items-center gap-2 text-xs font-semibold px-4 py-2.5 rounded-xl bg-white/10 dark:bg-zinc-100 hover:bg-white/20 dark:hover:bg-zinc-200 transition-colors"
-            >
-              Open Restorer &rarr;
-            </a>
-          </div>
-
-        </div>
-      </aside>
 
     </div>
   </div>

@@ -15,8 +15,8 @@ import javafx.stage.Stage;
  * the native OS window frame matches TakeoutFix's active theme:
  * - Catppuccin Green Forest: Caption #131B17 (COLORREF 0x00171B13), Text #EAF2ED (COLORREF 0x00EDF2EA)
  * - IntelliJ Dark: Caption #1E1F22 (COLORREF 0x00221F1E), Text #DFE1E5 (COLORREF 0x00E5E1DF)
- * - TakeoutFix Dark (Dracula): Caption #21222C (COLORREF 0x002C2221), Text #F8F8F2 (COLORREF 0x00F2F8F8)
- * - Light Themes: Caption #F6F6F8 (COLORREF 0x00F8F6F6), Text #101114 (COLORREF 0x00141110)
+ * - TakeoutFix Dark: Caption #24282B (COLORREF 0x002B2824), Text #EBEEF0 (COLORREF 0x00F0EEEB)
+ * - Light Themes: Caption #EEF0EF (COLORREF 0x00EFF0EE), Text #202A2D (COLORREF 0x002D2A20)
  *
  * Safely fails closed on non-Windows platforms.
  */
@@ -28,8 +28,8 @@ public final class WindowsTitleBarTheme {
     private static final int DWMWA_TEXT_COLOR = 36;
 
     // COLORREF format is 0x00BBGGRR
-    private static final int DRACULA_CAPTION_COLOR = 0x002C2221; // #21222C
-    private static final int DRACULA_TEXT_COLOR    = 0x00F2F8F8; // #F8F8F2
+    private static final int TAKEOUTFIX_DARK_CAPTION_COLOR = 0x002B2824; // #24282B
+    private static final int TAKEOUTFIX_DARK_TEXT_COLOR    = 0x00F0EEEB; // #EBEEF0
 
     private static final int FOREST_CAPTION_COLOR  = 0x00171B13; // #131B17 Pine/Conifer Dark
     private static final int FOREST_TEXT_COLOR     = 0x00EDF2EA; // #EAF2ED Sage Light
@@ -37,8 +37,8 @@ public final class WindowsTitleBarTheme {
     private static final int INTELLIJ_CAPTION_COLOR = 0x00221F1E; // #1E1F22 IntelliJ Charcoal
     private static final int INTELLIJ_TEXT_COLOR    = 0x00E5E1DF; // #DFE1E5 IntelliJ Text
 
-    private static final int LIGHT_CAPTION_COLOR   = 0x00F8F6F6; // #F6F6F8
-    private static final int LIGHT_TEXT_COLOR      = 0x00141110; // #101114
+    private static final int LIGHT_CAPTION_COLOR   = 0x00EFF0EE; // #EEF0EF
+    private static final int LIGHT_TEXT_COLOR      = 0x002D2A20; // #202A2D
 
     private static boolean isWindows = false;
     private static DwmApi dwmApi;
@@ -107,8 +107,8 @@ public final class WindowsTitleBarTheme {
                 captionColor = INTELLIJ_CAPTION_COLOR;
                 textColor = INTELLIJ_TEXT_COLOR;
             } else if (theme == AppTheme.TAKEOUTFIX_DARK) {
-                captionColor = DRACULA_CAPTION_COLOR;
-                textColor = DRACULA_TEXT_COLOR;
+                captionColor = TAKEOUTFIX_DARK_CAPTION_COLOR;
+                textColor = TAKEOUTFIX_DARK_TEXT_COLOR;
             } else {
                 captionColor = LIGHT_CAPTION_COLOR;
                 textColor = LIGHT_TEXT_COLOR;

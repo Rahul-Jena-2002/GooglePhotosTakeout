@@ -24,6 +24,10 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -46,7 +50,10 @@ public class TakeoutFxApplication extends Application {
 
     private SidebarNav sidebarNav;
     private HeaderBar headerBar;
+    private DesktopPromotionBanner desktopPromotion;
     private StackPane workspaceContainer;
+    private AppTheme lastAppliedTheme;
+    private Boolean lastAppliedDark;
 
     // Lazily-created workspaces — only instantiated on first navigation
     private final Map<WorkspaceType, javafx.scene.Node> workspaces = new HashMap<>();
@@ -85,24 +92,14 @@ public class TakeoutFxApplication extends Application {
             this.updateCheckerService = new com.takeoutfix.updates.UpdateCheckerService();
             this.updateCheckerService.start();
         } catch (Throwable t) {
-            System.err.println("CRITICAL: Failed to initialize TakeoutFix Application init: " + t.getMessage());
-            t.printStackTrace();
-            try {
-                java.nio.file.Path logDir = java.nio.file.Paths.get(System.getProperty("user.home"), ".takeoutfix");
-                java.nio.file.Files.createDirectories(logDir);
-                java.nio.file.Path logFile = logDir.resolve("startup-error.log");
-                try (java.io.PrintWriter pw = new java.io.PrintWriter(java.nio.file.Files.newBufferedWriter(logFile))) {
-                    t.printStackTrace(pw);
-                }
-            } catch (Exception ignored) {}
+            IllegalStateException failure = reportStartupFailure("initialization", t);
             try {
                 javax.swing.JOptionPane.showMessageDialog(null,
-                        "TakeoutFix encountered a critical startup error:\n" + t.toString() +
-                        "\n\nDetails saved to: ~/.takeoutfix/startup-error.log",
+                        failure.getMessage() + "\n\nCheck ~/.takeoutfix/startup-error.log for diagnostics.",
                         "TakeoutFix Initialization Error",
                         javax.swing.JOptionPane.ERROR_MESSAGE);
             } catch (Exception ignored) {}
-            throw (t instanceof RuntimeException re) ? re : new RuntimeException("TakeoutFix startup failed", t);
+            throw failure;
         }
     }
 
@@ -127,8 +124,12 @@ public class TakeoutFxApplication extends Application {
 
         workspaces.forEach((wType, node) -> {
             boolean active = (wType == type);
+            boolean wasVisible = node.isVisible();
             node.setVisible(active);
             node.setManaged(active);
+            if (active && !wasVisible) {
+                FxHardwareManager.animateFadeIn(node);
+            }
         });
 
         if (sidebarNav != null) sidebarNav.select(type, false);
@@ -139,9 +140,9 @@ public class TakeoutFxApplication extends Application {
     private javafx.scene.Node createWorkspace(WorkspaceType type) {
         return switch (type) {
             case TAKEOUT_RESTORE -> new TakeoutRestoreView(stage, extractionService, userSyncBridgeService, sessionStatsService, this::switchWorkspace);
+            case PLUGINS -> new PluginsView(stage);
             case HISTORY -> new HistoryView();
-            case SETTINGS -> new SettingsView(exifToolEngine, userSyncBridgeService, this::switchWorkspace);
-            default -> null;
+            case SETTINGS -> new SettingsView(exifToolEngine, userSyncBridgeService, this::switchWorkspace, headerBar::showUpdate);
         };
     }
 
@@ -172,14 +173,24 @@ public class TakeoutFxApplication extends Application {
 
             // 1. Top Header Bar (Brand + Nav Pills + Theme + Online + User Auth + OTA Updates)
             headerBar = new HeaderBar(primaryStage, userSyncBridgeService, networkMonitorService, sessionStatsService, updateCheckerService, this::applyTheme, this::switchWorkspace);
-            root.setTop(headerBar);
+            desktopPromotion = new DesktopPromotionBanner();
 
             // 2. Left Session & Telemetry Sidebar
-            sidebarNav = new SidebarNav(this::switchWorkspace, sessionStatsService);
+            sidebarNav = new SidebarNav(this::switchWorkspace, sessionStatsService, userSyncBridgeService, () -> {
+                if (headerBar != null) headerBar.updateUserProfile();
+            });
+            sidebarNav.setCache(true);
+            sidebarNav.setCacheHint(javafx.scene.CacheHint.QUALITY);
             root.setLeft(sidebarNav);
+            var appMenu = new AppMenuBar(primaryStage, sidebarNav, this::switchWorkspace, () -> {
+                switchWorkspace(WorkspaceType.SETTINGS);
+                ((SettingsView) workspaces.get(WorkspaceType.SETTINGS)).selectCategory("About");
+            }, headerBar::checkForUpdates);
+            root.setTop(new javafx.scene.layout.VBox(appMenu, desktopPromotion));
 
             // 3. Center Content Area (StackPane of Workspaces)
             workspaceContainer = new StackPane();
+            workspaceContainer.setCache(true);
             initWorkspaces();
             root.setCenter(workspaceContainer);
 
@@ -193,13 +204,20 @@ public class TakeoutFxApplication extends Application {
             primaryStage.setScene(scene);
             primaryStage.show();
 
-            // Sync native OS title bar with default theme after HWND is realized
-            Platform.runLater(this::applyTheme);
+            // Sync native OS title bar after HWND is realized without re-parsing CSS
+            Platform.runLater(() -> WindowsTitleBarTheme.applyTheme(primaryStage, ThemeManager.getCurrentTheme()));
 
             // Listen to ThemeManager updates
             ThemeManager.addListener(theme -> Platform.runLater(this::applyTheme));
 
             // Restore session silently — no mandatory prompt on startup
+            userSyncBridgeService.addListener(profile -> Platform.runLater(() -> {
+                if (desktopPromotion != null) {
+                    boolean suppress = !userSyncBridgeService.isPaymentsEnabled()
+                            || (userSyncBridgeService.isSignedIn() && userSyncBridgeService.isSuper());
+                    desktopPromotion.setSuppressed(suppress);
+                }
+            }));
             userSyncBridgeService.verifyStartupSession(authenticated -> {
                 Platform.runLater(() -> {
                     if (authenticated) {
@@ -211,38 +229,67 @@ public class TakeoutFxApplication extends Application {
                     if (headerBar != null) {
                         headerBar.updateUserProfile();
                     }
+                    if (sidebarNav != null) {
+                        sidebarNav.updateAccountLabel();
+                    }
                 });
             });
         } catch (Throwable t) {
-            System.err.println("CRITICAL: Failed to initialize TakeoutFix Application start: " + t.getMessage());
-            t.printStackTrace();
-            throw (t instanceof RuntimeException re) ? re : new RuntimeException(t);
+            throw reportStartupFailure("opening the main window", t);
         }
+    }
+
+    private static IllegalStateException reportStartupFailure(String phase, Throwable error) {
+        IllegalStateException failure = safeStartupFailure(phase, error);
+        var diagnostics = new StringWriter();
+        failure.printStackTrace(new PrintWriter(diagnostics));
+        System.err.print(diagnostics);
+        try {
+            Path logDir = Path.of(System.getProperty("user.home"), ".takeoutfix");
+            Files.createDirectories(logDir);
+            Files.writeString(logDir.resolve("startup-error.log"), diagnostics.toString());
+        } catch (Exception writeFailure) {
+            System.err.println("Could not save startup diagnostics: " + writeFailure.getClass().getSimpleName());
+        }
+        return failure;
+    }
+
+    static IllegalStateException safeStartupFailure(String phase, Throwable error) {
+        var failure = new IllegalStateException("TakeoutFix startup failed during " + phase
+                + " (" + error.getClass().getSimpleName() + ").");
+        failure.setStackTrace(error.getStackTrace());
+        return failure;
     }
 
     private void applyTheme() {
         if (scene == null) return;
         AppTheme theme = ThemeManager.getCurrentTheme();
         boolean dark = theme.isDark();
+        if (theme == lastAppliedTheme && Boolean.valueOf(dark).equals(lastAppliedDark)) {
+            return;
+        }
         com.takeoutfix.shared.theme.ThemeColors.setDark(dark);
 
         if (persistentTaskFooter != null) {
             persistentTaskFooter.setTheme(dark);
         }
 
-        try {
-            javafx.application.Application.setUserAgentStylesheet(
-                    dark ? new atlantafx.base.theme.PrimerDark().getUserAgentStylesheet()
-                         : new atlantafx.base.theme.PrimerLight().getUserAgentStylesheet()
-            );
-        } catch (Throwable ignored) {}
+        if (!Boolean.valueOf(dark).equals(lastAppliedDark)) {
+            try {
+                javafx.application.Application.setUserAgentStylesheet(
+                        dark ? new atlantafx.base.theme.PrimerDark().getUserAgentStylesheet()
+                             : new atlantafx.base.theme.PrimerLight().getUserAgentStylesheet()
+                );
+            } catch (Throwable ignored) {}
+        }
 
-        scene.getStylesheets().clear();
-        String css = theme.getCssPath();
-
-        var res = getClass().getResource(css);
-        if (res != null) {
-            scene.getStylesheets().add(res.toExternalForm());
+        if (theme != lastAppliedTheme) {
+            scene.getStylesheets().clear();
+            String css = theme.getCssPath();
+            var res = getClass().getResource(css);
+            if (res != null) {
+                scene.getStylesheets().add(res.toExternalForm());
+            }
         }
         if (scene.getRoot() != null) {
             scene.getRoot().getStyleClass().removeAll("dark", "light");
@@ -251,6 +298,8 @@ public class TakeoutFxApplication extends Application {
         if (stage != null) {
             WindowsTitleBarTheme.applyTheme(stage, theme);
         }
+        lastAppliedTheme = theme;
+        lastAppliedDark = dark;
     }
 
     private void applyWindowIcons(Stage stage) {
@@ -267,6 +316,9 @@ public class TakeoutFxApplication extends Application {
 
     @Override
     public void stop() {
+        if (updateCheckerService != null) updateCheckerService.shutdown();
+        if (headerBar != null) headerBar.discardUpdate();
+        if (desktopPromotion != null) desktopPromotion.stop();
         if (springContext != null) springContext.close();
         if (taskManager != null) {
             taskManager.shutdown();

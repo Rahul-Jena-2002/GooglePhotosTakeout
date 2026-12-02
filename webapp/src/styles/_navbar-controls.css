@@ -63,3 +63,14 @@ html.light .btn-nav-control:hover {
 html.light .text-white-force {
   color: #ffffff !important;
 }
+#auth-section:has(> #auth-loading:not(.hidden)) > #login-btn.hidden {
+  display: block;
+  visibility: hidden;
+}
+
+#auth-section:has(> #login-btn.hidden) > #auth-loading:not(.hidden) {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  margin-block: auto;
+}

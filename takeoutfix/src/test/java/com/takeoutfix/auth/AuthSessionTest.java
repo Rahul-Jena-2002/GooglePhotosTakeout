@@ -28,6 +28,8 @@ public class AuthSessionTest {
         assertEquals("John Doe", session.getDisplayName());
         assertEquals("pro", session.getPlan());
         assertEquals("google", session.getProvider());
+        assertEquals("AuthSession{authenticated=true}", session.toString());
+        assertEquals("AuthSession{authenticated=false}", AuthSession.unauthenticated().toString());
 
         Map<String, Object> map = session.toMap();
         assertEquals("uid-123", map.get("uid"));

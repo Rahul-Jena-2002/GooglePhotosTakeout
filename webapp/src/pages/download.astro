@@ -1,32 +1,115 @@
 ---
 export const prerender = true;
 import Layout from "../layouts/Layout.astro";
-import DownloadPage from "../react-pages/marketing/DownloadPage";
+import AdUnit from "../components/monetization/AdUnit";
+
+const repositoryUrl = "https://github.com/Rahul-Jena-2002/GooglePhotosTakeout";
+const releaseUrl = `${repositoryUrl}/releases/latest`;
+const packages = [
+  {
+    platform: "Windows",
+    title: "TakeoutFix for Windows",
+    requirement: "Windows 10 and 11 · 64-bit Intel or AMD",
+    file: "TakeoutFix.exe",
+    setup: "Open the portable EXE from your Downloads folder. If the release also lists TakeoutFix-Setup.msi, you can use that installer to add a Start menu shortcut.",
+  },
+  {
+    platform: "macOS",
+    title: "TakeoutFix for Mac",
+    requirement: "Apple silicon",
+    file: "TakeoutFix.dmg",
+    setup: "Open the DMG and drag TakeoutFix into Applications. Launch it from Applications or Spotlight.",
+  },
+  {
+    platform: "Linux",
+    title: "TakeoutFix for Linux",
+    requirement: "64-bit Intel or AMD",
+    file: "TakeoutFix.AppImage",
+    setup: "Open the downloaded file’s properties, allow it to run as a program, then open the AppImage. Check the release notes for distribution-specific requirements.",
+  },
+];
 ---
 
 <Layout title="Download TakeoutFix Desktop Application" description="Download TakeoutFix for desktop. Review the available platform builds and release details before restoring Google Takeout photo metadata.">
-  <DownloadPage client:only="react">
-    <main slot="fallback" class="min-h-screen text-zinc-900 dark:text-white relative py-12 px-4 sm:px-6 lg:px-8">
-      <div class="w-full max-w-7xl mx-auto space-y-12">
-        <header class="text-center space-y-4 max-w-4xl mx-auto pt-2">
-          <p class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-100">
-            Free desktop restoration tool
-          </p>
-          <h1 class="text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight text-foreground">Download TakeoutFix</h1>
-          <p class="text-lg sm:text-xl text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-3xl mx-auto">
-            Choose the desktop app for your computer to restore large Google Takeout photo libraries locally.
-          </p>
-        </header>
-        <section aria-labelledby="download-options" class="bg-white dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 p-6 sm:p-8 rounded-2xl shadow-sm">
-          <h2 id="download-options" class="text-2xl sm:text-3xl font-bold tracking-tight mb-6">Choose your operating system</h2>
-          <div class="grid gap-4 sm:grid-cols-3">
-            <a class="flex min-h-16 items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-700 px-5 py-4 font-bold text-center hover:bg-zinc-50 dark:hover:bg-zinc-900" href="https://github.com/Rahul-Jena-2002/GooglePhotosTakeout/releases/latest/download/TakeoutFix.exe">Download for Windows</a>
-            <a class="flex min-h-16 items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-700 px-5 py-4 font-bold text-center hover:bg-zinc-50 dark:hover:bg-zinc-900" href="https://github.com/Rahul-Jena-2002/GooglePhotosTakeout/releases/latest/download/TakeoutFix.dmg">Download for macOS</a>
-            <a class="flex min-h-16 items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-700 px-5 py-4 font-bold text-center hover:bg-zinc-50 dark:hover:bg-zinc-900" href="https://github.com/Rahul-Jena-2002/GooglePhotosTakeout/releases/latest/download/TakeoutFix.AppImage">Download for Linux</a>
-          </div>
-          <p class="mt-6 text-sm text-zinc-600 dark:text-zinc-400">The current build workflow targets Windows and Linux x64 and Apple silicon Macs. Check the release notes for supported devices and signing status. The desktop app processes files on your computer; you can also <a class="font-semibold underline underline-offset-4" href="/tool">use the browser restore tool</a>.</p>
-        </section>
+  <div class="mx-auto w-full max-w-7xl space-y-10 px-4 py-12 sm:px-8">
+    <header class="mx-auto max-w-3xl text-center">
+      <h1 class="text-4xl font-bold tracking-tight sm:text-5xl md:text-6xl">Download TakeoutFix</h1>
+      <p class="mt-4 text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">Restore large Google Takeout libraries on your computer. Choose the package that matches your operating system and processor.</p>
+    </header>
+
+    <div class="rounded-2xl border border-zinc-200 bg-background p-4 sm:p-8 dark:border-zinc-800">
+      <fieldset class="grid min-w-0 grid-cols-3 gap-2 sm:gap-3">
+        <legend class="sr-only">Choose your operating system</legend>
+        {packages.map(({ platform, title, requirement, file, setup }, index) => (
+          <>
+            <input class="download-platform sr-only" id={`download-platform-${index}`} type="radio" name="download-platform" checked={index === 0} />
+            <label for={`download-platform-${index}`} class="download-tab flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-muted px-2 text-sm font-semibold dark:border-zinc-800">
+              {platform === "Windows" && (
+                <svg aria-hidden="true" viewBox="0 0 24 24" class="hidden size-4 shrink-0 sm:block" fill="currentColor">
+                  <path d="M0 4.5 8.8 3v8.3H0zm10-1.7L24 .4v10.9H10zM0 12.3h8.8v8.3L0 19zm10 0h14v11.3l-14-2.7z" />
+                </svg>
+              )}
+              {platform === "macOS" && (
+                <img src="/apple-logo-black.png" alt="" width="16" height="16" class="download-apple hidden size-4 shrink-0 object-contain sm:block" />
+              )}
+              {platform === "Linux" && (
+                <img src="/linux-logo.png" alt="" width="16" height="16" class="hidden size-4 shrink-0 object-contain sm:block" />
+              )}
+              {platform}
+            </label>
+            <section class="download-package order-last col-span-3 mt-2 border-t border-zinc-200 pt-6 dark:border-zinc-800" aria-label={title}>
+              <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h2 class="text-xl font-bold">{title}</h2>
+                <p class="text-sm text-zinc-700 dark:text-zinc-300">{requirement}</p>
+              </div>
+              <h3 class="mt-5 text-sm font-semibold">Quick setup</h3>
+              <p class="mt-2 max-w-xl text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">{setup}</p>
+              <a href={`${releaseUrl}/download/${file}`} class="btn-monochrome-primary mt-6 flex min-h-14 w-full items-center justify-center rounded-xl px-4 text-center text-sm font-bold">Download {title}</a>
+            </section>
+          </>
+        ))}
+      </fieldset>
+      <p class="mt-4 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">Compare your download’s SHA-256 with the digest in the <a class="font-medium underline underline-offset-4" href={releaseUrl}>GitHub release assets</a>. Releases with <code>SHA256SUMS.txt</code> list all package digests in one file.</p>
+      <p class="mt-2 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">See the <a class="font-medium underline underline-offset-4" href={`${repositoryUrl}/actions/workflows/release.yml`}>desktop build runs</a> and <a class="font-medium underline underline-offset-4" href="https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations#verifying-artifact-attestations-with-the-github-cli">how to verify build provenance</a> when an attestation is available. Packages may be unsigned. Review any security warning before opening one.</p>
+    </div>
+
+    <AdUnit client:only="react" placement="ARTICLE_TOP" />
+
+    <section aria-labelledby="desktop-workflow" class="border-t border-zinc-200 pt-6 dark:border-zinc-800">
+      <h2 id="desktop-workflow" class="text-xl font-semibold tracking-tight">Restore from an extracted folder</h2>
+      <p class="mt-2 max-w-2xl leading-relaxed text-zinc-700 dark:text-zinc-300">Keep your original export and choose a separate folder for restored copies. Your media stays on your device. Guests can restore up to 100 files before signing in for free.</p>
+      <div class="mt-3 flex flex-wrap gap-x-5 text-sm">
+        <a class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4" href="/restore-data#before-after">Follow the sample walkthrough</a>
+        <a class="inline-flex min-h-11 items-center underline underline-offset-4" href="/tool">Restore in your browser</a>
       </div>
-    </main>
-  </DownloadPage>
+    </section>
+
+    <AdUnit client:only="react" placement="ARTICLE_BOTTOM" />
+  </div>
 </Layout>
+
+<style>
+  .download-platform:not(:checked) + .download-tab + .download-package {
+    display: none;
+  }
+
+  .download-platform:checked + .download-tab {
+    background: hsl(var(--foreground));
+    color: hsl(var(--background));
+    border-color: transparent;
+  }
+
+  .download-platform:focus-visible + .download-tab {
+    outline: 2px solid hsl(var(--foreground));
+    outline-offset: 2px;
+  }
+
+  .download-platform:checked + .download-tab .download-apple,
+  :global(html.dark) .download-platform:not(:checked) + .download-tab .download-apple {
+    filter: invert(1);
+  }
+
+  :global(html.dark) .download-platform:checked + .download-tab .download-apple {
+    filter: none;
+  }
+</style>

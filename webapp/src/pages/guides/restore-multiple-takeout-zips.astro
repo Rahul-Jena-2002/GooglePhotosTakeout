@@ -1,0 +1,66 @@
+---
+export const prerender = true;
+import Layout from "../../layouts/Layout.astro";
+---
+
+<Layout
+  title="How to Restore Photos from Multiple Google Takeout ZIPs | TakeoutFix"
+  description="Practice combining a Google Photos export split across ZIP files. Download two small archives, bring their photos and JSON files together, and verify the restored dates."
+>
+  <article class="mx-auto w-full max-w-5xl space-y-10 px-5 py-12 sm:px-8 sm:py-16">
+    <header class="max-w-3xl space-y-4">
+      <a href="/guides" class="text-sm font-semibold underline underline-offset-4">Photo restoration guides</a>
+      <h1 class="text-4xl font-bold leading-tight tracking-tight sm:text-5xl">Restore a Google Takeout export split across ZIP files</h1>
+      <p class="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">A large export can arrive in several ZIPs. Keep each photo or video next to its matching JSON sidecar in the same folder. In this practice export, each ZIP contains a complete photo and JSON pair.</p>
+    </header>
+
+    <div class="grid gap-5 sm:grid-cols-2">
+      <figure class="overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800">
+        <img src="/samples/red-squirrel-after.jpg" width="1200" height="899" alt="Red squirrel standing on a branch" class="block aspect-[4/3] w-full object-cover" decoding="async" />
+        <figcaption class="space-y-1 p-4 text-sm">
+          <p class="font-semibold">Red squirrel</p>
+          <p class="text-zinc-700 dark:text-zinc-300">Photo and matching JSON in the same folder in ZIP 1.</p>
+          <p class="text-zinc-600 dark:text-zinc-400"><a href="https://commons.wikimedia.org/wiki/File:A_red_squirrel.jpg" class="underline underline-offset-4">Charlie Marshall</a> · <a href="https://creativecommons.org/licenses/by/2.0/" class="underline underline-offset-4">CC BY 2.0</a>. Resized and adapted.</p>
+        </figcaption>
+      </figure>
+      <figure class="overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800">
+        <img src="/samples/yosemite-valley.jpg" width="900" height="675" alt="Granite cliffs framing the wooded Yosemite Valley" class="block aspect-[4/3] w-full object-cover" decoding="async" />
+        <figcaption class="space-y-1 p-4 text-sm">
+          <p class="font-semibold">Yosemite Valley</p>
+          <p class="text-zinc-700 dark:text-zinc-300">Photo and matching JSON in the same folder in ZIP 2.</p>
+          <p class="text-zinc-600 dark:text-zinc-400"><a href="https://commons.wikimedia.org/wiki/File:Yosemite_valley.jpg" class="underline underline-offset-4">Jon Sullivan</a> · Public domain. Resized, recompressed, and stripped of source metadata.</p>
+        </figcaption>
+      </figure>
+    </div>
+
+    <section class="space-y-4 rounded-xl border border-zinc-200 p-5 dark:border-zinc-800 sm:p-7" aria-labelledby="practice">
+      <h2 id="practice" class="text-2xl font-bold tracking-tight">Try the two-part practice export</h2>
+      <p class="text-zinc-700 dark:text-zinc-300">The squirrel sidecar uses the camera’s recorded date and time, interpreted as UTC. Yosemite uses a practice timestamp. Both sidecars omit GPS data.</p>
+      <div class="flex flex-wrap gap-x-5 gap-y-2">
+        <a href="/samples/split-takeout-001.zip" download class="btn-monochrome-primary inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-semibold">Download ZIP 1</a>
+        <a href="/samples/split-takeout-002.zip" download class="inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4">Download ZIP 2</a>
+      </div>
+      <ol class="list-decimal space-y-3 pl-6 leading-relaxed text-zinc-700 dark:text-zinc-300">
+        <li>In the <a href="/tool" class="underline underline-offset-4">browser restore tool</a>, open ZIP 1 and restore the squirrel photo. Then open ZIP 2 and restore Yosemite.</li>
+        <li>To restore both at once, extract the ZIPs into separate temporary folders. Find <code class="break-words">Takeout/Google Photos/Trip samples</code> inside each. Copy both Yosemite files into the folder with the squirrel photo. Each JPEG should sit beside its own JSON file.</li>
+        <li>Choose the combined folder in TakeoutFix. If your browser has no folder picker, zip the combined folder and open that ZIP, or use the desktop app. Save the restored copies to a separate location.</li>
+        <li>Open the restored copies in your photo app and check their capture dates. The samples use <strong>11 June 2023, 18:01:21 UTC</strong> for the squirrel and <strong>1 October 2021, 10:00 UTC</strong> for Yosemite. Your display may show local time.</li>
+      </ol>
+      <figure class="flex flex-wrap items-start gap-x-6 gap-y-3 border-t border-zinc-200 pt-5 dark:border-zinc-800">
+        <img src="/samples/split-takeout-results.png" width="448" height="354" loading="lazy" decoding="async" alt="TakeoutFix Restore results shows 2 scanned, 2 restored, 0 needing review, and 0 errors" class="h-auto w-full max-w-[28rem] rounded-lg border border-zinc-200 dark:border-zinc-800" />
+        <figcaption class="max-w-xs text-sm text-zinc-700 dark:text-zinc-300">The actual browser restore after combining the practice ZIPs. Both files were restored and neither was flagged for review.</figcaption>
+      </figure>
+    </section>
+
+    <section class="max-w-3xl space-y-4" aria-labelledby="own-export">
+      <h2 id="own-export" class="text-2xl font-bold tracking-tight">Combine your own export without overwriting files</h2>
+      <p class="text-zinc-700 dark:text-zinc-300">Download every part from the same export request and keep the ZIPs for backup. Google can split an export into several archives when it exceeds the size you chose. If a part fails to extract, download it again before starting the restore.</p>
+      <p class="text-zinc-700 dark:text-zinc-300">Extract parts to separate folders first. Bring media and JSON together in a working copy while preserving their paths under Google Photos. If a copy operation prompts you to replace a file, stop and compare those two files. Keep both originals if their contents differ, and verify which sidecar belongs to which photo before using either match.</p>
+      <p class="text-zinc-700 dark:text-zinc-300">Restore a small batch and check the issues report before importing the whole library. A photo may still lack a capture date if there is no matching record in the export.</p>
+      <nav aria-label="Related guides" class="flex flex-wrap gap-x-5 gap-y-2 text-sm font-semibold">
+        <a href="/guides/verify-restored-photo-metadata" class="inline-flex min-h-11 items-center underline underline-offset-4">Verify restored dates</a>
+        <a href="https://support.google.com/accounts/answer/3024190" class="inline-flex min-h-11 items-center underline underline-offset-4">Google’s archive download instructions</a>
+      </nav>
+    </section>
+  </article>
+</Layout>

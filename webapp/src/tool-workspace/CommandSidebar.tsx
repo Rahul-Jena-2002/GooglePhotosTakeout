@@ -4,8 +4,7 @@
  */
 import { Activity, HardDrive, Database, CheckCircle2, AlertCircle, XCircle, ShieldCheck } from "lucide-react"
 import { Progress } from "../components/ui/progress"
-import AdUnit from "../components/monetization/AdUnit"
-import { Button } from "../components/ui/button"
+import { GUEST_MAX_FILES } from "./guestQuota"
 
 interface CommandSidebarProps {
   plan: string
@@ -29,7 +28,7 @@ interface CommandSidebarProps {
 
 export function CommandSidebar({
   plan,
-  currentUsedBytes,
+  currentUsedFiles,
   sessionFiles,
   sessionBytes,
   formatByteSize,
@@ -37,6 +36,8 @@ export function CommandSidebar({
   isProcessing,
   isPaused,
 }: CommandSidebarProps) {
+  const guestFilesUsed = Math.min(currentUsedFiles, GUEST_MAX_FILES)
+  const guestQuotaPercent = (guestFilesUsed / GUEST_MAX_FILES) * 100
   return (
     <div className="w-full lg:w-[28%] lg:min-w-[340px] p-4 border-t lg:border-t-0 lg:border-r border-zinc-200 dark:border-white/5 bg-zinc-50/60 dark:bg-black/40 flex flex-col h-auto order-2 lg:order-1 transition-colors">
 
@@ -66,10 +67,10 @@ export function CommandSidebar({
           </span>
         </div>
         <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-150 flex items-center justify-between pt-1">
-          <span>Processed Volume</span>
+          <span>{plan === 'guest' ? 'Guest allowance' : 'Processed volume'}</span>
           <span className="font-mono text-zinc-700 dark:text-zinc-300">
             {plan === 'guest'
-              ? `${formatByteSize(currentUsedBytes)} / 1.0 GB`
+              ? `${guestFilesUsed} of ${GUEST_MAX_FILES} files used`
               : `${formatByteSize(sessionBytes)} (${sessionFiles.toLocaleString()} files)`}
           </span>
         </div>
@@ -77,11 +78,11 @@ export function CommandSidebar({
           <div className="space-y-1 pt-1">
             <Progress
               aria-label="Guest quota used"
-              value={Math.min(100, ((currentUsedBytes / (1024 * 1024 * 1024)) * 100))}
+              value={guestQuotaPercent}
               className="h-1.5 bg-zinc-200 dark:bg-white/10"
             />
             <div className="flex justify-between text-[9px] text-zinc-500 dark:text-zinc-400 font-medium">
-              <span>{Math.min(100, Math.round((currentUsedBytes / (1024 * 1024 * 1024)) * 100))}% used</span>
+              <span>{Math.round(guestQuotaPercent)}% used</span>
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('takeoutfix:open-auth-modal', { detail: { mode: 'signin' } }))}
@@ -94,7 +95,7 @@ export function CommandSidebar({
         )}
         <div className="text-[10px] text-zinc-500 dark:text-zinc-400 font-medium pt-0.5">
           {plan === 'guest'
-            ? 'Guest mode: 1 GB of free processing. Sign in to continue after reaching the limit.'
+            ? 'Sign in for free to continue after reaching the guest limit.'
             : 'Google Account connected. Full batch restoration enabled.'}
         </div>
       </div>

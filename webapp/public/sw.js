@@ -159,12 +159,25 @@ function offlinePage() {
   return new Response(
     `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>TakeoutFix — Offline</title>
-    <style>*{box-sizing:border-box}body{margin:0;background:#09090b;color:#fff;font-family:system-ui,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;text-align:center;padding:2rem}
-    h1{font-size:1.5rem;margin:0 0 .5rem}p{color:#71717a;margin:0}.badge{display:inline-block;background:#1c1c1f;border:1px solid #27272a;border-radius:9999px;padding:.25rem .75rem;font-size:.75rem;color:#a1a1aa;margin-top:1rem}</style>
-    </head><body><div><h1>You're offline</h1>
-    <p>Reconnect to load TakeoutFix and sync your account. Restoration runs on your device, but the tool may need a connection to load its components.</p>
-    <div class="badge">TakeoutFix PWA</div></div></body></html>`,
+    <meta name="robots" content="noindex, nofollow">
+    <title>TakeoutFix | Offline</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; background: #f7f7f8; color: #202127; font: 1rem/1.6 system-ui, sans-serif; }
+      main { max-width: 34rem; margin: clamp(2rem, 12vh, 8rem) auto; padding: 0 1.5rem; }
+      h1 { font-size: 2rem; line-height: 1.2; }
+      p { color: #50525b; }
+      a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; font-weight: 600; text-underline-offset: 0.2em; }
+      a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+      @media (prefers-color-scheme: dark) {
+        body { background: #151519; color: #f0f0f2; }
+        p { color: #bcbcc4; }
+      }
+    </style>
+    </head><body><main><h1>You're offline</h1>
+    <p>Reconnect to load this page.</p>
+    <p>If a restore was interrupted, keep your original files and check the tool for a saved session.</p>
+    <a href="">Try again</a></main></body></html>`,
     { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
   );
 }
@@ -183,26 +196,45 @@ self.addEventListener('sync', (event) => {
 
 // ─── Push Notifications ───────────────────────────────────────────────────────
 
+function notificationTarget(value) {
+  const fallback = new URL('/tool', self.location.origin).href;
+  if (typeof value !== 'string' || !value || value !== value.trim() || /[\\\u0000-\u001f\u007f]/.test(value)) return fallback;
+  try {
+    const url = new URL(value, self.location.origin);
+    if (url.origin === self.location.origin && /^https?:$/.test(url.protocol) && !url.username && !url.password) {
+      return url.href;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 self.addEventListener('push', (event) => {
-  const data = event.data?.json?.() ?? {};
+  let data;
+  try {
+    data = event.data?.json?.() ?? {};
+  } catch {
+    data = {};
+  }
   event.waitUntil(
     self.registration.showNotification(data.title || 'TakeoutFix', {
       body:  data.body  || '',
       icon:  '/favicon-192x192.png',
       badge: '/favicon-192x192.png',
       tag:   data.tag   || 'takeoutfix',
-      data:  { url: data.url || '/tool' }
+      data:  { url: notificationTarget(data.url) }
     })
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = event.notification.data?.url || '/tool';
+  const url = notificationTarget(event.notification.data?.url);
   event.waitUntil(
     self.clients.matchAll({ type: 'window' }).then(clients => {
       for (const c of clients) {
-        if (c.url.includes(self.location.origin) && 'focus' in c) return c.focus();
+        if (c.url === url && 'focus' in c) return c.focus();
       }
       return self.clients.openWindow(url);
     })

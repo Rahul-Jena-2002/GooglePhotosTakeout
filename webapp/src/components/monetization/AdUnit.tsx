@@ -1,4 +1,3 @@
-import React from "react";
 import Monetization from "./Monetization";
 
 export interface AdUnitProps {

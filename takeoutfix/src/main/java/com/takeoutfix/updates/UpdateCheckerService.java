@@ -1,13 +1,10 @@
 package com.takeoutfix.updates;
 
 import com.takeoutfix.shared.util.AppVersion;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.springframework.stereotype.Service;
 
-import javax.swing.*;
-import java.awt.*;
-import java.io.File;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -21,15 +18,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
- * Background service that periodically checks GitHub Releases and the Cloudflare OTA Worker
- * for new updates and notifies the user via native OS desktop notifications and in-app UI badges.
- *
+ * Checks GitHub Releases and reports available updates to the desktop UI.
  */
 @Service
 public class UpdateCheckerService {
 
+    private static final String CDN_UPDATE_MANIFEST_URL = "https://takeoutfix-download.takeoutfix.workers.dev/update.json";
     private static final String REPO_RELEASES_API = "https://api.github.com/repos/Rahul-Jena-2002/GooglePhotosTakeout/releases/latest";
-    private static final String WORKER_OTA_API = "https://takeoutfix-download.takeoutfix.workers.dev/update.json";
     private static final String RELEASES_PAGE = "https://github.com/Rahul-Jena-2002/GooglePhotosTakeout/releases/latest";
 
     public record UpdateInfo(
@@ -56,12 +51,12 @@ public class UpdateCheckerService {
 
     private final List<Consumer<UpdateInfo>> listeners = new CopyOnWriteArrayList<>();
     private volatile UpdateInfo latestUpdate = null;
-    private TrayIcon activeTrayIcon = null;
 
     public void addListener(Consumer<UpdateInfo> listener) {
         listeners.add(listener);
-        if (latestUpdate != null && latestUpdate.isUpdateAvailable()) {
-            SwingUtilities.invokeLater(() -> listener.accept(latestUpdate));
+        UpdateInfo update = latestUpdate;
+        if (update != null && update.isUpdateAvailable()) {
+            listener.accept(update);
         }
     }
 
@@ -90,6 +85,11 @@ public class UpdateCheckerService {
                     .followRedirects(HttpClient.Redirect.NORMAL)
                     .build();
 
+            // 1. Try Cloudflare Worker CDN manifest first (avoids GitHub 60 req/hr unauthenticated IP limit)
+            if (tryCheckCdnManifest(client)) {
+                return;
+            }
+
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(REPO_RELEASES_API))
                     .timeout(Duration.ofSeconds(8))
@@ -112,32 +112,37 @@ public class UpdateCheckerService {
                 String sha256 = "";
                 UpdateManifest manifest = null;
 
-                if (json.has("assets")) {
-                    org.json.JSONArray assets = json.optJSONArray("assets");
-                    if (assets != null) {
-                        // First check if an update.json manifest asset exists
-                        for (int i = 0; i < assets.length(); i++) {
-                            JSONObject asset = assets.getJSONObject(i);
-                            String assetName = asset.optString("name", "");
-                            if ("update.json".equalsIgnoreCase(assetName)) {
-                                String manifestUrl = asset.optString("browser_download_url", "");
-                                try {
-                                    HttpRequest mReq = HttpRequest.newBuilder().uri(URI.create(manifestUrl)).GET().build();
-                                    HttpResponse<String> mResp = client.send(mReq, HttpResponse.BodyHandlers.ofString());
-                                    if (mResp.statusCode() == 200) {
-                                        manifest = UpdateManifest.fromJson(mResp.body());
-                                        UpdateManifest.PlatformAsset pa = manifest.resolveCurrentPlatformAsset();
-                                        if (pa != null) {
-                                            downloadUrl = pa.getDownloadUrl();
-                                            sha256 = pa.getSha256();
-                                            assetSize = pa.getSizeBytes();
-                                        }
+                JSONArray assets = json.optJSONArray("assets");
+                if (assets != null) {
+                    // First check if an update.json manifest asset exists
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject asset = assets.optJSONObject(i);
+                        if (asset != null && "update.json".equalsIgnoreCase(asset.optString("name"))) {
+                            String manifestUrl = asset.optString("browser_download_url", "");
+                            try {
+                                HttpRequest mReq = HttpRequest.newBuilder()
+                                        .uri(URI.create(manifestUrl))
+                                        .timeout(Duration.ofSeconds(8))
+                                        .GET()
+                                        .build();
+                                HttpResponse<String> mResp = client.send(mReq, HttpResponse.BodyHandlers.ofString());
+                                if (mResp.statusCode() == 200) {
+                                    manifest = UpdateManifest.fromJson(mResp.body());
+                                    UpdateManifest.PlatformAsset pa = manifest.resolveCurrentPlatformAsset();
+                                    if (pa != null && matchesReleaseAsset(tagName, manifest.getVersion(), pa, assets)) {
+                                        downloadUrl = pa.getDownloadUrl();
+                                        sha256 = pa.getSha256();
+                                        assetSize = pa.getSizeBytes();
                                     }
-                                } catch (Exception ignored) {}
-                                break;
+                                }
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                return;
+                            } catch (java.io.IOException | RuntimeException invalidManifest) {
+                                System.err.println("[UpdateChecker] Could not read the update manifest. Use the release page to update.");
                             }
+                            break;
                         }
-
                     }
                 }
 
@@ -153,364 +158,93 @@ public class UpdateCheckerService {
 
                 if (isNewer) {
                     System.out.println("[UpdateChecker] Newer version found: " + tagName + " (Current: " + AppVersion.getVersion() + ")");
-                    // 1. Dispatch Native OS Push Notification
-                    showNativePushNotification(info);
-
-                    // 2. Notify GUI listeners
                     for (Consumer<UpdateInfo> listener : listeners) {
                         try {
-                            SwingUtilities.invokeLater(() -> listener.accept(info));
-                        } catch (Exception ignored) {}
+                            listener.accept(info);
+                        } catch (RuntimeException e) {
+                            System.err.println("[UpdateChecker] Could not notify the update listener: " + e.getClass().getSimpleName());
+                        }
                     }
                 } else {
                     System.out.println("[UpdateChecker] TakeoutFix is up to date (" + AppVersion.getFullVersionString() + ").");
                 }
             }
         } catch (Exception e) {
-            System.err.println("[UpdateChecker] Failed to check for updates: " + e.getMessage());
+            System.err.println("[UpdateChecker] Failed to check for updates: " + e.getClass().getSimpleName());
         }
     }
 
-    /**
-     * Shows what has been changed in the new version and offers one-click OTA installation.
-     */
-    public static void performOtaUpdate(Component parent, UpdateInfo info) {
-        showUpdateDetailsDialog(parent, info);
-    }
-
-    public static void showUpdateDetailsDialog(Component parent, UpdateInfo info) {
-        if (info == null) return;
-        Frame owner = (parent instanceof Frame) ? (Frame) parent : (parent != null ? (Frame) SwingUtilities.getWindowAncestor(parent) : null);
-        JDialog dialog = new JDialog(owner, "TakeoutFix Update — What's New", true);
-        dialog.setSize(540, 540);
-        dialog.setLocationRelativeTo(parent);
-        dialog.setLayout(new BorderLayout());
-
-        JPanel root = new JPanel(new BorderLayout(0, 16));
-        root.setBackground(com.takeoutfix.shared.theme.ThemeColors.cardBg());
-        root.setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
-
-        // 1. Header with Badge & Version Title
-        JPanel headerPanel = new JPanel();
-        headerPanel.setLayout(new BoxLayout(headerPanel, BoxLayout.Y_AXIS));
-        headerPanel.setOpaque(false);
-
-        JPanel badgeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        badgeRow.setOpaque(false);
-        JLabel badge = new JLabel("  ⚡ UPDATE AVAILABLE  ");
-        badge.setFont(new Font("Segoe UI", Font.BOLD, 10));
-        badge.setOpaque(true);
-        badge.setBackground(new Color(16, 185, 129, 35));
-        badge.setForeground(new Color(16, 185, 129));
-        badge.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(16, 185, 129, 80), 1, true),
-                BorderFactory.createEmptyBorder(3, 8, 3, 8)
-        ));
-        badgeRow.add(badge);
-        headerPanel.add(badgeRow);
-        headerPanel.add(Box.createVerticalStrut(8));
-
-        JLabel titleLabel = new JLabel("TakeoutFix " + info.versionTag());
-        titleLabel.setFont(new Font("Segoe UI", Font.BOLD, 18));
-        titleLabel.setForeground(com.takeoutfix.shared.theme.ThemeColors.textPrimary());
-        headerPanel.add(titleLabel);
-
-        JLabel versionSub = new JLabel("Current Version: v" + AppVersion.getVersion() + " • What's changed in this release:");
-        versionSub.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        versionSub.setForeground(com.takeoutfix.shared.theme.ThemeColors.textSecondary());
-        headerPanel.add(versionSub);
-
-        root.add(headerPanel, BorderLayout.NORTH);
-
-        // 2. Changelog / Release Notes Content
-        JEditorPane notesPane = new JEditorPane();
-        notesPane.setContentType("text/html");
-        notesPane.setEditable(false);
-        notesPane.setOpaque(false);
-        notesPane.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, Boolean.TRUE);
-
-        String htmlNotes = formatReleaseNotesHtml(info);
-        notesPane.setText(htmlNotes);
-        notesPane.setCaretPosition(0);
-
-        JScrollPane scrollPane = new JScrollPane(notesPane);
-        scrollPane.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(com.takeoutfix.shared.theme.ThemeColors.cardBorder(), 1, true),
-                BorderFactory.createEmptyBorder(8, 12, 8, 12)
-        ));
-        scrollPane.getViewport().setBackground(com.takeoutfix.shared.theme.ThemeColors.inputBg());
-        scrollPane.getVerticalScrollBar().setUnitIncrement(14);
-
-        root.add(scrollPane, BorderLayout.CENTER);
-
-        // 3. Action Buttons Row
-        JPanel bottomRow = new JPanel(new BorderLayout(10, 0));
-        bottomRow.setOpaque(false);
-
-        JButton btnWeb = new JButton("View on GitHub ↗");
-        btnWeb.setFont(new Font("Segoe UI", Font.PLAIN, 11));
-        btnWeb.setFocusPainted(false);
-        btnWeb.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        btnWeb.addActionListener(e -> openDownloadPage(info.htmlUrl()));
-        bottomRow.add(btnWeb, BorderLayout.WEST);
-
-        JPanel rightBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        rightBtns.setOpaque(false);
-
-        JButton btnLater = new JButton("Later");
-        btnLater.setFont(new Font("Segoe UI", Font.PLAIN, 11));
-        btnLater.setFocusPainted(false);
-        btnLater.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        btnLater.addActionListener(e -> dialog.dispose());
-
-        JButton btnInstall = new JButton("Install OTA Update");
-        btnInstall.setFont(new Font("Segoe UI", Font.BOLD, 11));
-        btnInstall.setBackground(new Color(16, 185, 129));
-        btnInstall.setForeground(Color.WHITE);
-        btnInstall.setFocusPainted(false);
-        btnInstall.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        btnInstall.addActionListener(e -> {
-            dialog.dispose();
-            startOtaDownload(parent, info);
-        });
-
-        rightBtns.add(btnLater);
-        rightBtns.add(btnInstall);
-        bottomRow.add(rightBtns, BorderLayout.EAST);
-
-        root.add(bottomRow, BorderLayout.SOUTH);
-
-        dialog.setContentPane(root);
-        dialog.setVisible(true);
-    }
-
-    private static String formatReleaseNotesHtml(UpdateInfo info) {
-        String body = info != null ? info.releaseNotes() : "";
-        boolean isDark = com.takeoutfix.shared.theme.ThemeColors.isDark();
-        String textColor = isDark ? "#e2e8f0" : "#1e293b";
-        String accentColor = "#10b981";
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("<html><body style='font-family:Segoe UI, sans-serif; font-size:12px; color:").append(textColor).append("; margin:0; padding:4px;'>");
-
-        if (body == null || body.trim().isEmpty()) {
-            sb.append("<p>Release notes are not available. See the release page for details.</p>");
-        } else {
-            String[] lines = body.split("\\r?\\n");
-            boolean inList = false;
-            for (String rawLine : lines) {
-                String line = rawLine.trim();
-                if (line.isEmpty()) {
-                    if (inList) {
-                        sb.append("</ul>");
-                        inList = false;
-                    }
-                    continue;
-                }
-                if (line.startsWith("### ") || line.startsWith("## ") || line.startsWith("# ")) {
-                    if (inList) {
-                        sb.append("</ul>");
-                        inList = false;
-                    }
-                    String heading = line.replaceFirst("^#+\\s*", "");
-                    sb.append("<div style='font-weight:bold; font-size:13px; color:").append(accentColor).append("; margin:10px 0 4px 0;'>")
-                            .append(escapeHtml(heading)).append("</div>");
-                } else if (line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ")) {
-                    if (!inList) {
-                        sb.append("<ul style='margin:4px 0 6px 16px; padding:0; line-height:1.5;'>");
-                        inList = true;
-                    }
-                    String item = line.substring(2).trim();
-                    sb.append("<li style='margin-bottom:3px;'>").append(escapeHtml(item)).append("</li>");
-                } else {
-                    if (inList) {
-                        sb.append("</ul>");
-                        inList = false;
-                    }
-                    sb.append("<p style='margin:4px 0 6px 0; line-height:1.4;'>").append(escapeHtml(line)).append("</p>");
-                }
-            }
-            if (inList) {
-                sb.append("</ul>");
-            }
-        }
-
-        sb.append("</body></html>");
-        return sb.toString();
-    }
-
-    private static String escapeHtml(String text) {
-        if (text == null) return "";
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-    }
-
-    /**
-     * Downloads and installs the update directly inside the app with a progress dialog (OTA update).
-     */
-    public static void startOtaDownload(Component parent, UpdateInfo info) {
-        if (info == null) return;
-        String targetDownloadUrl = info.downloadUrl();
-        if (targetDownloadUrl == null || targetDownloadUrl.isBlank()) {
-            openDownloadPage(info.htmlUrl());
-            return;
-        }
-
-        Frame owner = (parent instanceof Frame) ? (Frame) parent : (parent != null ? (Frame) SwingUtilities.getWindowAncestor(parent) : null);
-        JDialog progressDialog = new JDialog(owner, "TakeoutFix OTA Updater", true);
-        progressDialog.setSize(440, 180);
-        progressDialog.setLocationRelativeTo(parent);
-        progressDialog.setLayout(new BorderLayout(10, 10));
-
-        JPanel panel = new JPanel();
-        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.setBorder(BorderFactory.createEmptyBorder(18, 20, 18, 20));
-
-        JLabel titleLabel = new JLabel("Downloading TakeoutFix " + info.versionTag() + "...");
-        titleLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        titleLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
-        panel.add(titleLabel);
-        panel.add(Box.createVerticalStrut(12));
-
-        JProgressBar pbar = new JProgressBar(0, 100);
-        pbar.setStringPainted(true);
-        pbar.setAlignmentX(Component.CENTER_ALIGNMENT);
-        pbar.setPreferredSize(new Dimension(380, 22));
-        panel.add(pbar);
-        panel.add(Box.createVerticalStrut(10));
-
-        JLabel statusLabel = new JLabel("Connecting to GitHub release server...");
-        statusLabel.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        statusLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
-        panel.add(statusLabel);
-
-        progressDialog.add(panel, BorderLayout.CENTER);
-
-        Thread downloadThread = new Thread(() -> {
-            try {
-                HttpClient client = HttpClient.newBuilder()
-                        .connectTimeout(Duration.ofSeconds(15))
-                        .followRedirects(HttpClient.Redirect.NORMAL)
-                        .build();
-
-                HttpRequest req = HttpRequest.newBuilder()
-                        .uri(URI.create(targetDownloadUrl))
-                        .header("User-Agent", "TakeoutFix-Desktop")
-                        .GET()
-                        .build();
-
-                HttpResponse<InputStream> resp = client.send(req, HttpResponse.BodyHandlers.ofInputStream());
-                if (resp.statusCode() != 200) {
-                    throw new Exception("HTTP error " + resp.statusCode());
-                }
-
-                long contentLength = resp.headers().firstValueAsLong("Content-Length").orElse(-1L);
-                File updatesDir = new File(System.getProperty("user.home"), ".takeoutfix/updates");
-                updatesDir.mkdirs();
-                File targetFile = new File(updatesDir, "takeoutfix-" + info.versionTag() + ".jar");
-
-                try (InputStream in = resp.body();
-                     java.io.FileOutputStream out = new java.io.FileOutputStream(targetFile)) {
-                    byte[] buffer = new byte[16384];
-                    long totalRead = 0;
-                    int read;
-                    while ((read = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, read);
-                        totalRead += read;
-                        if (contentLength > 0) {
-                            int pct = (int) ((totalRead * 100) / contentLength);
-                            double mbRead = totalRead / (1024.0 * 1024.0);
-                            double mbTotal = contentLength / (1024.0 * 1024.0);
-                            SwingUtilities.invokeLater(() -> {
-                                pbar.setValue(pct);
-                                statusLabel.setText(String.format(java.util.Locale.US, "Downloaded %.1f MB / %.1f MB (%d%%)", mbRead, mbTotal, pct));
-                            });
-                        }
-                    }
-                }
-
-                SwingUtilities.invokeLater(() -> {
-                    pbar.setValue(100);
-                    progressDialog.dispose();
-
-                    int restart = JOptionPane.showOptionDialog(parent,
-                            "TakeoutFix " + info.versionTag() + " has been downloaded successfully!\n\n"
-                                    + "Saved to:\n" + targetFile.getAbsolutePath() + "\n\n"
-                                    + "Would you like to restart now to launch the updated version?",
-                            "OTA Update Ready",
-                            JOptionPane.YES_NO_OPTION,
-                            JOptionPane.INFORMATION_MESSAGE,
-                            null,
-                            new String[]{"Restart Now", "Later"},
-                            "Restart Now");
-
-                    if (restart == 0) {
-                        try {
-                            new ProcessBuilder("java", "-jar", targetFile.getAbsolutePath()).start();
-                            System.exit(0);
-                        } catch (Exception launchErr) {
-                            JOptionPane.showMessageDialog(parent, "Please launch the new update manually:\n" + targetFile.getAbsolutePath(), "Manual Launch Required", JOptionPane.INFORMATION_MESSAGE);
-                        }
-                    }
-                });
-
-            } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> {
-                    progressDialog.dispose();
-                    int opt = JOptionPane.showOptionDialog(parent,
-                            "OTA automatic download failed: " + ex.getMessage() + "\n\nWould you like to open the GitHub releases page instead?",
-                            "OTA Update Failed",
-                            JOptionPane.YES_NO_OPTION,
-                            JOptionPane.WARNING_MESSAGE,
-                            null,
-                            new String[]{"Open Browser", "Cancel"},
-                            "Open Browser");
-                    if (opt == 0) {
-                        openDownloadPage(info.htmlUrl());
-                    }
-                });
-            }
-        }, "TakeoutFix-OTA-Downloader");
-
-        downloadThread.setDaemon(true);
-        downloadThread.start();
-        progressDialog.setVisible(true);
-    }
-
-    /**
-     * Fires a native OS push notification banner (Windows Action Center notification or macOS Notification Center).
-     */
-    private void showNativePushNotification(UpdateInfo info) {
-        if (!SystemTray.isSupported()) {
-            return;
-        }
-
+    private boolean tryCheckCdnManifest(HttpClient client) {
         try {
-            SystemTray tray = SystemTray.getSystemTray();
-            if (activeTrayIcon == null) {
-                Image image = Toolkit.getDefaultToolkit().createImage(
-                        UpdateCheckerService.class.getResource("/icons/icon.png")
-                );
-                activeTrayIcon = new TrayIcon(image, "TakeoutFix Update");
-                activeTrayIcon.setImageAutoSize(true);
-                tray.add(activeTrayIcon);
+            HttpRequest mReq = HttpRequest.newBuilder()
+                    .uri(URI.create(CDN_UPDATE_MANIFEST_URL))
+                    .timeout(Duration.ofSeconds(6))
+                    .header("User-Agent", "TakeoutFix-Desktop/" + AppVersion.getVersion())
+                    .GET()
+                    .build();
+            HttpResponse<String> mResp = client.send(mReq, HttpResponse.BodyHandlers.ofString());
+            if (mResp.statusCode() != 200) {
+                return false;
             }
-
-            activeTrayIcon.displayMessage(
-                    "TakeoutFix Update Available",
-                    "Version " + info.versionTag() + " is ready. Click to update.",
-                    TrayIcon.MessageType.INFO
-            );
-
+            UpdateManifest manifest = UpdateManifest.fromJson(mResp.body());
+            String version = manifest.getVersion();
+            if (version == null || version.isBlank()) {
+                return false;
+            }
+            String tagName = version.startsWith("v") ? version : "v" + version;
+            UpdateManifest.PlatformAsset pa = manifest.resolveCurrentPlatformAsset();
+            String downloadUrl = "";
+            String sha256 = "";
+            long assetSize = 0L;
+            if (pa != null && UpdateVerifier.hasValidSha256(pa.getSha256()) && pa.getSizeBytes() > 0
+                    && pa.getDownloadUrl() != null && pa.getDownloadUrl().startsWith("https://")) {
+                downloadUrl = pa.getDownloadUrl();
+                sha256 = pa.getSha256();
+                assetSize = pa.getSizeBytes();
+            }
+            if (downloadUrl.isBlank()) {
+                return false; // Fall back to GitHub Releases API when CDN manifest has no verified checksum
+            }
+            boolean isNewer = AppVersion.isNewerThanCurrent(tagName);
+            UpdateInfo info = new UpdateInfo(tagName, "TakeoutFix " + tagName, RELEASES_PAGE,
+                    manifest.getReleaseNotes() != null ? manifest.getReleaseNotes() : "",
+                    downloadUrl, isNewer, sha256, assetSize, manifest);
+            this.latestUpdate = info;
+            if (isNewer) {
+                for (Consumer<UpdateInfo> listener : listeners) {
+                    try {
+                        listener.accept(info);
+                    } catch (RuntimeException ignored) {}
+                }
+            }
+            return true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return true;
         } catch (Exception ignored) {
-            // Notification dispatch is non-fatal
+            return false;
         }
     }
 
-    private static void openDownloadPage(String url) {
-        try {
-            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                Desktop.getDesktop().browse(URI.create(url));
+    static boolean matchesReleaseAsset(String releaseTag, String manifestVersion,
+                                       UpdateManifest.PlatformAsset platformAsset, JSONArray assets) {
+        String version = releaseTag.startsWith("v") ? releaseTag.substring(1) : releaseTag;
+        String declaredVersion = manifestVersion.startsWith("v") ? manifestVersion.substring(1) : manifestVersion;
+        String url = platformAsset.getDownloadUrl();
+        long size = platformAsset.getSizeBytes();
+        if (version.isBlank() || !version.equals(declaredVersion) || url.isBlank() || size <= 0) {
+            return false;
+        }
+
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.optJSONObject(i);
+            if (asset != null && url.equals(asset.optString("browser_download_url"))
+                    && !"update.json".equalsIgnoreCase(asset.optString("name"))) {
+                String digest = asset.optString("digest");
+                return asset.optLong("size", -1) == size
+                        && (digest.isEmpty() || digest.equalsIgnoreCase("sha256:" + platformAsset.getSha256()));
             }
-        } catch (Exception ignored) {}
+        }
+        return false;
     }
 }

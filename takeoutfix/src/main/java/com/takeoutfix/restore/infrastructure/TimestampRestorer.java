@@ -9,6 +9,7 @@ import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.DosFileAttributeView;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -34,31 +35,7 @@ public class TimestampRestorer {
      * @throws IOException If reading the JSON fails.
      */
     public Instant restoreFromJson(File mediaToModify, File json, Optional<Instant> takeoutRef) throws IOException {
-        String jsonText = Files.readString(json.toPath());
-        final Instant takeoutDateStartOfDay = takeoutRef.orElse(null);
-
-        Optional<Long> takenTs = findEpoch(jsonText, PHOTO_TAKEN_PATTERN);
-        Optional<Long> creationTs = findEpoch(jsonText, CREATION_TIME_PATTERN);
-        Optional<Long> modificationTs = findEpoch(jsonText, MODIFICATION_TIME_PATTERN);
-
-        Optional<Long> creationTsFiltered = creationTs.filter(ts -> {
-            if (takeoutDateStartOfDay == null) return true;
-            Instant creationInstant = Instant.ofEpochSecond(ts).truncatedTo(java.time.temporal.ChronoUnit.DAYS);
-            return !creationInstant.equals(takeoutDateStartOfDay);
-        });
-
-        Optional<Long> modificationTsFiltered = modificationTs.filter(ts -> {
-            if (takeoutDateStartOfDay == null) return true;
-            Instant modInstant = Instant.ofEpochSecond(ts).truncatedTo(java.time.temporal.ChronoUnit.DAYS);
-            return !modInstant.equals(takeoutDateStartOfDay);
-        });
-
-        long chosen = takenTs
-                .or(() -> creationTsFiltered)
-                .or(() -> modificationTsFiltered)
-                .orElseThrow(() -> new IOException("No usable timestamp in metadata: " + json));
-
-        Instant dateTaken = Instant.ofEpochSecond(chosen);
+        Instant dateTaken = parseInstantFromJson(json, takeoutRef);
         applyFileTimes(mediaToModify.toPath(), dateTaken);
 
         return dateTaken;
@@ -68,7 +45,7 @@ public class TimestampRestorer {
      * Extracts the target timestamp from the JSON without modifying any file.
      */
     public Instant parseInstantFromJson(File json, Optional<Instant> takeoutRef) throws IOException {
-        String jsonText = Files.readString(json.toPath());
+        String jsonText = TakeoutSidecar.read(json.toPath());
         final Instant takeoutDateStartOfDay = takeoutRef.orElse(null);
 
         Optional<Long> takenTs = findEpoch(jsonText, PHOTO_TAKEN_PATTERN);
@@ -110,34 +87,19 @@ public class TimestampRestorer {
         applyFileTimes(file.toPath(), when);
     }
 
+    boolean canStoreFileTimestamp(File file, Instant when) throws IOException {
+        int year = when.atZone(ZoneId.systemDefault()).getYear();
+        if (year >= 1980 && year <= 2107) return true;
+        String fileSystem = Files.getFileStore(file.toPath()).type();
+        return !fileSystem.equalsIgnoreCase("exFAT");
+    }
+
     public Optional<Instant> parseJsonTimestamp(File json, Optional<Instant> takeoutRef) {
         try {
-            String jsonText = Files.readString(json.toPath());
-            final Instant takeoutDateStartOfDay = takeoutRef.orElse(null);
-
-            Optional<Long> takenTs = findEpoch(jsonText, PHOTO_TAKEN_PATTERN);
-            Optional<Long> creationTs = findEpoch(jsonText, CREATION_TIME_PATTERN);
-            Optional<Long> modificationTs = findEpoch(jsonText, MODIFICATION_TIME_PATTERN);
-
-            Optional<Long> creationTsFiltered = creationTs.filter(ts -> {
-                if (takeoutDateStartOfDay == null) return true;
-                Instant creationInstant = Instant.ofEpochSecond(ts).truncatedTo(java.time.temporal.ChronoUnit.DAYS);
-                return !creationInstant.equals(takeoutDateStartOfDay);
-            });
-
-            Optional<Long> modificationTsFiltered = modificationTs.filter(ts -> {
-                if (takeoutDateStartOfDay == null) return true;
-                Instant modInstant = Instant.ofEpochSecond(ts).truncatedTo(java.time.temporal.ChronoUnit.DAYS);
-                return !modInstant.equals(takeoutDateStartOfDay);
-            });
-
-            long chosen = takenTs
-                    .or(() -> creationTsFiltered)
-                    .or(() -> modificationTsFiltered)
-                    .orElse(-1L);
-            if (chosen > 0) return Optional.of(Instant.ofEpochSecond(chosen));
-        } catch (Exception ignored) {}
-        return Optional.empty();
+            return Optional.of(parseInstantFromJson(json, takeoutRef));
+        } catch (IOException | RuntimeException unreadable) {
+            return Optional.empty();
+        }
     }
 
     private void applyFileTimes(Path path, Instant when) throws IOException {

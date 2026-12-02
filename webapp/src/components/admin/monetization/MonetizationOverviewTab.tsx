@@ -16,7 +16,6 @@ import {
   ToggleLeft,
   ToggleRight,
   RefreshCw,
-  Sparkles,
   Sliders,
 } from "lucide-react";
 
@@ -223,7 +222,6 @@ export default function MonetizationOverviewTab({
                 disabled={saving}
                 className="px-4 py-2 bg-purple-600 hover:bg-purple-500 active:scale-95 text-white font-bold text-xs rounded-xl transition-all shadow-sm flex items-center gap-2 cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5" />
                 <span>Save Appearance ({localOpacity}% · {localSize})</span>
               </button>
             )}
@@ -459,7 +457,6 @@ export default function MonetizationOverviewTab({
       <div className="p-5 rounded-xl admin-panel-card flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="space-y-1">
           <h3 className="text-sm font-bold text-zinc-900 dark:text-white flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-400" />
             Initialize / Sync Default Datasets
           </h3>
           <p className="text-xs text-zinc-600 dark:text-zinc-400 max-w-xl">

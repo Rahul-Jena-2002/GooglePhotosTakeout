@@ -29,6 +29,12 @@
     <loc>https://takeoutfix.pages.dev/guides</loc>
   </url>
   <url>
+    <loc>https://takeoutfix.pages.dev/guides/restore-photo-metadata</loc>
+  </url>
+  <url>
+    <loc>https://takeoutfix.pages.dev/guides/restore-multiple-takeout-zips</loc>
+  </url>
+  <url>
     <loc>https://takeoutfix.pages.dev/docs</loc>
   </url>
   <url>
@@ -47,9 +53,15 @@
     <loc>https://takeoutfix.pages.dev/guides/google-takeout-missing-photo-location</loc>
   </url>
   <url>
-    <loc>https://takeoutfix.pages.dev/restore-data</loc>
+    <loc>https://takeoutfix.pages.dev/guides/google-takeout-heic-live-photos-metadata</loc>
   </url>
   <url>
-    <loc>https://takeoutfix.pages.dev/tool</loc>
+    <loc>https://takeoutfix.pages.dev/guides/google-takeout-to-apple-photos-immich-synology</loc>
+  </url>
+  <url>
+    <loc>https://takeoutfix.pages.dev/guides/google-takeout-video-timestamps-quicktime-utc</loc>
+  </url>
+  <url>
+    <loc>https://takeoutfix.pages.dev/restore-data</loc>
   </url>
 </urlset>

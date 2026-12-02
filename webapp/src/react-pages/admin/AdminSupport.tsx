@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react"
-import { collection, query, orderBy, getDocs, updateDoc, doc, where, addDoc, onSnapshot, getDoc } from "firebase/firestore"
+import { useEffect, useRef, useState } from "react"
+import { collection, query, orderBy, updateDoc, doc, addDoc, onSnapshot, getDoc, arrayUnion } from "firebase/firestore"
 import { db } from "../../firebase"
 import { useAuth } from "../../contexts/AuthContext"
 import { useSearchParams } from "react-router-dom"
 import { Search, AlertCircle, X, Mail, CheckCircle2, Clock, Inbox, Star } from "lucide-react"
 import { useToastStore } from "../../store/useToastStore"
 import { AdminPagination, SortableHeader, sortItems, useAdminSort } from "../../components/admin/AdminPagination"
+import { Skeleton } from "../../components/ui/skeleton"
 
 function getStatusBadgeClass(status: string): string {
   switch (status) {
@@ -24,7 +25,8 @@ export default function AdminSupport() {
   const { adminData } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const [tickets, setTickets] = useState<any[]>([])
-  const [loading, setLoading] = useState(true)
+  const [queueStatus, setQueueStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [queueAttempt, setQueueAttempt] = useState(0)
   const [filter, setFilter] = useState("all")
   const [typeFilter, setTypeFilter] = useState(() => searchParams.get("type") || "all")
   const [search, setSearch] = useState("")
@@ -42,84 +44,18 @@ export default function AdminSupport() {
   // Drawer states
   const [selectedTicket, setSelectedTicket] = useState<any>(null)
   const [replyBody, setReplyBody] = useState("")
+  const [sendingReply, setSendingReply] = useState(false)
+  const [ticketActionError, setTicketActionError] = useState("")
   const [ticketUser, setTicketUser] = useState<any>(null)
   const [adminsList, setAdminsList] = useState<any[]>([])
-
-  // Gemini AI Helpers for Admin Support Responses
-  const [aiLoading, setAiLoading] = useState(false)
-  const [aiStatus, setAiStatus] = useState("")
-  // Gemini key loaded from Firestore settings/system — never hardcoded
-  const [geminiApiKey, setGeminiApiKey] = useState("")
+  const ticketDialog = useRef<HTMLDialogElement>(null)
+  const hasSelectedTicket = selectedTicket !== null
 
   useEffect(() => {
-    const loadKey = async () => {
-      try {
-        const snap = await getDoc(doc(db, "settings", "system"))
-        if (snap.exists()) {
-          const val = snap.data().gemini_api_key || ""
-          if (val.startsWith("enc:v1:")) {
-            const savedMek = sessionStorage.getItem("tf_mek")
-            if (savedMek) {
-              const { decrypt, deriveKeyFromPassword } = await import("../../lib/crypto")
-              const salt = new Uint8Array(16)
-              const { key } = await deriveKeyFromPassword(savedMek, salt)
-              const decrypted = await decrypt(val, key)
-              setGeminiApiKey(decrypted)
-            } else {
-              console.warn("Gemini API key is encrypted in Firestore, but no Master Encryption Key (MEK) is active in this session. Unlock keys in Admin -> Keys & Secrets.")
-            }
-          } else {
-            setGeminiApiKey(val)
-          }
-        }
-      } catch (err) {
-        console.error("Failed to load Gemini API key:", err)
-      }
-    }
-    loadKey()
-  }, [])
-
-  const callGemini = async (promptText: string): Promise<string> => {
-    if (!geminiApiKey) {
-      useToastStore.getState().addToast("Gemini API key not configured. Add it in Admin → Keys & Secrets.", "error")
-      return ""
-    }
-    setAiLoading(true)
-    try {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiApiKey}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  text: promptText
-                }
-              ]
-            }
-          ]
-        })
-      })
-
-      if (!response.ok) {
-        throw new Error(`Gemini API returned error status: ${response.status}`)
-      }
-
-      const data = await response.json()
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || ""
-      return text.trim()
-    } catch (err: any) {
-      console.error("Gemini API Error:", err)
-      useToastStore.getState().addToast(`AI Assistant Error: ${err.message || 'Failed to communicate with Gemini.'}`, "error")
-      return ""
-    } finally {
-      setAiLoading(false)
-      setAiStatus("")
-    }
-  }
+    const dialog = ticketDialog.current
+    if (hasSelectedTicket && dialog && !dialog.open) dialog.showModal()
+    if (!hasSelectedTicket && dialog?.open) dialog.close()
+  }, [hasSelectedTicket])
 
   const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, setVal: (s: string) => void) => {
     const isCtrl = e.ctrlKey || e.metaKey
@@ -157,60 +93,29 @@ export default function AdminSupport() {
   }
 
 
-  const handleAIDraft = async () => {
-    if (!selectedTicket) return
-    setAiStatus("Drafting AI response...")
-    
-    const historyText = selectedTicket.replies && selectedTicket.replies.length > 0
-      ? selectedTicket.replies.map((r: any) => `${r.sender === 'user' ? 'User' : 'Support'}: "${r.message}"`).join("\n")
-      : ""
-
-    const prompt = `You are the TakeoutFix Customer Support Agent. Write a professional, polite, and helpful reply resolving the following support ticket.
-    Keep the tone friendly, reassuring, and clear. Do not use quotes or introductory phrases. Provide only the response text.
-
-Ticket Subject: ${selectedTicket.subject}
-Ticket Message: ${selectedTicket.message}
-${historyText ? `Previous Messages:\n${historyText}\n` : ""}
-
-Draft response:`
-
-    const draft = await callGemini(prompt)
-    if (draft) {
-      setReplyBody(draft)
-    }
-  }
-
-  const handleAIPolish = async () => {
-    if (!replyBody.trim()) return
-    setAiStatus("Polishing response...")
-
-    const prompt = `You are a professional editor. Rewrite and polish the following support reply to make it polite, professional, grammatically perfect, and clear. Maintain the original message's intent. Do not use quotes or introductory phrases. Provide only the polished text.
-
-Draft:
-${replyBody.trim()}
-
-Polished response:`
-
-    const polished = await callGemini(prompt)
-    if (polished) {
-      setReplyBody(polished)
-    }
-  }
-
   useEffect(() => {
-    setLoading(true)
-    let ticketDocs: any[] = []
-    let feedbackDocs: any[] = []
+    let active = true
+    let failed = false
+    let ticketDocs: any[] | undefined
+    let feedbackDocs: any[] | undefined
+
+    const failQueue = () => {
+      if (!active || failed) return
+      failed = true
+      setQueueStatus('error')
+      setSelectedTicket(null)
+    }
 
     const combine = () => {
+      if (!active || failed || !ticketDocs || !feedbackDocs) return
       const merged = [...ticketDocs, ...feedbackDocs].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
       setTickets(merged)
-      setLoading(false)
+      setQueueStatus('ready')
       
       // Keep selected ticket in sync in real time
       setSelectedTicket((prev: any) => {
         if (!prev) return null
-        const found = merged.find(t => t.id === prev.id)
+        const found = merged.find(t => t.id === prev.id && t._collection === prev._collection)
         return found || null
       })
     }
@@ -218,15 +123,12 @@ Polished response:`
     const qTickets = query(collection(db, "tickets"), orderBy("createdAt", "desc"))
     const unsubTickets = onSnapshot(qTickets, (snap) => {
       ticketDocs = snap.docs.map(d => ({
+        ...d.data(),
         id: d.id,
         _collection: "tickets",
-        ...d.data()
       }))
       combine()
-    }, (err) => {
-      console.error("Tickets listener error:", err)
-      setLoading(false)
-    })
+    }, failQueue)
 
     const unsubFeedback = onSnapshot(collection(db, "feedback"), (snap) => {
       feedbackDocs = snap.docs.map(d => {
@@ -235,70 +137,69 @@ Polished response:`
           ? data.createdAt
           : (data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now())
         return {
-          id: d.id,
-          _collection: "feedback",
           ticketId: `FDB-${d.id.slice(0, 6).toUpperCase()}`,
           category: "feedback",
           type: "FEEDBACK",
           status: data.status || "OPEN",
-          subject: `[Feedback - ${(data.category || "General").toUpperCase()}] ${data.rating ? `${data.rating}/5★` : ""}`,
+          subject: `Feedback (${data.category || "General"})`,
           message: data.message || "",
           email: data.email || "anonymous",
           displayName: data.displayName || "Anonymous User",
-          rating: data.rating || 5,
           createdAt: createdAtMs,
           replies: data.replies || [],
-          ...data
+          ...data,
+          id: d.id,
+          _collection: "feedback",
         }
       })
       combine()
-    }, (err) => {
-      console.warn("Feedback listener error in AdminSupport:", err)
-    })
+    }, failQueue)
 
     // Load admin list for assignment dropdown
     const unsubAdmins = onSnapshot(collection(db, "admins"), (snap) => {
       setAdminsList(snap.docs.map(d => d.data()))
-    }, (err) => {
-      console.error("Admins list query error:", err)
+    }, () => {
+      console.warn("Could not load the support assignee list.")
     })
 
     return () => {
+      active = false
       unsubTickets()
       unsubFeedback()
       unsubAdmins()
     }
-  }, [])
+  }, [queueAttempt])
 
-  const handleStatusChange = async (id: string, newStatus: string) => {
+  const handleStatusChange = async (targetCol: "tickets" | "feedback", id: string, newStatus: string) => {
     try {
-      const item = tickets.find(t => t.id === id)
-      const targetCol = item?._collection === "feedback" ? "feedback" : "tickets"
       await updateDoc(doc(db, targetCol, id), { status: newStatus })
-    } catch (err) {
-      console.error(err)
+    } catch {
+      useToastStore.getState().addToast("Could not update the ticket status. Try again.", "error")
     }
   }
 
-  const openTicketDetails = async (ticket: any) => {
+  const selectedOwnerUid = selectedTicket?.uid
+  useEffect(() => {
+    if (typeof selectedOwnerUid !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(selectedOwnerUid) || selectedOwnerUid === "anonymous") return
+    let current = true
+    void getDoc(doc(db, "users", selectedOwnerUid)).then((snapshot) => {
+      if (current) setTicketUser(snapshot.data() ?? null)
+    }).catch(() => {
+      if (current) console.warn("Could not load the ticket owner's profile.")
+    })
+    return () => { current = false }
+  }, [selectedOwnerUid])
+
+  const openTicketDetails = (ticket: any) => {
+    if (ticket.uid !== selectedOwnerUid) setTicketUser(null)
     setSelectedTicket(ticket)
     setReplyBody("")
-    setTicketUser(null)
-    
-    // Look up user details in real-time
-    try {
-      const qUser = query(collection(db, "users"), where("email", "==", ticket.email))
-      const userSnap = await getDocs(qUser)
-      if (!userSnap.empty) {
-        setTicketUser(userSnap.docs[0].data())
-      }
-    } catch (err) {
-      console.error("Failed to load user document for ticket:", err)
-    }
+    setTicketActionError("")
   }
 
   const handleAssign = async (adminUid: string) => {
     if (!selectedTicket) return
+    setTicketActionError("")
     try {
       const updates: any = { assignedTo: adminUid }
       // Auto-transition OPEN status to IN_PROGRESS on assignment
@@ -307,13 +208,14 @@ Polished response:`
       }
       const targetCol = selectedTicket._collection === "feedback" ? "feedback" : "tickets"
       await updateDoc(doc(db, targetCol, selectedTicket.id), updates)
-    } catch (err) {
-      console.error(err)
+    } catch {
+      setTicketActionError("Could not assign the ticket. Try again.")
     }
   }
 
   const handleClaimTicket = async () => {
     if (!selectedTicket || !adminData) return
+    setTicketActionError("")
     try {
       const updates: any = { assignedTo: adminData.uid }
       // Auto-transition OPEN status to IN_PROGRESS on claim
@@ -330,33 +232,35 @@ Polished response:`
         actorRole: adminData.role || "SUPPORT",
         action: "TICKET_CLAIM",
         target: selectedTicket.id,
-        description: `Claimed ${selectedTicket._collection === 'feedback' ? 'feedback' : 'ticket'}: "${selectedTicket.subject}"`,
+        description: selectedTicket._collection === "feedback" ? "Claimed feedback." : "Claimed support ticket.",
         timestamp: Date.now()
-      })
-    } catch (err) {
-      console.error("Failed to claim ticket:", err)
+      }).catch(() => console.warn("Could not record the ticket claim activity."))
+    } catch {
+      setTicketActionError("Could not claim the ticket. Try again.")
     }
   }
 
   const handleReply = async () => {
-    if (!selectedTicket || !replyBody.trim()) return
+    const message = replyBody.trim()
+    if (!selectedTicket || !message || sendingReply) return
+    setSendingReply(true)
+    setTicketActionError("")
     try {
       const newReply = {
         sender: 'admin',
-        message: replyBody.trim(),
+        message,
         timestamp: Date.now(),
         senderName: adminData?.displayName || "Support"
       }
       
-      const updatedReplies = [...(selectedTicket.replies || []), newReply]
       const targetCol = selectedTicket._collection === "feedback" ? "feedback" : "tickets"
 
       await updateDoc(doc(db, targetCol, selectedTicket.id), {
         status: "RESOLVED",
-        adminReply: replyBody.trim(),
-        repliedAt: Date.now(),
+        adminReply: message,
+        repliedAt: newReply.timestamp,
         repliedBy: adminData?.displayName || "Support",
-        replies: updatedReplies
+        replies: arrayUnion(newReply)
       })
 
       // Log activity
@@ -366,15 +270,16 @@ Polished response:`
         actorRole: adminData?.role || "SUPPORT",
         action: selectedTicket._collection === "feedback" ? "FEEDBACK_REPLY" : "TICKET_REPLY",
         target: selectedTicket.id,
-        description: `Replied and resolved: "${selectedTicket.subject}"`,
+        description: selectedTicket._collection === "feedback" ? "Replied to feedback." : "Replied to and resolved support ticket.",
         timestamp: Date.now()
-      })
+      }).catch(() => console.warn("Could not record the support reply activity."))
 
       setReplyBody("")
       useToastStore.getState().addToast("Reply sent and ticket resolved.", "success")
-    } catch (err) {
-      console.error(err)
-      useToastStore.getState().addToast("Failed to submit reply.", "error")
+    } catch {
+      setTicketActionError("Could not send the reply. Your draft is still here.")
+    } finally {
+      setSendingReply(false)
     }
   }
 
@@ -413,10 +318,28 @@ Polished response:`
   const activePriority = ticketUser ? getTicketPriority(ticketUser.plan || "free") : getTicketPriority("free")
 
   let tableRows: React.ReactNode = null
-  if (loading) {
+  if (queueStatus === 'loading') {
     tableRows = (
       <tr>
-        <td colSpan={5} className="px-6 py-8 text-center text-zinc-500">Loading tickets...</td>
+        <td colSpan={5} className="px-6 py-6">
+          <p role="status" className="text-sm text-muted-foreground">Loading the support queue…</p>
+          <div aria-hidden="true" className="mt-4 space-y-3">
+            <Skeleton className="h-5 w-48 max-w-full" />
+            <Skeleton className="h-5 w-36 max-w-full" />
+          </div>
+        </td>
+      </tr>
+    )
+  } else if (queueStatus === 'error') {
+    tableRows = (
+      <tr>
+        <td colSpan={5} className="px-6 py-6">
+          <p role="alert" className="text-sm text-foreground">Could not load the support queue.</p>
+          <button type="button" className="btn-monochrome-secondary mt-3 min-h-9 rounded-md px-3 text-sm" onClick={() => {
+            setQueueStatus('loading')
+            setQueueAttempt(attempt => attempt + 1)
+          }}>Retry</button>
+        </td>
       </tr>
     )
   } else if (filteredTickets.length === 0) {
@@ -431,18 +354,18 @@ Polished response:`
   } else {
     tableRows = paginatedTickets.map((t) => (
       <tr 
-        key={t.id} 
+        key={`${t._collection}/${t.id}`}
         onClick={() => openTicketDetails(t)}
         className="hover:bg-zinc-800/40 cursor-pointer transition-colors"
       >
         <td className="px-6 py-4">
           <div className="flex items-center gap-2 mb-0.5">
-            <span className="font-semibold text-zinc-200 max-w-[240px] truncate" title={t.subject}>
+            <button type="button" aria-haspopup="dialog" onClick={(event) => { event.stopPropagation(); openTicketDetails(t) }} className="max-w-[240px] truncate text-left font-semibold text-zinc-200 underline-offset-4 hover:underline focus-visible:underline" title={t.subject}>
               {t.subject}
-            </span>
+            </button>
             {(t.category === 'feedback' || t.ticketId?.startsWith('FDB-') || t.type === 'FEEDBACK') && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 text-[9px] font-bold flex-shrink-0">
-                <Star className="w-2.5 h-2.5 fill-amber-400" /> {t.rating || 5}★ Feedback
+                {Number.isInteger(t.rating) && t.rating >= 1 && t.rating <= 5 ? `Feedback · ${t.rating}/5` : 'Unrated feedback'}
               </span>
             )}
           </div>
@@ -462,7 +385,7 @@ Polished response:`
         <td className="px-6 py-4 text-right" onClick={(e) => e.stopPropagation()}>
           <select 
             value={t.status}
-            onChange={(e) => handleStatusChange(t.id, e.target.value)}
+            onChange={(e) => handleStatusChange(t._collection, t.id, e.target.value)}
             className="bg-zinc-950 border border-zinc-800 rounded text-xs px-2.5 py-1 text-zinc-300 focus:outline-none cursor-pointer"
           >
             <option value="OPEN">Open</option>
@@ -560,45 +483,44 @@ Polished response:`
             </tbody>
           </table>
         </div>
-        <AdminPagination
+        {queueStatus === 'ready' && <AdminPagination
           page={page}
           totalItems={sortedTickets.length}
           pageSize={pageSize}
           onPageChange={setPage}
-        />
+        />}
       </div>
 
-      {/* SLIDING DETAILS DRAWER PANEL */}
-      {selectedTicket && (
-        <div className="fixed inset-0 z-50 flex justify-end">
-          {/* Backdrop blur clickoff */}
-          <button 
-            type="button"
-            aria-label="Close modal backdrop"
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity border-0 p-0 cursor-default" 
-            onClick={() => setSelectedTicket(null)}
-          />
-
-          {/* Sliding Content Card */}
-          <div className="relative w-full max-w-lg bg-zinc-950 border-l border-zinc-800/80 h-full flex flex-col z-10 shadow-2xl animate-in slide-in-from-right duration-300">
+      <dialog
+        ref={ticketDialog}
+        aria-labelledby="admin-ticket-title"
+        onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close() }}
+        onClose={() => { setSelectedTicket(null); setReplyBody("") }}
+        className="fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-full w-full max-w-lg border-0 border-l border-zinc-800 bg-zinc-950 p-0 text-zinc-100 backdrop:bg-black/60"
+      >
+        {selectedTicket && (
+          <div className="flex h-full flex-col">
             {/* Header */}
             <div className="p-6 border-b border-zinc-900 bg-zinc-950 flex justify-between items-center">
               <div>
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                <h3 id="admin-ticket-title" className="text-base font-semibold text-zinc-100">
                   Ticket Details ({selectedTicket.ticketId || `#${selectedTicket.id.slice(0, 8)}`})
                 </h3>
                 <span className="font-mono text-[9px] text-zinc-500">Firestore Doc ID: {selectedTicket.id}</span>
               </div>
-              <button 
-                onClick={() => setSelectedTicket(null)}
-                className="text-zinc-500 hover:text-zinc-300 p-1.5 rounded-lg hover:bg-zinc-900 transition-all"
+              <button
+                type="button"
+                aria-label="Close ticket details"
+                onClick={() => ticketDialog.current?.close()}
+                className="rounded-md p-2 text-zinc-300 hover:bg-zinc-900 focus-visible:outline focus-visible:outline-2"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="h-5 w-5" />
               </button>
             </div>
 
             {/* Scrollable details */}
             <div className="flex-grow p-6 overflow-y-auto space-y-6">
+              {ticketActionError && <p role="alert" className="text-sm text-red-300">{ticketActionError}</p>}
               
               {/* Profile card & Priority */}
               <div className="p-4 bg-zinc-900/60 border border-zinc-800 rounded-xl space-y-3">
@@ -631,7 +553,7 @@ Polished response:`
               {/* Message Details */}
               <div className="space-y-2">
                 <h4 className="text-xs font-bold text-zinc-400 uppercase">Subject & Description</h4>
-                {selectedTicket.rating && (
+                {Number.isInteger(selectedTicket.rating) && selectedTicket.rating >= 1 && selectedTicket.rating <= 5 && (
                   <div className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs font-semibold text-amber-300">
                     <div className="flex items-center gap-0.5">
                       {[1, 2, 3, 4, 5].map((s) => (
@@ -728,7 +650,7 @@ Polished response:`
               {/* Developer Response Area */}
               <div className="space-y-2 pt-4 border-t border-zinc-900">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-zinc-400 uppercase">developer reply</h4>
+                  <h4 className="text-xs font-bold text-zinc-400 uppercase">Support reply</h4>
                   <span className="text-[9px] text-zinc-500 font-mono select-none">
                     Ctrl+B = <strong>bold</strong> | Ctrl+I = <em>italic</em> | Ctrl+U = <u>underline</u>
                   </span>
@@ -740,48 +662,22 @@ Polished response:`
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    <div className="relative">
-                      <textarea 
-                        placeholder="Write response that resolves user's issue... Use Ctrl+B/I/U to format selection."
-                        value={replyBody}
-                        onChange={(e) => setReplyBody(e.target.value)}
-                        onKeyDown={(e) => handleTextareaKeyDown(e, setReplyBody)}
-                        rows={5}
-                        disabled={aiLoading}
-                        className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-zinc-500 focus:bg-zinc-950 transition-all font-sans leading-relaxed resize-none disabled:opacity-50"
-                      />
-                      {aiLoading && (
-                        <div className="absolute inset-0 bg-black/60 rounded-xl flex items-center justify-center">
-                          <span className="text-xs font-bold text-zinc-400 animate-pulse">{aiStatus || 'Thinking...'}</span>
-                        </div>
-                      )}
-                    </div>
-                    
-                    {/* Gemini AI helper buttons */}
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={handleAIDraft}
-                        disabled={aiLoading}
-                        className="flex-1 py-1.5 px-3 bg-zinc-800/40 hover:bg-zinc-800/80 text-zinc-350 dark:text-zinc-200 border border-zinc-750 dark:border-zinc-700 text-[10px] font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                      >
-                        ✨ AI Draft Reply
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleAIPolish}
-                        disabled={aiLoading || !replyBody.trim()}
-                        className="flex-1 py-1.5 px-3 bg-zinc-800/40 hover:bg-zinc-800/80 text-zinc-350 dark:text-zinc-200 border border-zinc-750 dark:border-zinc-700 text-[10px] font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                      >
-                        ✨ AI Polish & Refine
-                      </button>
-                    </div>
+                    <textarea
+                      aria-label="Support reply"
+                      placeholder="Write a reply"
+                      value={replyBody}
+                      disabled={sendingReply}
+                      onChange={(e) => setReplyBody(e.target.value)}
+                      onKeyDown={(e) => handleTextareaKeyDown(e, setReplyBody)}
+                      rows={5}
+                      className="w-full resize-none rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-sm leading-relaxed text-white focus:border-zinc-500"
+                    />
                     <button
                       onClick={handleReply}
-                      disabled={!replyBody.trim()}
+                      disabled={sendingReply || !replyBody.trim()}
                       className="w-full h-10 bg-zinc-950 hover:bg-black dark:bg-white dark:hover:bg-zinc-100 text-zinc-100 dark:text-zinc-950 border border-zinc-950 dark:border-white disabled:opacity-50 font-bold rounded-lg shadow-sm text-xs transition-all flex items-center justify-center gap-2"
                     >
-                      <CheckCircle2 className="w-4 h-4" /> Send Reply & Resolve Ticket
+                      <CheckCircle2 aria-hidden="true" className="w-4 h-4" /> {sendingReply ? "Sending reply…" : "Send Reply & Resolve Ticket"}
                     </button>
                   </div>
                 )}
@@ -789,8 +685,8 @@ Polished response:`
 
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </dialog>
 
     </div>
   )

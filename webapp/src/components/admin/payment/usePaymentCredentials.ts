@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react"
 import { doc, onSnapshot, setDoc } from "firebase/firestore"
 import { db } from "../../../firebase"
-import { decrypt, encrypt, deriveKeyFromPassword } from "../../../lib/crypto"
+import { decrypt, encrypt } from "../../../lib/crypto"
+import { useMasterEncryptionKey } from "../keys/useMasterEncryptionKey"
 import { useToastStore } from "../../../store/useToastStore"
 
 interface GatewayConfig {
@@ -124,15 +125,13 @@ export const GATEWAY_CREDENTIALS: Record<string, GatewayConfig[]> = {
   ]
 }
 
-export function usePaymentCredentials() {
-  // --- MEK Encryption states ---
-  const [mek, setMek] = useState<string>("")
-  const [mekInput, setMekInput] = useState<string>("")
-  const [mekKey, setMekKey] = useState<CryptoKey | null>(null)
+export function usePaymentCredentials(accountId: string | null) {
+  const { mekInput, setMekInput, mekKey, handleMekSubmit, handleMekClear: clearMek } = useMasterEncryptionKey(accountId)
 
   // --- Credentials State ---
   const [credentials, setCredentials] = useState<Record<string, string>>({})
-  const [decryptedValues, setDecryptedValues] = useState<Record<string, string>>({})
+  const [decrypted, setDecrypted] = useState<{ key: CryptoKey; values: Record<string, string> } | null>(null)
+  const decryptedValues = decrypted && decrypted.key === mekKey ? decrypted.values : {}
   const [visibleKeys, setVisibleKeys] = useState<Record<string, boolean>>({})
   const [savingCreds, setSavingCreds] = useState<string | null>(null)
 
@@ -142,24 +141,6 @@ export function usePaymentCredentials() {
 
   const [gatewayApiKey, setGatewayApiKey] = useState("")
   const [cloudFunctionUrl, setCloudFunctionUrl] = useState("")
-
-  // --- Restore MEK from sessionStorage ---
-  useEffect(() => {
-    const restoreMek = async () => {
-      const savedMek = sessionStorage.getItem("tf_mek")
-      if (savedMek) {
-        try {
-          const salt = new Uint8Array(16)
-          const { key } = await deriveKeyFromPassword(savedMek, salt)
-          setMekKey(key)
-          setMek(savedMek)
-        } catch (err) {
-          console.error("Failed to restore MEK:", err)
-        }
-      }
-    }
-    restoreMek()
-  }, [])
 
   useEffect(() => {
     // 5. System secrets (dodo_api_key, gateway_api_key)
@@ -204,49 +185,34 @@ export function usePaymentCredentials() {
 
   // --- Decrypt dynamic credentials when MEK changes ---
   useEffect(() => {
+    const key = mekKey
+    if (!key) {
+      setDecrypted(null)
+      return
+    }
+    let cancelled = false
     const decryptAll = async () => {
       const decMap: Record<string, string> = {}
       for (const [id, value] of Object.entries(credentials)) {
         const def = Object.values(GATEWAY_CREDENTIALS).flat().find(x => x.id === id)
-        if (def && def.sensitive && value.startsWith("enc:v1:") && mekKey) {
+        if (def && def.sensitive && value.startsWith("enc:v1:")) {
           try {
-            decMap[id] = await decrypt(value, mekKey)
+            decMap[id] = await decrypt(value, key)
           } catch (e) {
             decMap[id] = ""
           }
         }
       }
-      setDecryptedValues(decMap)
+      if (!cancelled) setDecrypted({ key, values: decMap })
     }
-    if (mekKey) {
-      decryptAll()
-    } else {
-      setDecryptedValues({})
-    }
+    decryptAll()
+    return () => { cancelled = true }
   }, [credentials, mekKey])
 
-  const handleMekSubmit = async () => {
-    if (!mekInput.trim()) return
-    try {
-      const val = mekInput.trim()
-      const salt = new Uint8Array(16)
-      const { key } = await deriveKeyFromPassword(val, salt)
-      setMekKey(key)
-      setMek(val)
-      sessionStorage.setItem("tf_mek", val)
-      setMekInput("")
-      useToastStore.getState().addToast("Master key loaded. Confirm it matches the server key before saving credentials.", "info", 7000)
-    } catch (err: any) {
-      useToastStore.getState().addToast("Failed to process MEK: " + err.message, "error")
-    }
-  }
-
   const handleMekClear = () => {
-    setMek("")
-    setMekKey(null)
-    setMekInput("")
-    sessionStorage.removeItem("tf_mek")
-    setDecryptedValues({})
+    clearMek()
+    setDecrypted(null)
+    setVisibleKeys({})
     useToastStore.getState().addToast("Session lock applied. Credentials hidden.", "info")
   }
 
@@ -277,7 +243,6 @@ export function usePaymentCredentials() {
   }
 
   return {
-    mek,
     mekInput,
     setMekInput,
     mekKey,

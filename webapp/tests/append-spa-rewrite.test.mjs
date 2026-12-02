@@ -16,7 +16,7 @@ test('preserves client assets and adds the admin rewrite without duplication', (
     execFileSync(process.execPath, [script], { cwd: dir });
     const clientRedirects = readFileSync(join(dir, 'dist', 'client', '_redirects'), 'utf8');
     assert.match(clientRedirects, /\/old \/new 301/);
-    assert.equal(clientRedirects.split('/admin/* /admin.html 200').length - 1, 1);
+    assert.equal(clientRedirects.split('/admin/* /admin 200').length - 1, 1);
     assert.equal(existsSync(join(dir, 'dist', '_redirects')), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });

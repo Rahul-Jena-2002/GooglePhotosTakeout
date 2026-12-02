@@ -149,7 +149,6 @@ html.light .shadow:not(.tool-workspace-root *),
 html.light .shadow-md:not(.tool-workspace-root *),
 html.light .shadow-lg:not(.tool-workspace-root *),
 html.light .glass-card,
-html.light .compare-card,
 html.light .pricing-most-popular-card,
 html.light div[class*="shadow-"]:not(.tool-workspace-root *),
 html.light .admin-card,
@@ -190,7 +189,6 @@ html.light .aceternity-grid::before {
 /* Exclude spinners/loaders and radio elements from the overrides to preserve browser standards */
 [class*="rounded-full"]:not(.animate-spin):not([class*="spinner"]):not(.loading-spinner):not([type="radio"]):not(.tool-workspace-root *),
 .rounded-full:not(.animate-spin):not([class*="spinner"]):not(.loading-spinner):not([type="radio"]):not(.tool-workspace-root *),
-.compare-handle-circle,
 .avatar {
   border-radius: var(--radius) !important;
 }

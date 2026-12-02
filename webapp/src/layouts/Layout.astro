@@ -4,6 +4,7 @@ import { ClientRouter } from "astro:transitions";
 import AuthModal from "../react-pages/auth/AuthModal";
 import AdUnit from "../components/monetization/AdUnit";
 import FirebaseRuntimeConfig from "../components/common/FirebaseRuntimeConfig.astro";
+import ThemeBootstrap from "../components/common/ThemeBootstrap.astro";
 
 interface Props {
   title?: string;
@@ -26,7 +27,6 @@ const {
 
 // Normalized path check for routing & active links
 const currentPath = Astro.url.pathname.replace(/\/$/, "") || "/";
-const isHomePage = currentPath === "/" || currentPath === "/index" || currentPath === "/index.html";
 const shouldNoindex = isAuthPage || /^\/(?:admin|api)(?:\/|$)/.test(currentPath) || ["/dashboard", "/profile", "/offline", "/reviews"].includes(currentPath);
 const robotsDirective = Astro.props.robots ?? (shouldNoindex ? "noindex, nofollow" : "index, follow");
 const loadAdScript = !isToolPage && !isAuthPage && !robotsDirective.toLowerCase().includes('noindex');
@@ -37,6 +37,7 @@ const isActive = (path: string) => (path === "/" ? currentPath === "/" : current
 const mobileNavLinks = [
   { href: "/guides", label: "Guides" },
   { href: "/download", label: "Download" },
+  { href: "/reviews", label: "Reviews" },
   { href: "/support", label: "Support & FAQ" },
 ];
 
@@ -52,20 +53,7 @@ const canonicalUrl = `https://takeoutfix.pages.dev${cleanPath === "" ? "/" : cle
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <script is:inline>
-      (function() {
-        try {
-          var t = localStorage.getItem("takeoutfix_theme");
-          if (t === "dark") {
-            document.documentElement.classList.add("dark");
-            document.documentElement.classList.remove("light");
-          } else {
-            document.documentElement.classList.add("light");
-            document.documentElement.classList.remove("dark");
-          }
-        } catch(e) {}
-      })();
-    </script>
+    <ThemeBootstrap />
     <!-- Google AdSense Verification & Auto Ads (Canonical Placement) -->
     <meta name="google-adsense-account" content="ca-pub-7628736172233995" />
     {loadAdScript && <script
@@ -75,21 +63,7 @@ const canonicalUrl = `https://takeoutfix.pages.dev${cleanPath === "" ? "/" : cle
       crossorigin="anonymous"
     ></script>}
     <FirebaseRuntimeConfig />
-    <!-- Preload the image matching the saved theme. -->
-    {isHomePage && <script is:inline>
-      (() => {
-        const heroPreload = document.createElement("link");
-        heroPreload.rel = "preload";
-        heroPreload.as = "image";
-        heroPreload.href = document.documentElement.classList.contains("dark") ? "/hero-graphic-dark.webp" : "/hero-graphic-light.webp";
-        heroPreload.setAttribute("fetchpriority", "high");
-        document.head.appendChild(heroPreload);
-      })();
-    </script>}
-    <!-- Use system fonts without a separate font request. -->
     <style>
-      body { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
-
       /* Dynamic Monetization Appearance Settings (Controlled from Admin Center) */
       :root {
         --ad-opacity: 0.85;
@@ -267,7 +241,7 @@ const canonicalUrl = `https://takeoutfix.pages.dev${cleanPath === "" ? "/" : cle
       }
     </script>
 
-    {!isToolPage && <Fragment>
+    {loadAdScript && <Fragment>
     <!-- Google Ad Blocking Recovery & Funding Choices -->
     <script is:inline async src="https://fundingchoicesmessages.google.com/i/pub-7628736172233995?ers=1"></script>
     <script is:inline>(function() {function signalGooglefcPresent() {if (!window.frames['googlefcPresent']) {if (document.body) {const iframe = document.createElement('iframe'); iframe.style = 'width: 0; height: 0; border: none; z-index: -1000; left: -1000px; top: -1000px;'; iframe.style.display = 'none'; iframe.name = 'googlefcPresent'; document.body.appendChild(iframe);} else {setTimeout(signalGooglefcPresent, 0);}}}signalGooglefcPresent();})();</script>
@@ -313,9 +287,13 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
     </Fragment>}
   </head>
   <body class="bg-background text-foreground selection:bg-zinc-100 dark:selection:bg-zinc-800">
+    <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60] focus:rounded-md focus:border focus:border-border focus:bg-background focus:px-4 focus:py-3 focus:font-semibold focus:text-foreground focus:outline focus:outline-2 focus:outline-offset-2"
+    >Skip to main content</a>
     <!-- Top Micro Navigation Progress Bar (Instant visual response on page change) -->
-    <div id="astro-nav-progress" class="fixed top-0 left-0 right-0 h-[2.5px] z-[99999] pointer-events-none opacity-0 transition-opacity duration-150 bg-transparent">
-      <div id="astro-nav-bar" class="h-full w-0 bg-gradient-to-r from-blue-500 via-indigo-500 to-purple-500 shadow-[0_0_8px_rgba(99,102,241,0.8)] transition-all duration-200 ease-out"></div>
+    <div id="astro-nav-progress" class="fixed top-0 left-0 right-0 h-[2.5px] z-[99999] pointer-events-none opacity-0 motion-safe:transition-opacity motion-safe:duration-150 bg-transparent">
+      <div id="astro-nav-bar" class="h-full w-0 bg-violet-600 motion-safe:transition-[width] motion-safe:duration-200 dark:bg-violet-400"></div>
     </div>
 
     <div class="flex flex-col min-h-screen bg-background">
@@ -323,7 +301,7 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
       <!-- NAV CAPSULE -->
       <nav 
         id="navbar"
-        class="fixed top-0 left-0 right-0 w-full z-50 px-3 sm:px-6 md:px-8 py-2.5 transition-all duration-300 nav-header"
+        class="fixed top-0 left-0 right-0 w-full z-50 px-3 sm:px-6 md:px-8 py-2.5 nav-header"
       >
         <div class="w-full flex items-center justify-between relative z-10">
           <div class="flex items-center gap-2 md:gap-8">
@@ -334,7 +312,7 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
               aria-label="Toggle navigation menu"
               aria-controls="mobile-menu"
               aria-expanded="false"
-              class="lg:hidden p-1 text-white/80 hover:text-white focus:outline-none transition-colors mr-1 cursor-pointer"
+              class="mr-1 inline-flex min-h-9 min-w-9 items-center justify-center rounded-md text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 lg:hidden cursor-pointer"
             >
               <svg id="hamburger-icon" class="w-5 h-5" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
@@ -373,6 +351,7 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
 
               <a href="/guides" class={`nav-link px-3 py-1.5 transition-colors duration-150 ${isActive('/guides') || isActive('/restore-data') ? 'active text-[#8170CC] font-bold' : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'}`} data-astro-prefetch="hover">Guides</a>
               <a href="/download" class={`nav-link px-3 py-1.5 transition-colors duration-150 ${isActive('/download') ? 'active text-[#8170CC] font-bold' : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'}`} data-astro-prefetch="hover">Download</a>
+              <a href="/reviews" class={`nav-link px-3 py-1.5 transition-colors duration-150 ${isActive('/reviews') ? 'active text-[#8170CC] font-bold' : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'}`} data-astro-prefetch="hover">Reviews</a>
               <a href="/support" class={`nav-link px-3 py-1.5 transition-colors duration-150 ${isActive('/support') ? 'active text-[#8170CC] font-bold' : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'}`} data-astro-prefetch="hover">Support & FAQ</a>
             </div>
           </div>
@@ -383,7 +362,7 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
               href="https://github.com/sponsors/Rahul-Jena-2002" 
               target="_blank" 
               rel="noopener noreferrer"
-              class="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-pink-500/10 hover:bg-pink-500/20 text-[#bf3989] dark:text-pink-400 border border-pink-500/30 transition-all hover:scale-105 cursor-pointer shadow-xs whitespace-nowrap"
+              class="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-pink-500/10 hover:bg-pink-500/20 text-pink-800 dark:text-pink-400 border border-pink-500/30 cursor-pointer whitespace-nowrap"
               title="Support TakeoutFix on GitHub Sponsors"
             >
               <svg aria-hidden="true" height="14" width="14" viewBox="0 0 16 16" class="fill-current flex-shrink-0">
@@ -410,32 +389,34 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
             </button>
 
             <!-- Notifications Drawer -->
-            <div id="notification-container" class="relative hidden">
+            <div id="notification-container" class="hidden sm:relative">
               <button 
                 id="notification-btn"
-                class="btn-nav-control relative p-2 rounded-full cursor-pointer focus:outline-none transition-all"
+                class="btn-nav-control relative p-2 rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 aria-label="Notifications"
+                aria-expanded="false"
+                aria-controls="notification-dropdown"
               >
                 <svg class="w-4 h-4" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                 </svg>
-                <span id="notification-badge" class="absolute -top-1 -right-1 w-4 h-4 bg-red-500 rounded-full flex items-center justify-center text-[9px] font-bold text-white animate-pulse hidden">0</span>
+                <span id="notification-badge" aria-hidden="true" class="absolute -top-1 -right-1 h-4 min-w-4 items-center justify-center rounded-full bg-red-700 px-1 text-[10px] font-bold text-keep-light text-white hidden">0</span>
               </button>
               
               <!-- Dropdown -->
               <div 
                 id="notification-dropdown"
-                class="absolute right-0 top-full mt-2 w-72 bg-zinc-950/95 border border-white/10 rounded-xl py-2.5 shadow-2xl backdrop-blur-xl z-[100] hidden"
+                class="absolute right-0 top-full mt-2 hidden w-72 max-w-full rounded-lg border border-border bg-background py-2.5 shadow-sm z-[100] sm:max-w-none"
               >
-                <div class="px-4 py-2 border-b border-white/5 mb-1.5 text-left flex justify-between items-center">
-                  <p class="text-xs text-white/40 font-bold uppercase tracking-wider">Notifications</p>
-                  <span id="notification-count-label" class="text-[10px] text-indigo-400 font-bold font-mono">0 Alerts</span>
+                <div class="flex items-center justify-between gap-2 border-b border-border px-4 py-2 text-left">
+                  <span class="text-sm font-semibold text-foreground">Notifications</span>
+                  <span id="notification-count-label" class="text-xs tabular-nums text-foreground">0 unread</span>
                 </div>
                 <div id="notification-list" class="max-h-60 overflow-y-auto">
-                  <div class="px-4 py-6 text-center text-xs text-white/50">No new notifications</div>
+                  <div class="px-4 py-6 text-center text-sm text-foreground">No notifications</div>
                 </div>
-                <div class="border-t border-white/5 mt-1.5 pt-2 px-3">
-                  <a href="/support?tab=tickets" class="block text-center text-[10px] font-bold text-indigo-400 hover:text-indigo-300 uppercase tracking-wider py-1.5 bg-white/5 rounded-md hover:bg-white/10 transition-all">View Support Center</a>
+                <div class="border-t border-border px-3 pt-2">
+                  <a href="/support?tab=tickets" class="flex min-h-11 items-center justify-center text-sm font-medium text-foreground underline underline-offset-4">View Support Center</a>
                 </div>
               </div>
             </div>
@@ -446,7 +427,7 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
               href="/tool" 
               class={`hidden sm:inline-flex items-center text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
                 isActive('/tool') 
-                  ? 'text-zinc-900 dark:text-white' 
+                  ? 'active text-zinc-900 dark:text-white'
                   : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white'
               }`} 
               data-astro-reload
@@ -457,7 +438,7 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
             <!-- Auth Trigger Button / Dropdown -->
             <div id="auth-section" class="relative flex flex-col items-end">
               <!-- Loading spinner or loading indicator by default -->
-              <div id="auth-loading" class="w-7 h-7 border-2 border-white/10 border-t-white/80 rounded-full animate-spin"></div>
+              <div id="auth-loading" class="h-7 w-7 rounded-full border-2 border-border border-t-foreground motion-safe:animate-spin" role="status" aria-label="Checking account"></div>
               
               <!-- Sign In / Sign Up (logged out) -->
               <button
@@ -480,7 +461,9 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
                 <button 
                   id="profile-trigger-btn"
                   aria-label="User Profile Menu"
-                  class="btn-profile-trigger flex items-center gap-2 p-1 lg:px-3 lg:py-1.5 rounded-full bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:scale-[1.02] focus:outline-none transition-all shadow-sm cursor-pointer"
+                  aria-expanded="false"
+                  aria-controls="profile-dropdown"
+                  class="btn-profile-trigger flex items-center gap-2 p-1 lg:px-3 lg:py-1.5 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring cursor-pointer"
                 >
                   <span id="profile-name-span" class="text-xs font-semibold text-white/80 select-none hidden lg:inline-block">Hi, User</span>
                   <div id="profile-avatar-circle" class="profile-avatar-circle w-7 h-7 rounded-full bg-zinc-950 flex items-center justify-center font-bold text-xs text-white border border-white/10 flex-shrink-0 overflow-hidden">U</div>
@@ -489,15 +472,15 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
                 <!-- Desktop Dropdown -->
                 <div 
                   id="profile-dropdown"
-                  class="absolute right-0 top-full mt-2 w-56 bg-zinc-950/95 border border-white/10 rounded-xl py-2 shadow-2xl backdrop-blur-xl z-[100] hidden"
+                  class="absolute right-0 top-full mt-2 hidden w-56 rounded-lg border border-border bg-background py-2 shadow-sm z-[100]"
                 >
                   <div class="px-4 py-2 border-b border-white/5 mb-1.5 text-left">
-                    <p class="text-xs text-white/40 font-bold uppercase tracking-wider">Account</p>
+                    <p class="text-xs font-semibold text-foreground">Account</p>
                     <p id="dropdown-fullname" class="text-sm font-semibold text-white truncate max-w-full">User</p>
                     <p id="dropdown-username" class="text-xs text-zinc-500 dark:text-zinc-400 font-semibold font-mono truncate max-w-full hidden">@username</p>
                   </div>
                   <a href="/profile" class="flex items-center px-4 py-2 text-sm text-white/70 hover:text-white hover:bg-white/5 transition-colors text-left w-full" data-astro-prefetch="hover">Profile</a>
-                  <a href="/dashboard" class="flex items-center px-4 py-2 text-sm text-white/70 hover:text-white hover:bg-white/5 transition-colors text-left w-full" data-astro-prefetch="hover">My Uploads</a>
+                  <a href="/dashboard" class="flex items-center px-4 py-2 text-sm text-white/70 hover:text-white hover:bg-white/5 transition-colors text-left w-full" data-astro-prefetch="hover">Restore History</a>
                   <a id="dropdown-admin-link" href="/admin" class="flex items-center px-4 py-2 text-sm text-amber-400 hover:text-amber-300 hover:bg-white/5 transition-colors text-left w-full hidden" data-astro-reload>Admin Center</a>
                   <div class="border-t border-white/5 my-1.5"></div>
                   <button 
@@ -514,7 +497,7 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
         </div>
 
         <!-- Mobile Menu Panel -->
-        <div id="mobile-menu" class="hidden lg:hidden border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-black backdrop-blur-2xl px-4 pt-3 pb-6 transition-all duration-300 max-h-[85vh] overflow-y-auto shadow-2xl">
+        <div id="mobile-menu" class="hidden max-h-[85vh] overflow-y-auto px-4 pt-3 pb-6 lg:hidden">
           <div class="flex flex-col gap-1.5 font-sans">
             <!-- Navigation Links -->
             <div class="flex items-center justify-between px-2 py-1">
@@ -524,16 +507,7 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
             <a href="/" class={`mobile-nav-link py-2 px-3 rounded-lg text-sm font-medium transition-all ${isActive('/') ? 'active text-[#8170CC] font-bold bg-[#8170CC]/10 dark:bg-[#8170CC]/15' : 'text-zinc-700 dark:text-white/70 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/5'}`} data-astro-prefetch="tap">Home</a>
             <!-- Restore Tool Link in Mobile Menu -->
             <div class="py-1">
-              <a href="/tool" class="mobile-nav-link py-2 px-3 rounded-lg text-sm font-semibold flex items-center justify-between hover:bg-zinc-100 dark:hover:bg-zinc-900" data-astro-reload>
-                <div class="flex items-center gap-2">
-                  <span class="text-indigo-400">⚡</span>
-                  <div>
-                    <div class="text-zinc-900 dark:text-white font-medium">Restore Google Takeout</div>
-                    <div class="text-[11px] text-zinc-500">Google Photos Metadata Restorer</div>
-                  </div>
-                </div>
-                <span class="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-bold">Free</span>
-              </a>
+              <a href="/tool" class="mobile-nav-link block rounded-lg px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted" data-astro-reload>Restore Google Takeout</a>
             </div>
 
             {mobileNavLinks.map(({ href, label }) => (
@@ -565,121 +539,65 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
       </nav>
  
       <!-- MAIN CONTENT OUTLET -->
-      <main class="flex-1 pt-16 relative w-full overflow-x-clip flex flex-col">
+      <main id="main-content" tabindex="-1" class="flex-1 pt-16 relative w-full overflow-x-clip flex flex-col">
         <div class="animate-page flex-1 w-full flex flex-col">
           <slot />
         </div>
       </main>
 
-      <!-- Shared homepage footer used on every page. -->
-      <footer class="w-full border-t border-white/5 bg-black/40 backdrop-blur-md mt-auto py-16">
-          <div class="max-w-7xl mx-auto px-6">
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-12 mb-12">
-              
-              <!-- Column 1: Brand & Trademark Disclaimer -->
-              <div class="space-y-4">
-                <div class="flex items-center gap-2 text-white font-bold text-base">
-                  <svg class="w-5 h-5 flex-shrink-0" width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <defs>
-                      <linearGradient id="footer-logo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stop-color="#ffffff" />
-                        <stop offset="100%" stop-color="#a1a1aa" />
-                      </linearGradient>
-                    </defs>
-                    <rect x="9" y="1" width="1.5" height="1.5" fill="url(#footer-logo-grad)" />
-                    <rect x="14" y="2" width="1.5" height="1.5" fill="url(#footer-logo-grad)" />
-                    <rect x="11" y="4" width="1.5" height="1.5" fill="url(#footer-logo-grad)" />
-                    <rect x="8" y="5" width="1.5" height="1.5" fill="url(#footer-logo-grad)" />
-                    <rect x="15" y="5" width="1.5" height="1.5" fill="url(#footer-logo-grad)" />
-                    <rect x="10" y="7" width="1.5" height="1.5" fill="url(#footer-logo-grad)" />
-                    <rect x="13" y="7" width="1.5" height="1.5" fill="url(#footer-logo-grad)" />
-                    <path d="M8 10H4C2.89543 10 2 10.8954 2 12V20C2 21.1046 2.89543 22 4 22H20C21.1046 22 22 21.1046 22 20V12C22 10.8954 21.1046 10 20 10H16" stroke="url(#footer-logo-grad)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-                    <path d="M2 20L8 14L13 19L18 13L22 17" stroke="url(#footer-logo-grad)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-                    <circle cx="16" cy="14" r="1.5" fill="url(#footer-logo-grad)" />
-                  </svg>
-                  TakeoutFix
-                </div>
-                <p class="text-xs text-zinc-300 leading-relaxed">
-                  Restore available photo dates and locations from Google Takeout on your device. Results depend on the information and file formats supported by the tool.
-                </p>
-              </div>
-
-              <!-- Column 2: Product Actions -->
-              <div>
-                <h3 class="text-xs font-bold text-white uppercase tracking-widest mb-4">Product</h3>
-                <ul class="space-y-3 text-xs">
-                  <li><a href="/tool" class="text-zinc-400 hover:text-white transition-colors">Restore Tool</a></li>
-                  <li><a href="/download" class="text-zinc-400 hover:text-white transition-colors">Download App</a></li>
-
-                  <li><a href="/restore-data#tech-specs" class="text-zinc-400 hover:text-white transition-colors">Technical Specifications</a></li>
-                </ul>
-              </div>
-
-              <!-- Column 3: Resources & Guides -->
-              <div>
-                <h3 class="text-xs font-bold text-white uppercase tracking-widest mb-4">Resources & Guides</h3>
-                <ul class="space-y-3 text-xs">
-                  <li><a href="/guides" class="text-indigo-400 hover:text-indigo-300 font-medium transition-colors">Educational Guides Hub</a></li>
-                  <li><a href="/restore-data" class="text-zinc-400 hover:text-white transition-colors">Complete Restoration Guide</a></li>
-                  <li><a href="/guides/google-takeout-common-errors-fix" class="text-zinc-400 hover:text-white transition-colors">Fix Wrong Photo Dates</a></li>
-                  <li><a href="/guides/google-takeout-missing-photo-location" class="text-zinc-400 hover:text-white transition-colors">Missing Photo Locations</a></li>
-                  <li><a href="/guides/google-takeout-json-metadata-explained" class="text-zinc-400 hover:text-white transition-colors">Understanding JSON Files</a></li>
-                  <li><a href="/restore-data#tech-specs" class="text-zinc-400 hover:text-white transition-colors">Technical Architecture</a></li>
-                </ul>
-              </div>
-
-              <!-- Column 4: Company & Support -->
-              <div>
-                <h3 class="text-xs font-bold text-white uppercase tracking-widest mb-4">Company & Support</h3>
-                <ul class="space-y-3 text-xs">
-                  <li><a href="/about" class="text-zinc-400 hover:text-white transition-colors">About Us</a></li>
-                  <li><a href="/contact" class="text-zinc-400 hover:text-white transition-colors">Contact Support</a></li>
-                  <li><a href="/disclaimer" class="text-zinc-400 hover:text-white transition-colors">Disclaimer</a></li>
-                  <li><a href="/privacy" class="text-zinc-400 hover:text-white transition-colors">Privacy, Cookies &amp; Data</a></li>
-                  <li><a href="/terms" class="text-zinc-400 hover:text-white transition-colors">Terms of Service</a></li>
-                  <li>
-                    <a href="https://github.com/Rahul-Jena-2002/GooglePhotosTakeout" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-zinc-400 hover:text-white transition-colors font-semibold">
-                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.477 2 12c0 4.418 2.865 8.166 6.839 9.49.5.092.682-.217.682-.483 0-.237-.009-.868-.013-1.703-2.782.605-3.369-1.342-3.369-1.342-.454-1.155-1.11-1.463-1.11-1.463-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0112 6.836a9.59 9.59 0 012.504.337c1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.202 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.163 22 16.418 22 12c0-5.523-4.477-10-10-10z"/></svg>
-                      Source on GitHub
-                    </a>
-                  </li>
-                  <li class="pt-1">
-                    <span class="text-zinc-400 block text-[10px] uppercase tracking-wider font-bold">Direct Email Support</span>
-                    <a href="mailto:takeoutfix.support@gmail.com" class="text-indigo-400 hover:text-indigo-300 transition-colors font-medium">takeoutfix.support@gmail.com</a>
-                  </li>
-                </ul>
-              </div>
-
+      <footer class="mt-auto w-full border-t border-border bg-background px-6 py-10 text-foreground sm:py-12">
+        <div class="mx-auto max-w-7xl space-y-8">
+          <div class="grid gap-8 lg:grid-cols-[minmax(0,1fr)_2fr]">
+            <div class="max-w-xs space-y-2">
+              <p class="text-base font-semibold">TakeoutFix</p>
+              <p class="text-sm leading-relaxed text-muted-foreground">
+                Restore available photo dates and locations from Google Takeout on your device.
+              </p>
             </div>
 
-            <!-- Bottom Row: Copyright, Trademark Disclaimer & Build details -->
-            <div class="border-t border-zinc-200 dark:border-white/5 pt-8 flex flex-col gap-4 text-[11px] text-zinc-500 dark:text-zinc-400 w-full" style="width: 100%;">
-              <!-- Trademark Disclaimer — visible for Google Ads Reseller/Informational Site compliance -->
-              <div class="w-full block" style="width: 100%;">
-                <p class="w-full text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed border border-zinc-300 dark:border-zinc-700/60 rounded-xl p-4 sm:p-5 bg-zinc-50/80 dark:bg-zinc-900/60 shadow-sm block" style="width: 100% !important; max-width: 100% !important; box-sizing: border-box;">
-                  <strong class="text-zinc-900 dark:text-white font-semibold">Disclosure:</strong> Google Takeout™ and Google Photos™ are trademarks of Google LLC.
-                  TakeoutFix is an independent software utility and is <strong class="text-zinc-900 dark:text-white font-semibold">not affiliated with, endorsed by, or sponsored by Google LLC</strong> in any way.
-                  This tool is designed to work with files exported from Google services and does not represent or provide official Google support.
-                </p>
+            <nav aria-label="Footer" class="grid gap-6 text-sm sm:grid-cols-3 [&_a]:underline [&_a]:underline-offset-4 [&_a:focus-visible]:outline [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-4">
+              <div class="space-y-2">
+                <h2 class="font-semibold">Restore tools</h2>
+                <ul class="space-y-2">
+                  <li><a href="/tool">Browser restore tool</a></li>
+                  <li><a href="/download">Download desktop app</a></li>
+                  <li><a href="/restore-data#tech-specs">Supported files and metadata</a></li>
+                </ul>
               </div>
-              <div class="flex flex-col md:flex-row items-center justify-between gap-4 w-full" style="width: 100%;">
-                <div>
-                                  &copy; {new Date().getFullYear()} TakeoutFix. All rights reserved. &middot;
-                  <a href="/about" class="hover:text-zinc-900 dark:hover:text-zinc-200 transition-colors ml-1">About</a> &middot;
-                  <a href="/contact" class="hover:text-zinc-900 dark:hover:text-zinc-200 transition-colors ml-1">Contact</a> &middot;
-                  <a href="/disclaimer" class="hover:text-zinc-900 dark:hover:text-zinc-200 transition-colors ml-1">Disclaimer</a> &middot;
-                  <a href="/privacy" class="hover:text-zinc-900 dark:hover:text-zinc-200 transition-colors ml-1">Privacy &amp; Cookies</a> &middot;
-                  <a href="/privacy#cookies" data-open-consent-settings={isToolPage ? undefined : ""} class="hover:text-zinc-900 dark:hover:text-zinc-200 transition-colors ml-1">Privacy &amp; cookie choices</a> &middot;
-                  <a href="/terms" class="hover:text-zinc-900 dark:hover:text-zinc-200 transition-colors ml-1">Terms</a> &middot;
-                  <a href="https://github.com/Rahul-Jena-2002/GooglePhotosTakeout" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-200 transition-colors ml-1">
-                    <svg class="w-3 h-3" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.477 2 12c0 4.418 2.865 8.166 6.839 9.49.5.092.682-.217.682-.483 0-.237-.009-.868-.013-1.703-2.782.605-3.369-1.342-3.369-1.342-.454-1.155-1.11-1.463-1.11-1.463-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0112 6.836a9.59 9.59 0 012.504.337c1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.202 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.163 22 16.418 22 12c0-5.523-4.477-10-10-10z"/></svg>
-                    GitHub
-                  </a>
-                </div>
+              <div class="space-y-2">
+                <h2 class="font-semibold">Guides</h2>
+                <ul class="space-y-2">
+                  <li><a href="/guides">All guides</a></li>
+                  <li><a href="/restore-data">Restore walkthrough</a></li>
+                  <li><a href="/guides/google-takeout-common-errors-fix">Fix wrong photo dates</a></li>
+                  <li><a href="/guides/google-takeout-missing-photo-location">Missing photo locations</a></li>
+                  <li><a href="/guides/google-takeout-json-metadata-explained">Understand Takeout JSON files</a></li>
+                </ul>
               </div>
-            </div>
+              <div class="space-y-2">
+                <h2 class="font-semibold">Support and policies</h2>
+                <ul class="space-y-2">
+                  <li><a href="/about">About TakeoutFix</a></li>
+                  <li><a href="/contact">Contact support</a></li>
+                  <li><a href="mailto:takeoutfix.support@gmail.com" class="break-all">takeoutfix.support@gmail.com</a></li>
+                  <li><a href="/privacy">Privacy Policy</a></li>
+                  <li><a href="/privacy#cookies" data-open-consent-settings={isToolPage ? undefined : ""}>Privacy &amp; cookie choices</a></li>
+                  <li><a href="/terms">Terms of Service</a></li>
+                  <li><a href="/disclaimer">Disclaimer</a></li>
+                  <li><a href="https://github.com/Rahul-Jena-2002/GooglePhotosTakeout" target="_blank" rel="noopener noreferrer">Source on GitHub<span class="sr-only"> (opens in a new tab)</span></a></li>
+                </ul>
+              </div>
+            </nav>
           </div>
-        </footer>
+
+          <div class="space-y-3 border-t border-border pt-5 text-sm leading-relaxed text-muted-foreground">
+            <p>
+              Google Takeout™ and Google Photos™ are trademarks of Google LLC. TakeoutFix is an independent software utility and is not affiliated with, endorsed by, or sponsored by Google LLC. TakeoutFix does not provide official Google support.
+            </p>
+            <p>&copy; {new Date().getFullYear()} TakeoutFix. All rights reserved.</p>
+          </div>
+        </div>
+      </footer>
     </div>
 
     <script is:inline>
@@ -714,116 +632,38 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
       });
     </script>
     
-    <div id="vanilla-toast-container" class="fixed top-[80px] right-6 z-[99999] flex flex-col gap-2.5 max-w-sm w-[calc(100%-2rem)] pointer-events-none items-end"></div>
+    <div id="vanilla-toast-container" aria-live="polite" aria-relevant="additions"
+      class="fixed inset-x-4 top-[80px] z-[99999] flex flex-col gap-2.5 pointer-events-none sm:left-auto sm:right-6 sm:w-80"></div>
 
     <!-- Global Auth Modal (popup sign-in/sign-up, available on every page) -->
     <AuthModal client:only="react" />
 
     <!-- CLIENT SIDE EVENT HANDLERS AND AUTH LISTENER -->
     <script>
-      import * as Sentry from "@sentry/astro";
+      import "../../sentry.client.config.js";
       import { auth, db, googleProvider, signInWithPopup, signOut } from "../firebase";
-      import { escapeHtml } from "../lib/escapeHtml";
-
       (window as any).showVanillaToast = (message: string, type: "error" | "success" = "error", title?: string) => {
         const container = document.getElementById("vanilla-toast-container");
         if (!container) return;
         const toast = document.createElement("div");
-        const defaultTitle = title || (type === "error" ? "Notice" : "Success");
-        const defaultIcon = type === "error" ? "⚠️" : "✅";
-
-        toast.className = `toast-right-slide pointer-events-auto flex items-start gap-3.5 p-4 rounded-xl border text-left shadow-2xl transition-all duration-300 w-full 
-          bg-white border-[#fee2e2] shadow-[0_10px_30px_rgba(0,0,0,0.06)] 
-          dark:bg-[#18181b] dark:border-[#27272a] dark:shadow-[0_10px_30px_rgba(0,0,0,0.5)]`;
-
-        toast.innerHTML = `
-          <span class="text-base mt-0.5 flex-shrink-0 select-none ${
-            type === "error" ? "text-[#ef4444] dark:text-[#f87171]" : "text-emerald-500"
-          }">${defaultIcon}</span>
-          <div class="flex-grow min-w-0 font-sans">
-            <strong class="block text-sm font-bold text-[#111827] dark:text-white leading-tight">${escapeHtml(defaultTitle)}</strong>
-            <p class="text-xs font-medium text-[#4b5563] dark:text-[#9ca3af] mt-1 leading-relaxed">${escapeHtml(message)}</p>
-          </div>
-        `;
+        toast.className = "pointer-events-auto w-full break-words rounded-lg border border-border bg-background p-4 text-left";
+        const heading = document.createElement("strong");
+        heading.className = "block text-sm font-semibold text-foreground";
+        heading.textContent = title || (type === "error" ? "Notice" : "Success");
+        const detail = document.createElement("p");
+        detail.className = "mt-1 text-sm leading-relaxed text-muted-foreground";
+        detail.textContent = message;
+        toast.append(heading, detail);
         container.appendChild(toast);
-        setTimeout(() => {
-          toast.classList.add("show");
-        }, 10);
-
-        const closeToast = () => {
-          toast.classList.remove("show");
-          setTimeout(() => {
-            toast.remove();
-          }, 450);
-        };
-
-        setTimeout(closeToast, 4500);
+        setTimeout(() => toast.remove(), 4500);
       };
-      import { initTheme, setupThemeEvents } from "../lib/browserTheme";
+      import { getBrowserTheme, initTheme, setupThemeEvents } from "../lib/browserTheme";
       import { initMobileMenu, highlightActiveLinks, setupNavDropdowns } from "../lib/browserNav";
       import { setupAuthListeners, setupAuthEvents, syncUserUI } from "../lib/browserAuth";
       import { renderNotifications } from "../lib/browserNotifications";
       import { initPowerManager } from "../lib/powerManager";
 
       initPowerManager();
-
-      const isDevHost = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-      if (!isDevHost && import.meta.env.PROD) {
-        Sentry.init({
-          dsn: "https://789a81283ea0ec0d1f762a19102c7a91@o4507198765277184.ingest.us.sentry.io/4508912384729182",
-        });
-      }
-
-      // Dev Console Live Logger to browser_console.log (throttled & batched to prevent navigation lag)
-      if (import.meta.env.DEV) {
-        let logQueue: { type: string; message: string }[] = [];
-        let flushTimer: any = null;
-
-        const flushLogs = () => {
-          if (logQueue.length === 0) return;
-          const batch = logQueue.splice(0, 20);
-          fetch('/api/dev-log', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(batch.length === 1 ? batch[0] : { type: 'BATCH', message: batch.map(b => `[${b.type}] ${b.message}`).join('\n') }),
-            keepalive: true
-          }).catch(() => {});
-        };
-
-        const sendDevLog = (type: string, args: any[], immediate = false) => {
-          try {
-            const message = args.map(a => {
-              if (a instanceof Error) return a.stack || a.message;
-              if (typeof a === 'object') {
-                try { return JSON.stringify(a); } catch { return String(a); }
-              }
-              return String(a);
-            }).join(' ');
-            if (message.includes('/api/dev-log')) return;
-            logQueue.push({ type, message });
-
-            if (immediate) {
-              flushLogs();
-            } else if (!flushTimer) {
-              flushTimer = setTimeout(() => {
-                flushTimer = null;
-                flushLogs();
-              }, 1200);
-            }
-          } catch {}
-        };
-
-        const _log = console.log;
-        const _warn = console.warn;
-        const _error = console.error;
-
-        console.log = (...args) => { _log(...args); sendDevLog('LOG', args); };
-        console.warn = (...args) => { _warn(...args); sendDevLog('WARN', args); };
-        console.error = (...args) => { _error(...args); sendDevLog('ERROR', args, true); };
-
-        window.addEventListener('error', (e) => sendDevLog('UNCAUGHT', [e.message, e.filename, e.lineno, e.colno], true));
-        window.addEventListener('unhandledrejection', (e) => sendDevLog('UNHANDLED_REJECTION', [e.reason?.stack || e.reason?.message || e.reason], true));
-      }
 
       const setupInteractionEvents = () => {
         initPowerManager();
@@ -841,7 +681,6 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
         const bar = document.getElementById("astro-nav-bar");
         if (progress && bar) {
           progress.style.opacity = "1";
-          bar.style.transition = "width 0.3s cubic-bezier(0.4, 0, 0.2, 1)";
           bar.style.width = "35%";
           setTimeout(() => { if (bar.style.width === "35%") bar.style.width = "65%"; }, 150);
           setTimeout(() => { if (bar.style.width === "65%") bar.style.width = "80%"; }, 400);
@@ -864,24 +703,16 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
         const bar = document.getElementById("astro-nav-bar");
         if (bar) bar.style.width = "93%";
 
-        const savedTheme = localStorage.getItem("takeoutfix_theme") || (document.documentElement.classList.contains("dark") ? "dark" : "light");
+        const theme = getBrowserTheme();
         if (e.newDocument && e.newDocument.documentElement) {
           e.newDocument.documentElement.classList.remove("light", "dark");
-          e.newDocument.documentElement.classList.add(savedTheme);
+          e.newDocument.documentElement.classList.add(theme);
         }
       });
 
       // Complete progress bar immediately after DOM swap (before React hydration)
       // This prevents the bar from appearing "stuck" while client:only components load
       document.addEventListener("astro:after-swap", () => {
-        const savedTheme = localStorage.getItem("takeoutfix_theme") || "light";
-        if (savedTheme === "dark") {
-          document.documentElement.classList.add("dark");
-          document.documentElement.classList.remove("light");
-        } else {
-          document.documentElement.classList.add("light");
-          document.documentElement.classList.remove("dark");
-        }
         try { initTheme(); } catch (e) {}
 
         // Complete bar right at DOM swap — page visually ready
@@ -891,7 +722,7 @@ window.__h82AlnkH6D91__("WyJwdWItNzYyODczNjE3MjIzMzk5NSIsW251bGwsbnVsbCxudWxsLCJ
           bar.style.width = "100%";
           setTimeout(() => {
             progress.style.opacity = "0";
-            setTimeout(() => { bar.style.transition = "none"; bar.style.width = "0%"; }, 200);
+            setTimeout(() => { bar.style.width = "0%"; }, 200);
           }, 150);
         }
       });

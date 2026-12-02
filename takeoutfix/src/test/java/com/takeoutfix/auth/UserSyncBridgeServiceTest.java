@@ -313,8 +313,9 @@ class UserSyncBridgeServiceTest {
     }
 
     @Test
-    @DisplayName("All users should have unlimited file processing permission")
+    @DisplayName("Signed-in free accounts have no file quota")
     void testFreeTierQuotaLimit() {
+        UserController.getCurrentUserProfile().putAll(Map.of("email", "free@example.test", "idToken", "test-token"));
         UserController.getCurrentUserProfile().put("plan", "free");
         UserController.getCurrentUserProfile().put("usedFiles", 200L);
 
@@ -326,6 +327,7 @@ class UserSyncBridgeServiceTest {
     @Test
     @DisplayName("Pro and Super tiers should have unlimited file processing permission")
     void testProAndSuperUnlimited() {
+        UserController.getCurrentUserProfile().putAll(Map.of("email", "paid@example.test", "idToken", "test-token"));
         UserController.getCurrentUserProfile().put("plan", "pro");
         UserController.getCurrentUserProfile().put("usedFiles", 5000L);
         assertTrue(bridgeService.canProcessMoreFiles(10000), "Pro tier must be unlimited");

@@ -104,6 +104,19 @@ public class MetadataMatcher {
         f = filesByName.get(nameNoExt + ".json");
         if (f != null) return Optional.of(f);
 
+        Matcher numbered = NUMBERED_PATTERN.matcher(name);
+        if (numbered.matches()) {
+            String base = numbered.group(1);
+            String number = numbered.group(2);
+            String extension = numbered.group(3);
+            f = filesByName.get(base + extension + ".supplemental-metadata" + number + ".json");
+            if (f != null) return Optional.of(f);
+            f = filesByName.get(base + ".supplemental-metadata" + number + ".json");
+            if (f != null) return Optional.of(f);
+            f = filesByName.get(base + extension + number + ".json");
+            if (f != null) return Optional.of(f);
+        }
+
         // 2. Edited/cropped/effects companion match: Google Takeout only creates JSON for the unedited original
         // e.g. "IMG_0316-edited.JPG" -> shares "IMG_0316.JPG.supplemental-metadata.json" or "IMG_0316.json"
         Matcher editedMatcher = EDITED_SUFFIX_PATTERN.matcher(nameNoExt);
@@ -298,5 +311,46 @@ public class MetadataMatcher {
             }
         }
         return out;
+    }
+
+    /** Returns true if the filename carries an edited/effects suffix (e.g. -edited). */
+    public static boolean isEditedVariant(File media) {
+        if (media == null) return false;
+        String name = media.getName();
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        return EDITED_SUFFIX_PATTERN.matcher(stem).find();
+    }
+
+    /** Returns the unedited stem if an edited suffix is present, otherwise the original stem. */
+    public static String uneditedStem(File media) {
+        String name = media.getName();
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        return EDITED_SUFFIX_PATTERN.matcher(stem).replaceFirst("");
+    }
+
+    /**
+     * Resolves a JSON sidecar for a Live Photo / Motion Photo companion clip (.mov/.mp4)
+     * from its sibling still image (.heic/.jpg/.jpeg) only when the clip has no direct JSON.
+     */
+    public Optional<File> findLivePhotoCompanionJson(File media, Map<String, File[]> dirCache) {
+        Optional<File> direct = findMatchingJson(media, dirCache);
+        if (direct.isPresent() || media == null) return direct;
+        String lower = media.getName().toLowerCase();
+        if (!lower.endsWith(".mov") && !lower.endsWith(".mp4")) return Optional.empty();
+        int dot = media.getName().lastIndexOf('.');
+        if (dot <= 0) return Optional.empty();
+        String stem = media.getName().substring(0, dot);
+        File parent = media.getParentFile();
+        if (parent == null) return Optional.empty();
+        for (String stillExt : List.of(".heic", ".HEIC", ".jpg", ".JPG", ".jpeg", ".JPEG")) {
+            File siblingStill = new File(parent, stem + stillExt);
+            if (siblingStill.isFile()) {
+                Optional<File> stillJson = findMatchingJson(siblingStill, dirCache);
+                if (stillJson.isPresent()) return stillJson;
+            }
+        }
+        return Optional.empty();
     }
 }

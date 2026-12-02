@@ -4,7 +4,7 @@
  * Scans directories for identical files by exact byte size and SHA-256 digests,
  * calculates recoverable disk space, and displays duplicates grouped together.
  */
-import { Copy, HardDrive, Play, Trash2, FolderUp } from "lucide-react"
+import { Copy, Play, Trash2, FolderUp } from "lucide-react"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 

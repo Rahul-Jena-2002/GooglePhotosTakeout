@@ -1,14 +1,16 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { type User, onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, EmailAuthProvider, signOut, reauthenticateWithPopup, reauthenticateWithCredential, deleteUser } from 'firebase/auth';
-import { doc, getDoc, getDocFromServer, setDoc, getDocsFromServer, collection, query, where, limit, deleteDoc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { type User, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, EmailAuthProvider, signOut, reauthenticateWithPopup, reauthenticateWithCredential, deleteUser } from 'firebase/auth';
+import { doc, getDoc, getDocFromServer, setDoc, getDocsFromServer, collection, query, where, limit, onSnapshot, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { ensureUserSession } from '../lib/firebase/ensureUserProfile';
+import { getTotpChallenge, TOTP_REQUIRED_EVENT } from '../lib/firebase/totpChallenge';
 import { indexedDbService } from '../lib/indexedDbService';
 import { acquireRestoreLock } from '../lib/restoreLock';
 import { useToastStore } from '../store/useToastStore';
-import { REGION_PRICING_CONFIGS, formatPrice, PLAN_PRICES, getRegionFromCountry } from '../lib/planPrices';
+import { REGION_PRICING_CONFIGS, formatPrice, PLAN_PRICES, getRegionFromCountry, type PlanPrices } from '../lib/planPrices';
 import { DEFAULT_COMPARISON_ROWS, DEFAULT_FEATURES_CONFIG, useSiteConfig, type ComparisonRow, type FeaturesConfig } from "./useSiteConfig";
 import { apiClient } from '../lib/api/apiClient';
+import { readCachedUserProfile, serializeCachedUserProfile } from '../lib/cachedUserProfile';
 
 export type PlanType = 'free' | 'recovery_pass' | 'pro' | 'super';
 export type AdminRole = 'SUPER_ADMIN' | 'ADMIN' | 'SUPPORT' | 'MODERATOR' | 'DEVELOPER';
@@ -19,7 +21,7 @@ export type { ComparisonRow, FeatureItem, FeaturesConfig } from "./useSiteConfig
 export type { PlanPrices, RegionPricingConfig, CountryOption } from '../lib/planPrices';
 export { REGION_PRICING_CONFIGS, formatPrice, getActivePrice, PLAN_PRICES, COUNTRIES, getRegionFromCountry } from '../lib/planPrices';
 
-import { isEmulatorDevelopment, isVerifiedSuperAdmin } from '../lib/adminAuth';
+import { isVerifiedAdmin, isVerifiedSuperAdmin } from '../lib/adminAuth';
 
 export interface UserData {
   uid?: string;
@@ -109,25 +111,19 @@ interface AuthContextType {
   reSyncAuthAndFeatures: () => Promise<void>;
 }
 
-const getPlanDeviceLimit = (_plan: string): number => {
-  return Infinity;
-};
-
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [userData, setUserDataState] = useState<UserData | null>(null);
 
-  const [adminData, setAdminDataState] = useState<AdminData | null>(null);
+  const [adminData, setAdminData] = useState<AdminData | null>(null);
   const adminRevision = useRef(0);
   const authRevision = useRef(0);
   const [loading, setLoading] = useState(true);
 
   const [sessionRegistered, setSessionRegistered] = useState(false);
   const [hasSeenSelfInSessions, setHasSeenSelfInSessions] = useState(false);
-  const [showDeviceLimitModal, setShowDeviceLimitModal] = useState(false);
-  const [pendingSessionData, setPendingSessionData] = useState<any>(null);
 
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'failed'>('synced');
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -136,32 +132,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUserDataState(data);
     try {
       if (data) {
-        localStorage.setItem("takeoutfix_user_data", JSON.stringify(data));
+        localStorage.setItem("takeoutfix_user_data", serializeCachedUserProfile(data));
       } else {
         localStorage.removeItem("takeoutfix_user_data");
       }
     } catch (_) {}
   };
 
-  const setAdminData = (data: AdminData | null) => {
-    setAdminDataState(data);
-    try {
-      if (data) {
-        localStorage.setItem("takeoutfix_admin_data", JSON.stringify(data));
-        sessionStorage.setItem("takeoutfix_admin_session", JSON.stringify({
-          uid: data.uid,
-          email: data.email,
-          displayName: data.displayName,
-          photoURL: data.photoURL,
-          role: data.role,
-          timestamp: Date.now()
-        }));
-      } else {
-        localStorage.removeItem("takeoutfix_admin_data");
-        sessionStorage.removeItem("takeoutfix_admin_session");
-      }
-    } catch (_) {}
-  };
   const REGION_DOC_IDS: Record<string, string> = {
     in: "India",
     cn: "China",
@@ -194,33 +171,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   } = useSiteConfig();
 
 
-  // Seed the local emulator only; live Firebase must not be reset by development startup.
-  useEffect(() => {
-    if (import.meta.env.DEV && import.meta.env.PUBLIC_FIREBASE_USE_LIVE !== 'true' && user && isVerifiedSuperAdmin(user)) {
-      const registerLocalAdmin = async () => {
-        try {
-          await setDoc(doc(db, "admins", user.uid), {
-            uid: user.uid,
-            email: user.email,
-            displayName: user.displayName || "Local Admin",
-            role: "SUPER_ADMIN",
-            status: "online",
-            lastSeen: Date.now(),
-            createdAt: Date.now()
-          }, { merge: true });
-          
-          await setDoc(doc(db, "users", user.uid), {
-            isAdmin: true
-          }, { merge: true });
-          
-          console.log("🚀 Registered current developer user as Super Admin in Firestore.");
-        } catch (e) {
-          console.warn("Auto-register admin failed:", e);
-        }
-      };
-      registerLocalAdmin();
-    }
-  }, [user]);
   const [selectedCountry, setSelectedCountryState] = useState<string>(() => {
     try {
       const isLocalhost = typeof window !== 'undefined' && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
@@ -396,7 +346,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     discounts: activeCampaignDiscounts,
   } : null;
 
-  const bannerText = `🎉 ${promoCardDetails?.title || 'Launch Promo'} — ${promoCardDetails?.currentPurchaseCount ?? 0} / ${promoCardDetails?.maxPurchaseLimit ?? '∞'} slots taken. Lock in your lifetime price before slots are gone!`;
+  const bannerText = `${promoCardDetails?.title || 'Launch Promo'}. ${promoCardDetails?.currentPurchaseCount ?? 0} / ${promoCardDetails?.maxPurchaseLimit ?? '∞'} slots taken.`;
 
   useEffect(() => {
     const regions = ['in', 't1', 't2', 't3', 'eu', 'jp', 'cn', 't4'];
@@ -420,8 +370,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
     window.addEventListener("takeoutfix-country-detected", handleCountryDetected);
-    void import('../lib/browserCountry').then(({ detectAndStoreCountry }) => detectAndStoreCountry()).catch((error) => {
-      console.warn("Country detection unavailable:", error);
+    void import('../lib/browserCountry').then(({ detectAndStoreCountry }) => detectAndStoreCountry()).catch(() => {
+      console.warn("Country detection unavailable");
     });
     
     const isLocalhost = typeof window !== 'undefined' && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
@@ -456,18 +406,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // Fetch user and admin records in parallel with catch handlers so Firestore 429/quota errors never crash auth initialization
     const [snap, adminSnap] = await Promise.all([
-      getDoc(docRef).catch((err) => {
-        console.warn("Firestore getDoc(users) quota/network error:", err?.message || err);
+      getDoc(docRef).catch(() => {
+        console.warn("Firestore could not read the account profile");
         return null;
       }),
-      getDocFromServer(adminRef).catch((err) => {
-        console.warn("Firestore getDoc(admins) quota/network error:", err?.message || err);
+      getDocFromServer(adminRef).catch(() => {
+        console.warn("Firestore could not read the administrator profile");
         return null;
       })
     ]);
     if (!isCurrentUser()) return;
 
-    const isAdminUser = (adminSnap && adminSnap.exists()) || isSuperAdmin;
+    const staffRecord = adminSnap?.exists() === true && !adminSnap.metadata.hasPendingWrites ? adminSnap : null;
+    const isAdminUser = isVerifiedAdmin(currentUser, staffRecord !== null);
+    const staffRole = isAdminUser ? staffRecord?.data()?.role : undefined;
+    const canManageUsers = isSuperAdmin || staffRole === 'SUPER_ADMIN' || staffRole === 'ADMIN';
 
     const profileData = {
       email: currentUser.email,
@@ -546,8 +499,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         pendingUpdates.lastName = nameParts.slice(1).join(' ') || '';
         data.lastName = pendingUpdates.lastName;
       }
-      // Ordinary clients cannot modify entitlement or admin fields.
-      if (!isAdminUser) {
+      // Keep profile and session writes within the current user's Firestore permissions.
+      if (!canManageUsers) {
         delete pendingUpdates.isAdmin;
         delete pendingUpdates.plan;
         delete pendingUpdates.expiresAt;
@@ -555,14 +508,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       // 6. Device session tracking
-      const currentPlan = data.plan || 'free';
-      const maxDevices = getPlanDeviceLimit(currentPlan);
       let updatedSessions = data.sessionIds ? [...data.sessionIds] : [];
 
       if (updatedSessions.includes(deviceSessionId)) {
         // If there are pending updates, write them. Otherwise, do NOT call setDoc!
         if (Object.keys(pendingUpdates).length > 0) {
-          await setDoc(docRef, pendingUpdates, { merge: true }).catch(console.error);
+          await setDoc(docRef, pendingUpdates, { merge: true }).catch(() => console.warn("Could not update the account profile."));
         }
         if (!isCurrentUser()) return;
         setUserData(data);
@@ -572,7 +523,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updatedSessions.push(deviceSessionId);
         if (updatedSessions.length > 20) updatedSessions = updatedSessions.slice(-20);
         pendingUpdates.sessionIds = updatedSessions;
-        await setDoc(docRef, pendingUpdates, { merge: true }).catch(console.error);
+        await setDoc(docRef, pendingUpdates, { merge: true }).catch(() => console.warn("Could not register the account session."));
         if (!isCurrentUser()) return;
         data.sessionIds = updatedSessions;
         setUserData(data);
@@ -584,15 +535,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Network failure / Firestore 429 quota error: preserve last-known-good entitlements!
       setSyncStatus('failed');
       setSyncError('Network unreachable. Preserving cached session & entitlements.');
-      const saved = typeof window !== 'undefined' ? localStorage.getItem("takeoutfix_user_data") : null;
-      if (saved) {
-        try {
-          const cachedData = JSON.parse(saved);
-          if (cachedData.uid === currentUser.uid && isCurrentUser()) {
-            setUserDataState(cachedData);
-            setSessionRegistered(true);
-          }
-        } catch (_) {}
+      const cachedData = readCachedUserProfile();
+      if (cachedData?.uid === currentUser.uid && isCurrentUser()) {
+        setUserDataState(cachedData);
+        setSessionRegistered(true);
       }
     } else {
       // New user registration (snap !== null && !snap.exists())
@@ -627,9 +573,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSessionRegistered(true);
         setSyncStatus('synced');
         setSyncError(null);
-      } catch (error) {
+      } catch {
         if (!isCurrentUser()) return;
-        console.warn('Failed to create or load account profile:', error);
+        console.warn('Failed to create or load account profile');
         setSyncStatus('failed');
         setSyncError('Could not load your account profile. Please check your connection and try again.');
         setSessionRegistered(false);
@@ -661,14 +607,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (adminNeedsWrite) {
-        await setDoc(adminRef, adminRecord, { merge: true }).catch(console.error);
+        await setDoc(adminRef, adminRecord, { merge: true }).catch(() => console.warn("Could not save the administrator profile."));
       }
       if (canApplyAdmin()) setAdminData(adminRecord);
-    } else if (adminSnap && adminSnap.exists()) {
-      const adminRecord = adminSnap.data() as AdminData;
+    } else if (isAdminUser && staffRecord) {
+      const adminRecord = staffRecord.data() as AdminData;
       if (currentUser.photoURL && adminRecord.photoURL !== currentUser.photoURL) {
         adminRecord.photoURL = currentUser.photoURL;
-        await updateDoc(adminRef, { photoURL: currentUser.photoURL }).catch(console.error);
+        await updateDoc(adminRef, { photoURL: currentUser.photoURL }).catch(() => console.warn("Could not update the administrator photo."));
       }
       if (canApplyAdmin()) setAdminData(adminRecord);
     } else {
@@ -723,8 +669,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             } else {
               if (canApplyAdmin()) setAdminData(null);
             }
-          } catch (err) {
-            console.error("Invite claim search failed:", err);
+          } catch {
+            console.error('[auth] Invitation claim failed.');
             useToastStore.getState().addToast("Could not accept the invitation. Check that your email is verified and try again.", "error", 7000);
             if (canApplyAdmin()) setAdminData(null);
           }
@@ -738,29 +684,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     if (navigator.storage && navigator.storage.persist) {
-      navigator.storage.persist().catch(console.warn);
-    }
-
-    const mockAuthUser = isEmulatorDevelopment() && typeof window !== 'undefined' ? localStorage.getItem("takeoutfix_mock_auth_user") : null;
-    if (mockAuthUser) {
-      try {
-        const u = JSON.parse(mockAuthUser);
-        setUser(u);
-        setLoading(false);
-        const plan = localStorage.getItem("takeoutfix_mock_auth_plan") || "free";
-        setUserData({
-          uid: u.uid,
-          email: u.email,
-          displayName: u.displayName,
-          usedBytes: 0,
-          plan: plan,
-          totalFilesProcessed: 0,
-          totalBytesProcessed: 0
-        } as any);
-        return () => {};
-      } catch (e) {
-        console.error("Failed to parse mock user data:", e);
-      }
+      navigator.storage.persist().catch(() => console.warn("Persistent browser storage is unavailable."));
     }
 
     // Browsing and guest-mode restoration do not require Firebase Auth.
@@ -789,8 +713,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
           if (revision !== authRevision.current || auth.currentUser !== u) return;
           localStorage.setItem("takeoutfix_last_uid", u.uid);
-        } catch (e) {
-          console.warn("Failed account check:", e);
+        } catch {
+          console.warn("Failed account check");
         }
         if (revision !== authRevision.current || auth.currentUser !== u) return;
         // Enforce 1-week automatic logout
@@ -808,19 +732,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 if (typeof window !== "undefined") {
                   window.location.href = "/";
                 }
-              }).catch(error => {
+              }).catch(() => {
                 localStorage.setItem(loginTimeKey, savedLoginTime);
-                console.error("Could not complete automatic sign-out:", error);
+                console.error("Could not complete automatic sign-out");
               });
               return;
             }
           }
-        } catch (e) {
-          console.warn("Failed to check session expiration:", e);
+        } catch {
+          console.warn("Failed to check session expiration");
         }
 
-        refreshUserData(u).catch(err => {
-          console.error("Failed to load user auth data:", err);
+        refreshUserData(u).catch(() => {
+          console.error("Failed to load user auth data");
         }).finally(() => {
           if (revision === authRevision.current && auth.currentUser === u) setLoading(false);
         });
@@ -845,7 +769,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!user || !auth || auth.currentUser?.uid !== user.uid) return;
     return onSnapshot(doc(db, 'admins', user.uid), { includeMetadataChanges: true }, (snapshot) => {
       if (auth.currentUser?.uid !== user.uid || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
-      if (snapshot.exists()) {
+      if (snapshot.exists() && auth.currentUser.emailVerified === true) {
         adminRevision.current++;
         setAdminData({ ...snapshot.data(), uid: user.uid } as AdminData);
       } else if (!isVerifiedSuperAdmin(user)) {
@@ -877,7 +801,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             console.log("⏰ Recovery pass snapshot: duration elapsed. Reverting to free tier by default.");
             data.plan = 'free';
             data.expiresAt = null;
-            updateDoc(userDocRef, { plan: 'free', expiresAt: null, passExpiredAt: passExpires }).catch(console.error);
+            updateDoc(userDocRef, { plan: 'free', expiresAt: null, passExpiredAt: passExpires }).catch(() => console.warn("Could not save the expired recovery pass."));
           }
         }
 
@@ -892,8 +816,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         setUserData(data);
       }
-    }, (err) => {
-      console.warn("Session listener error:", err);
+    }, () => {
+      console.warn("Session listener error");
     });
 
     return () => {
@@ -914,7 +838,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (Date.now() >= expiresAt) {
         console.log("⏰ Recovery pass duration ended in real-time. Reverting to free tier by default.");
         const userDocRef = doc(db, 'users', user.uid);
-        updateDoc(userDocRef, { plan: 'free', expiresAt: null, passExpiredAt: expiresAt }).catch(console.error);
+        updateDoc(userDocRef, { plan: 'free', expiresAt: null, passExpiredAt: expiresAt }).catch(() => console.warn("Could not save the expired recovery pass."));
         setUserData({ ...userData, plan: 'free', expiresAt: null, passExpiredAt: expiresAt });
         useToastStore.getState().addToast(
           "Your Recovery Pass duration has ended. Your account has returned to the Free tier by default.",
@@ -946,6 +870,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await signInWithPopup(auth, provider);
     } catch (err: any) {
+      const resolver = getTotpChallenge(auth, err);
+      if (resolver) {
+        const modalUnavailable = window.dispatchEvent(new CustomEvent(TOTP_REQUIRED_EVENT, { detail: resolver, cancelable: true }));
+        if (modalUnavailable) {
+          const query = new URLSearchParams({ redirect: window.location.pathname });
+          window.location.assign(`/login?${query}`);
+        }
+        return;
+      }
       if (
         err?.code === 'auth/popup-closed-by-user' ||
         err?.code === 'auth/cancelled-popup-request'
@@ -1013,11 +946,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const usageBatchesSnap = await getDocsFromServer(collection(db, 'users', user.uid, 'usageBatches'));
       const sessionsSnap = await getDocsFromServer(collection(db, 'recoveryHistory', user.uid, 'sessions'));
       const activeSessionsSnap = await getDocsFromServer(query(collection(db, 'active_sessions'), where('uid', '==', user.uid)));
+      const reviewsSnap = await getDocsFromServer(query(collection(db, 'reviews'), where('uid', '==', user.uid)));
       const { writeBatch } = await import('firebase/firestore');
       const documents = [
         ...usageBatchesSnap.docs.map((item) => item.ref),
         ...sessionsSnap.docs.map((item) => item.ref),
         ...activeSessionsSnap.docs.map((item) => item.ref),
+        ...reviewsSnap.docs.map((item) => item.ref),
         ...(userSnap.exists() ? [userRef] : []),
       ];
       for (let i = 0; i < documents.length; i += 450) {
@@ -1030,9 +965,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       let localDataCleared = true;
       try {
         await indexedDbService.clearAllData();
-      } catch (error) {
+      } catch {
         localDataCleared = false;
-        console.error('Account was deleted, but local data could not be cleared:', error);
+        console.error('Account was deleted, but local data could not be cleared');
       }
 
       try {
@@ -1040,9 +975,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           localStorage.removeItem(key);
         }
         sessionStorage.removeItem('takeoutfix_admin_session');
-      } catch (error) {
+      } catch {
         localDataCleared = false;
-        console.error('Account was deleted, but local session data could not be cleared:', error);
+        console.error('Account was deleted, but local session data could not be cleared');
       }
       setUserData(null);
       setAdminData(null);
@@ -1050,29 +985,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       releaseRestoreLock();
     }
-  };
-
-  const handleConfirmEvict = async () => {
-    if (!pendingSessionData) return;
-    try {
-      const { docRef, profileData, nameUpdates, data, deviceSessionId } = pendingSessionData;
-      const updatedSessions = [deviceSessionId];
-      await setDoc(docRef, { ...profileData, ...nameUpdates, sessionIds: updatedSessions }, { merge: true });
-      
-      setUserData({ ...data, ...nameUpdates, sessionIds: updatedSessions } as any);
-      setSessionRegistered(true);
-      setShowDeviceLimitModal(false);
-      setPendingSessionData(null);
-    } catch (err) {
-      console.error("Failed to disconnect other sessions:", err);
-      useToastStore.getState().addToast("Failed to confirm connection. Please try again.", "error");
-    }
-  };
-
-  const handleCancelEvict = async () => {
-    setShowDeviceLimitModal(false);
-    setPendingSessionData(null);
-    await logout();
   };
 
   const [pendingInvite, setPendingInvite] = useState<any>(null);
@@ -1122,8 +1034,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Force reload to update navbar and admin access
       window.location.reload();
     } catch (err: any) {
-      console.error("accept-invite error:", err);
-      const msg = err?.response?.data?.error || err?.message || "Failed to accept invite.";
+      console.error('[auth] Invitation acceptance failed.');
+      const msg = err?.response?.data?.error || "Failed to accept invite.";
       useToastStore.getState().addToast(msg, "error", 5000, "Error");
     }
   };
@@ -1140,8 +1052,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       useToastStore.getState().addToast("Invitation declined.", "info", 4000, "Declined");
       setPendingInvite(null);
-    } catch (err: any) {
-      console.error("decline-invite error:", err);
+    } catch {
+      console.error('[auth] Invitation decline failed.');
     }
   };
 
@@ -1248,7 +1160,7 @@ export const useAuth = () => {
       activeCampaignDiscounts: {},
       isPromoCardVisible: false,
       promoCardDetails: null,
-      bannerText: "Launch Promo — 0 / 200 slots taken. Lock in your lifetime price before slots are gone!",
+      bannerText: "Launch Promo. 0 / 200 slots taken.",
       featuresConfig: DEFAULT_FEATURES_CONFIG,
       tierThresholds: { free: { maxFiles: 250, maxSizeMB: 500 }, recovery_pass: { maxFiles: 3000, maxSizeMB: 3072 }, pro: { maxFiles: 50000, maxSizeMB: 51200 }, super: { maxFiles: 100000, maxSizeMB: 102400 } },
       recoveryPassHours: 24,

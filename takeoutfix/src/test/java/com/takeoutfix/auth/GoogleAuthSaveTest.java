@@ -3,6 +3,7 @@ package com.takeoutfix.auth;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.net.URI;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -25,19 +26,34 @@ class GoogleAuthSaveTest {
         };
         class Callback extends AuthCallbackServer {
             CompletableFuture<Map<String, Object>> response;
+            String state;
             boolean stopped;
             @Override public synchronized int start(String state, CompletableFuture<Map<String, Object>> future) {
+                this.state = state;
                 response = future;
                 return 12345;
             }
             @Override public synchronized void stop() { stopped = true; }
         }
         Callback callback = new Callback();
-        GoogleAuthService service = new GoogleAuthService(() -> callback, tokens, sessions, url -> true);
+        AtomicReference<String> opened = new AtomicReference<>();
+        GoogleAuthService service = new GoogleAuthService(() -> callback, tokens, sessions, url -> {
+            opened.set(url);
+            return true;
+        });
 
         CompletableFuture<AuthSession> deferred = service.authenticate(false);
         callback.response.complete(new java.util.HashMap<>());
         assertSame(expected, deferred.join());
+        assertNull(saved.get());
+
+        CompletableFuture<AuthSession> website = service.authenticateOnWebsite();
+        URI websiteUrl = URI.create(opened.get());
+        assertEquals(GoogleAuthService.resolveBaseAuthUrl(), websiteUrl.getScheme() + "://" + websiteUrl.getAuthority() + websiteUrl.getPath());
+        assertTrue(java.util.List.of(websiteUrl.getQuery().split("&")).contains("state=" + callback.state));
+        assertTrue(java.util.List.of(websiteUrl.getQuery().split("&")).contains("desktop_port=12345"));
+        callback.response.complete(new java.util.HashMap<>());
+        assertSame(expected, website.join());
         assertNull(saved.get());
 
         CompletableFuture<AuthSession> regular = service.authenticate();
@@ -46,7 +62,7 @@ class GoogleAuthSaveTest {
         assertSame(expected, saved.get());
 
         callback.stopped = false;
-        CompletableFuture<AuthSession> cancelled = service.authenticate(false);
+        CompletableFuture<AuthSession> cancelled = service.authenticateOnWebsite();
         assertTrue(cancelled.cancel(false));
         assertTrue(callback.stopped);
         assertTrue(callback.response.isCancelled());

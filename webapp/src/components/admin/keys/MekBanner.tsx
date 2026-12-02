@@ -2,21 +2,21 @@ import React from "react"
 import { Lock, Shield } from "lucide-react"
 
 export function MekBanner({
-  mek,
+  unlocked,
   mekInput,
   onMekInputChange,
   onMekInputKeyDown,
   onSubmit,
   onClear,
 }: Readonly<{
-  mek: string
+  unlocked: boolean
   mekInput: string
   onMekInputChange: (val: string) => void
   onMekInputKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void
   onSubmit: () => void
   onClear: () => void
 }>) {
-  if (!mek) {
+  if (!unlocked) {
     return (
       <div className="border rounded-xl p-5 flex gap-4 items-start shadow-sm t-banner-amber">
         <Lock className="w-5 h-5 mt-0.5 flex-shrink-0 t-amber-text" />
@@ -26,12 +26,13 @@ export function MekBanner({
               Master Encryption Key Required
             </div>
             <div className="text-xs mt-1 leading-relaxed t-amber-desc">
-              Enter the master key configured on the server. It is stored in this browser session; its match with the server is not checked here.
+              Enter the master key configured on the server. Leaving or reloading this page locks the key.
             </div>
           </div>
           <div className="flex gap-2 max-w-lg">
             <input
               type="password"
+              autoComplete="off"
               placeholder="Enter 32-byte hex Master Encryption Key"
               value={mekInput}
               onChange={(e) => onMekInputChange(e.target.value)}

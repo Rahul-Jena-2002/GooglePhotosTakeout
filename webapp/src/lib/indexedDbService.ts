@@ -1,6 +1,6 @@
 class IndexedDbService {
   private dbName = 'TakeoutFixDB';
-  private dbVersion = 3;
+  private dbVersion = 4;
   private db: IDBDatabase | null = null;
 
   private init(): Promise<IDBDatabase> {
@@ -35,6 +35,9 @@ class IndexedDbService {
 
         if (!db.objectStoreNames.contains('sessions')) {
           db.createObjectStore('sessions');
+        }
+        if (!db.objectStoreNames.contains('handles')) {
+          db.createObjectStore('handles');
         }
       };
     });

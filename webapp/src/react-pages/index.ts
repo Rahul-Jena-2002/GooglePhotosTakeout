@@ -43,10 +43,7 @@ export { default as ProfilePage } from "./user/ProfilePage";
 
 // ── 5. Marketing & Public Modules ────────────────────────────────────────────
 export { default as LandingPage } from "./marketing/LandingPage";
-export { default as DownloadPage } from "./marketing/DownloadPage";
-export { default as HowItWorksPage } from "./marketing/HowItWorksPage";
 export { default as ReviewsPage } from "./marketing/ReviewsPage";
-export { default as SeoLandingPage } from "./marketing/SeoLandingPage";
 
 // ── 6. Support & Feedback ────────────────────────────────────────────────────
 export { default as SupportPage } from "./support/SupportPage";

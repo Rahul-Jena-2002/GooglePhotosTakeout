@@ -16,6 +16,7 @@ import java.util.concurrent.Executors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import java.util.concurrent.atomic.AtomicLong;
+import com.takeoutfix.shared.history.RunResultsParser;
 import com.takeoutfix.shared.util.FilenameDateParser;
 import com.takeoutfix.restore.PowerManager;
 import com.takeoutfix.restore.SessionStatsService;
@@ -72,6 +73,53 @@ public class ExtractionService {
     private final AtomicLong processedBytes = new AtomicLong(0);
     private int totalFiles = 0;
 
+    public enum EditedPolicy {
+        KEEP_BOTH,
+        PREFER_EDITED,
+        ORIGINAL_ONLY
+    }
+
+    private volatile EditedPolicy editedPolicy = EditedPolicy.KEEP_BOTH;
+    private volatile boolean pairLivePhotos = true;
+
+    public void setRestorePolicies(EditedPolicy editedPolicy, boolean pairLivePhotos) {
+        this.editedPolicy = editedPolicy != null ? editedPolicy : EditedPolicy.KEEP_BOTH;
+        this.pairLivePhotos = pairLivePhotos;
+    }
+
+    private Optional<File> resolveJson(File media, Map<String, File[]> dirCache) {
+        return pairLivePhotos
+                ? matcher.findLivePhotoCompanionJson(media, dirCache)
+                : matcher.findMatchingJson(media, dirCache);
+    }
+
+    public static List<File> filterByEditedPolicy(List<File> files, EditedPolicy policy) {
+        if (files == null || files.isEmpty() || policy == null || policy == EditedPolicy.KEEP_BOTH) {
+            return files;
+        }
+        if (policy == EditedPolicy.ORIGINAL_ONLY) {
+            return files.stream().filter(f -> !MetadataMatcher.isEditedVariant(f)).toList();
+        }
+        // PREFER_EDITED: skip unedited original when an edited companion exists in the same folder
+        Set<String> editedKeys = new HashSet<>();
+        for (File f : files) {
+            if (MetadataMatcher.isEditedVariant(f)) {
+                String parent = f.getParent() != null ? f.getParent() : "";
+                editedKeys.add((parent + "|" + MetadataMatcher.uneditedStem(f)).toLowerCase());
+            }
+        }
+        List<File> result = new ArrayList<>(files.size());
+        for (File f : files) {
+            if (!MetadataMatcher.isEditedVariant(f)) {
+                String parent = f.getParent() != null ? f.getParent() : "";
+                String key = (parent + "|" + MetadataMatcher.uneditedStem(f)).toLowerCase();
+                if (editedKeys.contains(key)) continue;
+            }
+            result.add(f);
+        }
+        return result;
+    }
+
     private volatile int limitFiles = -1;
     private volatile int offsetFiles = 0;
     private volatile boolean interpolateMissing = false;
@@ -94,6 +142,7 @@ public class ExtractionService {
         void onStats(int scanned, int total, int restored, int unmatched, int errors);
         default void onGuestLimitReached() {}
         default void onUsageCommitted(long files, long bytes) {}
+        default void onRestoreLogCreated(java.nio.file.Path path) {}
         default void onStopped() {}
         default void onComplete() {}
         default void onError(Throwable t) {}
@@ -174,29 +223,21 @@ public class ExtractionService {
     }
 
     private void runExtraction(File input, File output, PowerManager.PostAction postAction, Optional<Instant> takeoutDate, boolean cleanupInput, boolean outputZip) {
-        File restoreBase;
-        if (output.getName().equalsIgnoreCase("TakeoutFix Restore")) {
-            restoreBase = output;
-        } else {
-            restoreBase = new File(output, "TakeoutFix Restore");
-        }
-        File effectiveOutput = restoreBase;
-        String dirName = input.getName();
-        if (dirName != null && !dirName.isBlank()) {
-            if (dirName.toLowerCase().endsWith(".zip")) {
-                dirName = dirName.substring(0, dirName.length() - 4);
-            }
-            effectiveOutput = new File(restoreBase, dirName);
-        }
+        File effectiveOutput = FileOperationService.resolveRestoreDirectory(input, output);
 
         try {
             FileOperationService.requireSeparateDirectories(input, effectiveOutput);
+            fileService.prepareOutputDirectory(output.toPath(), effectiveOutput.toPath());
         } catch (java.io.IOException e) {
             throw new IllegalArgumentException("Cannot use these source and restore folders: " + e.getMessage(), e);
         }
         try {
-            effectiveOutput.mkdirs();
-            this.logWriter = fileService.createRestoreLog(effectiveOutput.toPath());
+            var report = fileService.createRestoreLog(effectiveOutput.toPath());
+            this.logWriter = report.writer();
+            for (RestorationListener listener : restorationListeners) {
+                try { listener.onRestoreLogCreated(report.path()); }
+                catch (RuntimeException error) { sendLog("WARN", "Could not link the restore log to this run."); }
+            }
         } catch (Exception e) {
             sendLog("WARN", "Could not create the restore log. Check the output folder permissions and review the results in the app.");
         }
@@ -207,7 +248,7 @@ public class ExtractionService {
             this.startTimeMs = System.currentTimeMillis();
 
             albumDetailsCache.clear();
-            List<File> mediaFiles = scanner.listMediaFiles(input);
+            List<File> mediaFiles = new ArrayList<>(filterByEditedPolicy(scanner.listMediaFiles(input), editedPolicy));
             totalFiles = mediaFiles.size();
             sendLog("INFO", "Found " + totalFiles + " media files in source archive.");
 
@@ -222,6 +263,9 @@ public class ExtractionService {
             // Load or initialize destination checkpoint
             String checkpointOptions = "organize=" + organizeYearMonth + ";interpolate=" + interpolateMissing + ";takeoutDate=" + takeoutDate.map(Instant::toString).orElse("") + (organizeYearMonth ? ";layout=year-month-v1" : "");
             RestorationCheckpoint checkpoint = RestorationCheckpoint.loadForOutput(effectiveOutput, input, outputZip, checkpointOptions);
+            if (checkpoint != null && !outputZip) {
+                RunResultsParser.recordResumableRun(input.getAbsolutePath(), output.getAbsolutePath());
+            }
             if (outputZip) sendLog("WARN", "ZIP output cannot resume an interrupted run. Unfinished archive parts have a .zip.partial suffix; restart the export in full.");
             this.activeCheckpoint = checkpoint;
             int resumedCount = checkpoint != null ? checkpoint.getCompletedCount() : 0;
@@ -264,6 +308,7 @@ public class ExtractionService {
                 if (checkpoint != null) {
                     if (processingSucceeded && !cancelled && !paused && errors.get() == 0 && checkpoint.isCompleted()) {
                         checkpoint.deleteCheckpointFile();
+                        RunResultsParser.clearResumableRun(output.getAbsolutePath());
                     } else {
                         checkpoint.flush(processingSucceeded && !cancelled && !paused && errors.get() == 0);
                         warnCheckpointFailure(checkpoint);
@@ -274,9 +319,6 @@ public class ExtractionService {
 
             String outcome = cancelled ? "Cancelled" : paused ? "Paused" : errors.get() > 0 ? "Finished with errors" : "Finished";
             sendLog("INFO", outcome + ". Matched: " + matched.get() + ", Unmatched: " + unmatched.get() + ", Errors: " + errors.get());
-            if (outputZip && (cancelled || paused || errors.get() > 0)) {
-                sendLog("WARN", "Counts can include files in an unfinished ZIP part. Check the finished archives before relying on them.");
-            }
             notifyStats(totalFiles, totalFiles, matched.get(), unmatched.get(), errors.get());
             if (cancelled && outputZip) {
                 sendLog("WARN", "ZIP export was cancelled. The output may be incomplete; unfinished archive parts have a .zip.partial suffix. Keep your originals and restart the export in full.");
@@ -351,7 +393,7 @@ public class ExtractionService {
 
                     try {
                         if (cancelled) return;
-                        Optional<File> json = matcher.findMatchingJson(media, dirCache);
+                        Optional<File> json = resolveJson(media, dirCache);
                         if (json.isPresent() && restorer.parseJsonTimestamp(json.get(), takeoutDate).isEmpty()) {
                             sendLog("WARN", "No usable date in sidecar for " + getDisplayPath(media, input) + "; trying filename or unmatched fallback.");
                             json = Optional.empty();
@@ -373,8 +415,13 @@ public class ExtractionService {
                             String albumTitle = album.map(AlbumDetails::getTitle).orElse(null);
                             String albumDesc = album.map(AlbumDetails::getDescription).orElse(null);
                             if (!metadataInjector.injectMetadataAndAlbum(copiedFile, json.get(), albumTitle, albumDesc)) throw new java.io.IOException("Could not write photo metadata.");
-                            Instant applied = restorer.restoreFromJson(copiedFile, json.get(), takeoutDate);
-                            mediaTimestampCache.put(media.getAbsolutePath(), applied);
+                            if (restorer.canStoreFileTimestamp(copiedFile, targetTs)) {
+                                restorer.applyInstant(copiedFile, targetTs);
+                            } else {
+                                sendLog("WARN", "[FILE DATE] " + displayPath + " -> Embedded metadata restored. "
+                                        + "The exFAT destination cannot store this date as a filesystem timestamp.");
+                            }
+                            mediaTimestampCache.put(media.getAbsolutePath(), targetTs);
                             outputFile = copiedFile;
                             matched.incrementAndGet();
                             processedBytes.addAndGet(media.length());
@@ -518,7 +565,23 @@ public class ExtractionService {
         Thread zipWriter = new Thread(() -> {
             int zipPart = 1;
             long currentZipSize = 0;
-            int entriesInPart = 0; long partUsageBytes = 0;
+            class ZipPartUsage {
+                int entries;
+                int restored;
+                int needsReview;
+                long bytes;
+
+                void commit() {
+                    matched.addAndGet(restored);
+                    unmatched.addAndGet(needsReview);
+                    processedBytes.addAndGet(bytes);
+                    notifyStats(totalFiles, totalFiles, matched.get(), unmatched.get(), errors.get());
+                    notifyCommittedUsage(entries, bytes);
+                    entries = restored = needsReview = 0;
+                    bytes = 0;
+                }
+            }
+            var partUsage = new ZipPartUsage();
             java.util.zip.ZipOutputStream zout = null;
             java.nio.file.Path partial = null;
             List<Object> partReservations = new ArrayList<>();
@@ -531,24 +594,25 @@ public class ExtractionService {
                         zout.close();
                         zout = null;
                         if (!cancelled && producersFinished.get() && zipFailure.get() == null) {
-                            if (entriesInPart == 0 && zipPart > 1) {
+                            if (partUsage.entries == 0 && zipPart > 1) {
                                 java.nio.file.Files.deleteIfExists(partial);
                             } else {
-                                fileService.finishArchivePart(partial, zipPart); notifyCommittedUsage(entriesInPart, partUsageBytes); partUsageBytes = 0;
+                                fileService.finishArchivePart(partial, zipPart);
                                 finishPartReservations(partReservations, true);
+                                partUsage.commit();
                             }
                         }
                         break;
                     }
 
                     if (item == FLUSH) {
-                        if (entriesInPart > 0 && !cancelled) {
+                        if (partUsage.entries > 0 && !cancelled) {
                             zout.close();
                             zout = null;
-                            fileService.finishArchivePart(partial, zipPart); notifyCommittedUsage(entriesInPart, partUsageBytes); partUsageBytes = 0;
+                            fileService.finishArchivePart(partial, zipPart);
                             finishPartReservations(partReservations, true);
+                            partUsage.commit();
                             currentZipSize = 0;
-                            entriesInPart = 0;
                             partial = fileService.createArchivePart(output.toPath(), ++zipPart);
                             zout = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(partial));
                         }
@@ -562,11 +626,11 @@ public class ExtractionService {
                             zout.close();
                             zout = null;
                             if (!cancelled) {
-                                fileService.finishArchivePart(partial, zipPart); notifyCommittedUsage(entriesInPart, partUsageBytes); partUsageBytes = 0;
+                                fileService.finishArchivePart(partial, zipPart);
                                 finishPartReservations(partReservations, true);
+                                partUsage.commit();
                             }
                             currentZipSize = 0;
-                            entriesInPart = 0;
                             zipPart++;
                             partial = fileService.createArchivePart(output.toPath(), zipPart);
                             zout = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(partial));
@@ -583,12 +647,11 @@ public class ExtractionService {
                         java.nio.file.Files.copy(zi.tempFile.toPath(), zout);
                         zout.closeEntry();
                         entryWritten = true;
-                        entriesInPart++; partUsageBytes += zi.originalMedia.length();
+                        partUsage.entries++;
+                        partUsage.bytes += zi.originalMedia.length();
+                        if (zi.isMatch) partUsage.restored++;
+                        if (zi.isUnmatch) partUsage.needsReview++;
                         if (zi.reservation != null) partReservations.add(zi.reservation);
-                        if (zi.isMatch) matched.incrementAndGet();
-                        if (zi.isUnmatch) unmatched.incrementAndGet();
-                        processedBytes.addAndGet(zi.originalMedia.length());
-                        notifyStats(totalFiles, totalFiles, matched.get(), unmatched.get(), errors.get());
                         sendLog("INFO", "Added " + getDisplayPath(zi.originalMedia, input) + " to the ZIP being prepared" + (zi.isUnmatch ? " (review needed)." : "."));
                         currentZipSize += len;
                         if (checkpoint != null) {
@@ -661,7 +724,7 @@ public class ExtractionService {
 
                         try {
                             if (cancelled) return;
-                                Optional<File> json = matcher.findMatchingJson(media, dirCache);
+                                Optional<File> json = resolveJson(media, dirCache);
                                 if (json.isPresent() && restorer.parseJsonTimestamp(json.get(), takeoutDate).isEmpty()) {
                                     sendLog("WARN", "No usable date in sidecar for " + getDisplayPath(media, input) + "; trying filename or unmatched fallback.");
                                     json = Optional.empty();
@@ -1050,7 +1113,7 @@ public class ExtractionService {
         Instant cached = mediaTimestampCache.get(key);
         if (cached != null) return cached;
 
-        Optional<File> json = matcher.findMatchingJson(media, dirCache);
+        Optional<File> json = resolveJson(media, dirCache);
         if (json.isPresent()) {
             Optional<Instant> ts = restorer.parseJsonTimestamp(json.get(), takeoutDate);
             if (ts.isPresent()) {
@@ -1113,7 +1176,7 @@ public class ExtractionService {
             File metadataJson = new File(parent, "metadata.json");
             if (metadataJson.isFile()) {
                 try {
-                    String content = Files.readString(metadataJson.toPath());
+                    String content = TakeoutSidecar.read(metadataJson.toPath());
                     JSONObject json = new JSONObject(content);
                     if (json.has("title") && !json.isNull("title")) {
                         String parsedTitle = json.getString("title").trim();

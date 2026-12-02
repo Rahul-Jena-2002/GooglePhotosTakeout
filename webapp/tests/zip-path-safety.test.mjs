@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { BlobReader, BlobWriter, ZipReader, ZipWriter } from '@zip.js/zip.js';
 import { isSafeZipPath, reserveZipPath } from '../src/services/restoration/zipPathSafety.ts';
 
-test('can stream an original from a ZIP without closing the destination early', async () => {
+test('can verify and stream an original from a ZIP without closing the destination early', async () => {
   const original = new Uint8Array(1024 * 1024).fill(99);
   const zip = new ZipWriter(new BlobWriter());
   await zip.add('photo.jpg', new BlobReader(new Blob([original])), { level: 0, useWebWorkers: false });
-  const reader = new ZipReader(new BlobReader(await zip.close()));
+  const reader = new ZipReader(new BlobReader(await zip.close()), { checkSignature: true });
   let bytes = 0;
   let closed = false;
   const destination = new WritableStream({

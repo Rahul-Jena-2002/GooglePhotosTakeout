@@ -21,18 +21,31 @@ TakeoutFix can look for matching details files and add available information to 
 
 The browser restore tool processes selected media on the user's device and does not upload those selected files to TakeoutFix. Other website features, including account sign-in, support, diagnostics, and advertising, may use network services. See the Privacy Policy for details.
 
+## Capabilities & Supported Formats
+
+- **Formats:** JPEG/JPG, PNG, WEBP, HEIC/HEIF, MP4, and MOV.
+- **Sidecar matching:** Matches standard `.json`, `.supplemental-metadata.json`, truncated 47-character JSON filenames, numbered duplicates like `(1).json`, edited `-edited` variants, and Live Photo / Motion Photo companion videos sharing the same stem.
+- **Tags written:** EXIF `DateTimeOriginal`, `CreateDate`, `GPSLatitude`/`GPSLongitude`, XMP/IPTC descriptions, titles, people, and album keywords, plus `QuickTime:CreateDate` and `Keys:CreationDate` in UTC for MP4/MOV videos.
+- **Deployment modes:** Browser-based WebAssembly ExifTool (`/tool`) for quick restores without installation, and a native desktop app (`/download`) for Windows, macOS, and Linux multi-gigabyte archives.
+
 ## Helpful pages
 
 - Home: https://takeoutfix.pages.dev/
-- Restore tool: https://takeoutfix.pages.dev/tool
+- Restore tool (browser): https://takeoutfix.pages.dev/tool
+- Desktop app downloads: https://takeoutfix.pages.dev/download
 - Restore walkthrough: https://takeoutfix.pages.dev/restore-data
-- Guides: https://takeoutfix.pages.dev/guides
-- What Takeout JSON files may contain: https://takeoutfix.pages.dev/guides/google-takeout-json-metadata-explained
-- Why Takeout photos may show the wrong date: https://takeoutfix.pages.dev/guides/google-takeout-common-errors-fix
+- Guides hub: https://takeoutfix.pages.dev/guides
+- Restore photo metadata (dates, GPS, EXIF): https://takeoutfix.pages.dev/guides/restore-photo-metadata
+- What Takeout JSON files contain: https://takeoutfix.pages.dev/guides/google-takeout-json-metadata-explained
+- HEIC, Live Photos, and Motion Photos: https://takeoutfix.pages.dev/guides/google-takeout-heic-live-photos-metadata
+- QuickTime UTC video timestamp shifts: https://takeoutfix.pages.dev/guides/google-takeout-video-timestamps-quicktime-utc
+- Import into Apple Photos, Immich, and Synology Photos: https://takeoutfix.pages.dev/guides/google-takeout-to-apple-photos-immich-synology
+- Why Takeout photos show the wrong date: https://takeoutfix.pages.dev/guides/google-takeout-common-errors-fix
 - Check restored dates and locations: https://takeoutfix.pages.dev/guides/verify-restored-photo-metadata
 - Photos missing their location: https://takeoutfix.pages.dev/guides/google-takeout-missing-photo-location
 - Save a Takeout photo archive safely: https://takeoutfix.pages.dev/guides/how-to-save-takeout-photos-to-hard-drive-nas-cloud
 - About the project: https://takeoutfix.pages.dev/about
 - Contact: https://takeoutfix.pages.dev/contact
 - Privacy Policy: https://takeoutfix.pages.dev/privacy
+- Terms of Service: https://takeoutfix.pages.dev/terms
 - GitHub source repository: https://github.com/Rahul-Jena-2002/GooglePhotosTakeout

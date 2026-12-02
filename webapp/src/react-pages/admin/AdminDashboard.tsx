@@ -1,24 +1,13 @@
 import { useEffect, useState } from "react"
-import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card"
-import { useAuth } from "../../contexts/AuthContext"
-import {
-  CreditCard, LifeBuoy,
-  MessageSquareQuote, Star, Zap, TrendingUp, UserCheck, Activity,
-  RefreshCw, HardDrive
-} from "lucide-react"
+import { Card, CardContent, CardHeader } from "../../components/ui/card"
+import AdminLoading from "../../components/admin/layout/AdminLoading"
 import {
   collection, query, where, orderBy, limit,
-  getCountFromServer, onSnapshot, doc, setDoc
-} from "firebase/firestore"
+  getCountFromServer, onSnapshot, doc} from "firebase/firestore"
 import { db } from "../../firebase"
 import type { AdminData, AdminRole } from "../../contexts/AuthContext"
 import { UserAvatar } from "../../components/common/UserAvatar"
-
-const STATUS_DOT: Record<string, string> = {
-  online: "bg-zinc-100 dark:bg-white border border-zinc-400 dark:border-transparent shadow-sm",
-  idle: "bg-zinc-450 dark:bg-zinc-500",
-  offline: "bg-zinc-700 dark:bg-zinc-800",
-}
+import { summarizeRecentPayments } from "../../lib/billing/transactionDisplay"
 
 const ROLE_LABEL: Record<AdminRole, string> = {
   SUPER_ADMIN: "Super Admin",
@@ -37,13 +26,11 @@ const formatBytes = (bytes: number) => {
 }
 
 export default function AdminDashboard() {
-  const { adminData } = useAuth()
-  const [kpi, setKpi] = useState<Record<'totalUsers' | 'openTickets' | 'pendingReviews' | 'proUsers' | 'superUsers', number | null>>({
-    totalUsers: null, openTickets: null, pendingReviews: null,
+  const [kpi, setKpi] = useState<Record<'openTickets' | 'pendingReviews' | 'proUsers' | 'superUsers', number | null>>({
+    openTickets: null, pendingReviews: null,
     proUsers: null, superUsers: null,
   })
-  const [paymentsToday, setPaymentsToday] = useState<number | null>(null)
-  const [txs, setTxs] = useState<any[]>([])
+  const [recentPayments, setRecentPayments] = useState<ReturnType<typeof summarizeRecentPayments> | null>()
   const [onlineAdmins, setOnlineAdmins] = useState<AdminData[]>([])
   const [activity, setActivity] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
@@ -58,7 +45,6 @@ export default function AdminDashboard() {
         const reviewsRef = collection(db, "reviews")
 
         const results = await Promise.allSettled([
-          getCountFromServer(usersRef),
           getCountFromServer(query(ticketsRef, where("status", "==", "OPEN"))),
           getCountFromServer(query(reviewsRef, where("status", "==", "PENDING"))),
           getCountFromServer(query(usersRef, where("plan", "==", "pro"))),
@@ -69,7 +55,7 @@ export default function AdminDashboard() {
           const result = results[index]
           return result?.status === 'fulfilled' ? result.value.data().count : null
         }
-        setKpi({ totalUsers: count(0), openTickets: count(1), pendingReviews: count(2), proUsers: count(3), superUsers: count(4) })
+        setKpi({ openTickets: count(0), pendingReviews: count(1), proUsers: count(2), superUsers: count(3) })
       } catch (e) {
         console.error(e)
       } finally {
@@ -82,14 +68,12 @@ export default function AdminDashboard() {
     // 2. Listen to successful transactions in real time.
     const qTx = query(collection(db, "transactions"), where("status", "==", "succeeded"))
     const unsubTx = onSnapshot(qTx, (snap) => {
-      const txList = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-      setTxs(txList)
-
-      const now = Date.now()
-      const oneDayAgo = now - 24 * 60 * 60 * 1000
-
-      setPaymentsToday(txList.filter((t: any) => t.timestamp >= oneDayAgo).length)
-    }, (err) => { console.error(err); setPaymentsToday(null) })
+      const transactions = snap.docs.map(d => {
+        const transaction = d.data()
+        return { ...transaction, timestamp: transaction.timestamp }
+      })
+      setRecentPayments(summarizeRecentPayments(transactions, Date.now()))
+    }, () => setRecentPayments(null))
 
     // 3. Live online admins
     const unsubAdmins = onSnapshot(
@@ -123,33 +107,6 @@ export default function AdminDashboard() {
     }
   }, [])
 
-  // Generate historical data points for the mini SVG line chart
-  const drawChartPoints = () => {
-    const activeTx = txs.filter((t: any) => t.status === "succeeded")
-    if (activeTx.length === 0) return { points: "30,110 100,110 170,110 240,110 310,110 380,110", maxVal: 1, days: Array(6).fill(0) }
-
-    const days = Array(6).fill(0)
-    const now = Date.now()
-
-    for (let i = 0; i < 6; i++) {
-      const dayStart = now - (6 - i) * 24 * 60 * 60 * 1000
-      const dayEnd = dayStart + 24 * 60 * 60 * 1000
-      days[i] = activeTx
-        .filter((t: any) => t.timestamp >= dayStart && t.timestamp < dayEnd).length
-    }
-
-    const maxVal = Math.max(...days, 1)
-    const points = days.map((val, idx) => {
-      const x = 30 + idx * 70
-      const y = 110 - (val / maxVal) * 80
-      return `${x},${y}`
-    }).join(" ")
-
-    return { points, maxVal, days }
-  }
-
-  const chartInfo = drawChartPoints()
-
   const formatActivityTime = (ts: any) => {
     if (!ts) return "just now"
     const ms = ts.seconds ? ts.seconds * 1000 : ts
@@ -161,76 +118,55 @@ export default function AdminDashboard() {
     return new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" })
   }
 
-  const hour = new Date().getHours()
-  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"
-
   return (
-    <div className="flex flex-col h-full font-sans gap-4">
-      {/* Header */}
-      <div className="flex-shrink-0">
-        <h1 className="text-2xl font-bold tracking-tight text-white">
-          {greeting}, {adminData?.displayName?.split(" ")[0] || "Admin"} 👋
-        </h1>
-        <p className="text-zinc-400 text-sm mt-1">Here's what's happening on TakeoutFix right now.</p>
-      </div>
+    <div className="flex h-full min-w-0 flex-col gap-4">
+      <h1 className="text-2xl font-semibold tracking-tight text-foreground">Admin overview</h1>
 
       {/* Actionable KPI Row */}
       {loading ? (
-        <div className="text-zinc-500 text-sm animate-pulse flex-shrink-0">Loading dashboard...</div>
+        <AdminLoading message="Loading dashboard" />
       ) : (
         <div className="flex flex-col flex-1 min-h-0 gap-6">
-          <div className="flex-shrink-0 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-4">
+          <dl className="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
             {[
-              { label: "Open Tickets", val: kpi.openTickets ?? '—', icon: LifeBuoy, color: "text-zinc-500 dark:text-zinc-400", urgent: (kpi.openTickets ?? 0) > 0 },
-              { label: "Pending Reviews", val: kpi.pendingReviews ?? '—', icon: MessageSquareQuote, color: "text-zinc-500 dark:text-zinc-400", urgent: (kpi.pendingReviews ?? 0) > 0 },
-              { label: "Payments (24h)", val: paymentsToday ?? '—', icon: CreditCard, color: "text-zinc-500 dark:text-zinc-400", urgent: false },
-              { label: "Files Recovered", val: globalStats?.filesRestored != null ? globalStats.filesRestored.toLocaleString() : "—", icon: RefreshCw, color: "text-zinc-500 dark:text-zinc-400", urgent: false },
-              { label: "Data Processed", val: globalStats?.bytesProcessed != null ? formatBytes(globalStats.bytesProcessed) : "—", icon: HardDrive, color: "text-zinc-500 dark:text-zinc-400", urgent: false },
-              { label: "Online Admins", val: onlineAdmins.length, icon: UserCheck, color: "text-zinc-500 dark:text-zinc-400", urgent: false },
-              { label: "Pro Users", val: kpi.proUsers ?? '—', icon: Star, color: "text-zinc-500 dark:text-zinc-400", urgent: false },
-              { label: "Super Users", val: kpi.superUsers ?? '—', icon: Zap, color: "text-zinc-500 dark:text-zinc-400", urgent: false },
-            ].map((kpiItem, i) => (
-              <Card
-                key={i}
-                className={`bg-zinc-900 border-zinc-800 shadow-none transition-colors ${kpiItem.urgent ? "border-l-2 border-l-black dark:border-l-white" : ""}`}
-              >
-                <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between">
-                  <CardTitle className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider leading-tight">{kpiItem.label}</CardTitle>
-                  <kpiItem.icon className={`w-4 h-4 flex-shrink-0 ${kpiItem.color}`} />
-                </CardHeader>
-                <CardContent className="p-4 pt-0">
-                  <div className="text-2xl font-semibold text-white">{String(kpiItem.val)}</div>
-                </CardContent>
+              { label: "Open Tickets", val: kpi.openTickets ?? "Unavailable" },
+              { label: "Pending Reviews", val: kpi.pendingReviews ?? "Unavailable" },
+              { label: "Live payments (24h)", val: recentPayments?.[0].paidCount ?? (recentPayments === null ? "Unavailable" : "Loading") },
+              { label: "Reported Files Restored", val: Number.isSafeInteger(globalStats?.filesRestored) && globalStats.filesRestored >= 0 ? globalStats.filesRestored.toLocaleString() : "Unavailable" },
+              { label: "Reported Data Processed", val: Number.isSafeInteger(globalStats?.bytesProcessed) && globalStats.bytesProcessed >= 0 ? formatBytes(globalStats.bytesProcessed) : "Unavailable" },
+              { label: "Online Admins", val: onlineAdmins.length },
+              { label: "Pro Users", val: kpi.proUsers ?? "Unavailable" },
+              { label: "Super Users", val: kpi.superUsers ?? "Unavailable" },
+            ].map(kpiItem => (
+              <Card key={kpiItem.label} className="min-w-0 space-y-2 p-3 shadow-none sm:p-4">
+                <dt className="text-sm font-medium leading-snug text-muted-foreground">{kpiItem.label}</dt>
+                <dd className="break-words text-lg font-semibold tabular-nums text-foreground">{kpiItem.val}</dd>
               </Card>
             ))}
-          </div>
-          <p className="text-xs text-zinc-400">Files recovered and data processed are client-reported totals. They can be incomplete or inaccurate and are not independently verified.</p>
+          </dl>
+          <p className="text-sm text-muted-foreground">Restored file counts and processed data totals come from app reports and may be incomplete.</p>
 
-          <div className="grid lg:grid-cols-3 gap-6 flex-1 min-h-0 overflow-hidden">
+          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.25fr)]">
             {/* Online Admins */}
-            <Card className="bg-zinc-900 border-zinc-800 shadow-none flex flex-col min-h-0">
-              <CardHeader className="px-5 py-4 border-b border-zinc-800 flex-shrink-0">
-                <CardTitle className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-zinc-200 dark:bg-white border border-zinc-400 dark:border-transparent animate-pulse"></span>
-                  Admin Team Online
-                </CardTitle>
+            <Card className="min-w-0 shadow-none">
+              <CardHeader className="border-b border-border px-4 py-3">
+                <h2 className="text-sm font-semibold text-foreground">Online admins</h2>
               </CardHeader>
-              <CardContent className="p-0 overflow-y-auto flex-1 min-h-0">
+              <CardContent className="p-0">
                 {onlineAdmins.length === 0 ? (
-                  <div className="px-5 py-6 text-zinc-600 text-sm text-center">No admins currently online</div>
+                  <div className="px-4 py-4 text-sm text-muted-foreground">No admins currently online</div>
                 ) : (
-                  <div className="divide-y divide-zinc-800">
+                  <div className="divide-y divide-border">
                     {onlineAdmins.map((a) => (
-                      <div key={a.uid} className="flex items-center gap-3 px-5 py-3">
-                        <div className="relative flex-shrink-0">
+                      <div key={a.uid} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                        <div className="shrink-0">
                           <UserAvatar src={a.photoURL} name={a.displayName} className="w-8 h-8" />
-                          <span className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-zinc-900 ${STATUS_DOT[a.status]}`}></span>
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="text-sm font-medium text-zinc-200 truncate">{a.displayName}</div>
-                          <div className="text-xs text-zinc-500">{ROLE_LABEL[a.role]}</div>
+                          <div className="break-words text-sm font-medium text-foreground">{a.displayName}</div>
+                          <div className="text-xs text-muted-foreground">{ROLE_LABEL[a.role]}</div>
                         </div>
-                        <div className={`text-xs capitalize ${a.status === 'online' ? 'text-zinc-200 dark:text-zinc-100 font-bold' : 'text-zinc-400'}`}>
+                        <div className="text-xs capitalize text-muted-foreground">
                           {a.status}
                         </div>
                       </div>
@@ -240,74 +176,44 @@ export default function AdminDashboard() {
               </CardContent>
             </Card>
 
-            {/* Successful payments */}
-            <Card className="bg-zinc-900 border-zinc-800 shadow-none flex flex-col min-h-0 justify-between">
-              <CardHeader className="px-5 py-4 border-b border-zinc-800">
-                <CardTitle className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4 text-zinc-400" /> Successful Payments (Last 6 × 24 Hours)
-                </CardTitle>
+            <Card className="min-w-0 shadow-none">
+              <CardHeader className="border-b border-border px-4 py-3">
+                <h2 className="text-sm font-semibold text-foreground">Live payments</h2>
               </CardHeader>
-              <CardContent className="p-5 flex-1 flex flex-col justify-between">
-                {paymentsToday === null ? <p className="text-sm text-zinc-500">Payment data is unavailable.</p> : <>
-                <div className="w-full relative">
-                  <svg className="w-full h-32 overflow-visible text-zinc-700 dark:text-zinc-300" viewBox="0 0 400 120">
-                    <line x1="30" y1="30" x2="380" y2="30" stroke="#1f2937" strokeWidth="1" strokeDasharray="3" />
-                    <line x1="30" y1="70" x2="380" y2="70" stroke="#1f2937" strokeWidth="1" strokeDasharray="3" />
-                    <line x1="30" y1="110" x2="380" y2="110" stroke="#1f2937" strokeWidth="1" strokeDasharray="3" />
-
-                    <polyline
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      points={chartInfo.points}
-                    />
-
-                    {chartInfo.days.map((val: number, idx: number) => {
-                      const x = 30 + idx * 70;
-                      const y = 110 - (val / chartInfo.maxVal) * 80;
-                      return (
-                        <circle
-                          key={idx}
-                          cx={x}
-                          cy={y}
-                          r="3.5"
-                          fill="currentColor"
-                          className="hover:scale-150 transition-transform cursor-pointer"
-                        />
-                      );
-                    })}
-                  </svg>
-                </div>
-                <div className="text-[10px] text-zinc-500 font-mono text-center flex justify-between px-2 pt-2 border-t border-zinc-800/55">
-                  <span>6d ago</span>
-                  <span>4d ago</span>
-                  <span>2d ago</span>
-                  <span className="text-zinc-900 dark:text-zinc-100 font-bold">Now</span>
-                </div>
-                </>}
+              <CardContent className="px-4 py-2">
+                {recentPayments === undefined ? <p role="status" className="text-sm text-muted-foreground">Loading payments</p>
+                  : recentPayments === null ? <p role="status" className="text-sm text-muted-foreground">Payment data is unavailable.</p>
+                  : (
+                    <dl className="divide-y divide-border text-sm">
+                      {recentPayments.map(({ paidCount, unverifiedCount }, index) => (
+                        <div key={index} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2">
+                          <dt className="text-muted-foreground">{index === 0 ? "Last 24 hours" : <>{index * 24} to {(index + 1) * 24} hours ago</>}</dt>
+                          <dd className="text-right text-foreground">
+                            <span className="font-semibold tabular-nums">{paidCount}</span>
+                            {unverifiedCount > 0 && <span className="ml-2 text-xs text-muted-foreground">({unverifiedCount} unverified)</span>}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
               </CardContent>
             </Card>
 
             {/* Activity Feed */}
-            <Card className="bg-zinc-900 border-zinc-800 shadow-none flex flex-col min-h-0">
-              <CardHeader className="px-5 py-4 border-b border-zinc-800 flex-shrink-0">
-                <CardTitle className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-zinc-400" /> Admin Activity Feed
-                </CardTitle>
+            <Card className="min-w-0 shadow-none">
+              <CardHeader className="border-b border-border px-4 py-3">
+                <h2 className="text-sm font-semibold text-foreground">Admin activity</h2>
               </CardHeader>
-              <CardContent className="p-0 overflow-y-auto flex-1 min-h-0">
+              <CardContent className="p-0">
                 {activity.length === 0 ? (
-                  <div className="px-5 py-6 text-zinc-600 text-sm text-center">No recent admin activity</div>
+                  <div className="px-4 py-4 text-sm text-muted-foreground">No recent admin activity</div>
                 ) : (
-                  <div className="divide-y divide-zinc-800">
+                  <div className="divide-y divide-border">
                     {activity.map((a) => (
-                      <div key={a.id} className="flex items-start gap-3 px-5 py-3.5 hover:bg-zinc-950/20 transition-colors">
-                        <div className="w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-600 mt-2 flex-shrink-0"></div>
+                      <div key={a.id} className="px-4 py-3">
                         <div className="flex-1 min-w-0">
-                          <div className="text-sm text-zinc-300 leading-normal">{a.description}</div>
-                          <div className="text-[10px] text-zinc-500 mt-1 flex justify-between items-center">
+                          <div className="break-words text-sm text-foreground">{a.description}</div>
+                          <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
                             <span>{a.actorName} ({ROLE_LABEL[a.actorRole as AdminRole] || a.actorRole})</span>
                             <span className="font-mono">{formatActivityTime(a.timestamp)}</span>
                           </div>

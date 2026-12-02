@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react"
-import { collection, query, orderBy, onSnapshot, doc, updateDoc, setDoc, addDoc } from "firebase/firestore"
+import { collection, query, orderBy, onSnapshot, doc } from "firebase/firestore"
 import { db } from "../../firebase"
 import { useAuth } from "../../contexts/AuthContext"
-import { Search, RotateCcw, MoreVertical, FileSpreadsheet, ChevronLeft, ChevronRight, Copy } from "lucide-react"
+import { Search, MoreVertical, FileSpreadsheet, ChevronLeft, ChevronRight, Copy } from "lucide-react"
 import { useToastStore } from "../../store/useToastStore"
+import { formatCharge, isFreeGrant, readDodoCharge, summarizeLiveCharges, transactionDisplay, transactionEnvironmentLabel, transactionStatusLabel } from "../../lib/billing/transactionDisplay"
+import { downloadCsv } from "../../lib/csv"
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -20,12 +22,14 @@ interface Transaction {
   email: string;
   displayName: string;
   plan: string;
-  amount: number;
+  amount: number | null;
+  currency?: string | null;
+  type?: string;
   status: "succeeded" | "refunded" | "failed" | "cancelled" | "processing";
   timestamp: number;
   paymentMethod: string;
   approvedByAdmin?: string;
-  envMode?: string;
+  verifiedPaymentEnvironment?: "live" | "test" | null;
 }
 
 const PLAN_LABELS: Record<string, string> = {
@@ -60,6 +64,7 @@ export default function AdminTransactions() {
   const { adminData } = useAuth()
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [search, setSearch] = useState("")
   const [filterType, setFilterType] = useState<"all" | "commercial" | "pro" | "super" | "single" | "admin" | "refunded" | "processing">("commercial")
   const [activeGateway, setActiveGateway] = useState("dodo")
@@ -68,18 +73,18 @@ export default function AdminTransactions() {
   const [rowsPerPage, setRowsPerPage] = useState(10)
   const [currentPage, setCurrentPage] = useState(1)
 
-  const role = adminData?.role || "ADMIN"
-  const isSuperAdminOrAdmin = ["SUPER_ADMIN", "ADMIN"].includes(role)
+  const canManageRefunds = adminData?.role === "SUPER_ADMIN" || adminData?.role === "ADMIN"
 
   useEffect(() => {
     // 1. Listen to real-time transactions
     const txQuery = query(collection(db, "transactions"), orderBy("timestamp", "desc"))
     const unsubTx = onSnapshot(txQuery, (snap) => {
-      const docs = snap.docs.map(d => ({ id: d.id, ...d.data() } as Transaction))
+      const docs = snap.docs.map(d => ({ ...d.data(), id: d.id } as Transaction))
       setTransactions(docs)
       setLoading(false)
-    }, (err) => {
-      console.error(err)
+    }, () => {
+      setLoadFailed(true)
+      setTransactions([])
       setLoading(false)
     })
 
@@ -96,66 +101,10 @@ export default function AdminTransactions() {
     }
   }, [])
 
-  const handleRefund = async (tx: Transaction) => {
-    if (!isSuperAdminOrAdmin) {
-      useToastStore.getState().addToast("Unauthorized: Only Admins or Super Admins can refund transactions.", "error")
-      return
-    }
-
-    const reason = window.prompt(`Enter refund reason for transaction ${tx.txId}:`, "User request")
-    if (reason === null) return // Cancelled prompt
-    
-    const pctStr = window.prompt(`Enter refund percentage (10-100%):`, "100")
-    if (pctStr === null) return
-    const pct = Number.parseInt(pctStr, 10) || 100
-    
-    if (pct < 10 || pct > 100) {
-      alert("Invalid percentage. Must be between 10 and 100.")
-      return
-    }
-
-    try {
-      // 1. Update transaction status
-      await updateDoc(doc(db, "transactions", tx.id), {
-        status: "refunded",
-        refundReason: reason,
-        refundAmount: tx.amount * pct / 100,
-        refundedAt: Date.now()
-      })
-
-      // 2. Downgrade user plan to free and reset bytes
-      await setDoc(doc(db, "users", tx.uid), {
-        plan: "free",
-        usedBytes: 0,
-        usedFiles: 0,
-        expiresAt: null
-      }, { merge: true })
-
-      // 3. Log Admin Activity
-      await addDoc(collection(db, "admin_activity"), {
-        actorUid: adminData?.uid || "system",
-        actorName: adminData?.displayName || "Admin",
-        actorRole: role,
-        action: "REFUND",
-        target: tx.uid,
-        description: `Refunded ${pct}% (₹${(tx.amount * pct / 100).toFixed(2)}) for transaction ${tx.txId}. Reason: ${reason}`,
-        timestamp: Date.now()
-      })
-
-      useToastStore.getState().addToast(`Transaction refunded successfully.`, "success")
-    } catch (err: any) {
-      console.error(err)
-      useToastStore.getState().addToast("Failed to refund transaction: " + err.message, "error")
-    }
-  }
-
-  // Identify non-commercial / free grant items
-  const isGrant = (t: Transaction) => t.approvedByAdmin != null || t.paymentMethod === "Admin Grant" || t.amount === 0 || t.envMode === "test" || Boolean(t.txId?.includes("TEST"));
-
-  const commercialTx = transactions.filter(t => !isGrant(t))
-  const grantTx = transactions.filter(t => isGrant(t))
-  const succeededCommercialCount = commercialTx.filter(t => t.status === "succeeded").length
-  const totalCommercialRevenue = commercialTx.filter(t => t.status === "succeeded").reduce((acc, curr) => acc + (curr.amount || 0), 0)
+  const isCommercial = (tx: Transaction) => tx.verifiedPaymentEnvironment === "live" && (readDodoCharge(tx)?.minorUnits ?? 0n) > 0n
+  const commercialCount = transactions.filter(isCommercial).length
+  const grantTx = transactions.filter(isFreeGrant)
+  const { totals, paidCount, unverifiedCount } = summarizeLiveCharges(transactions)
 
   // Filter transactions by search text and filter type
   const filteredTransactions = transactions.filter(t => {
@@ -171,10 +120,10 @@ export default function AdminTransactions() {
       if (!matchesSearch) return false
     }
 
-    const nonComm = isGrant(t);
+    const nonComm = !isCommercial(t)
     
     if (filterType === "admin") {
-      return nonComm;
+      return isFreeGrant(t);
     } else if (filterType === "commercial") {
       return !nonComm;
     } else if (filterType === "pro") {
@@ -207,29 +156,24 @@ export default function AdminTransactions() {
 
   // Export current list to CSV
   const exportToCSV = () => {
-    const headers = ["Transaction ID", "User Name", "Email", "Plan", "Amount", "Currency", "Date", "Status", "Method"]
-    const rows = filteredTransactions.map(tx => [
-      tx.txId,
-      tx.displayName,
-      tx.email,
-      PLAN_LABELS[tx.plan] || tx.plan,
-      tx.amount,
-      tx.amount === 0 ? "" : "INR",
-      new Date(tx.timestamp).toISOString(),
-      tx.status,
-      tx.paymentMethod || (tx.approvedByAdmin ? "Admin Grant" : "Gateway")
-    ])
-
-    const csvContent = "data:text/csv;charset=utf-8," 
-      + [headers.join(","), ...rows.map(e => e.map(val => `"${val}"`).join(","))].join("\n");
-      
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `TakeoutFix_Transactions_Export_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    const headers = ["Transaction ID", "User Name", "Email", "Plan", "Amount", "Currency", "Date", "Status", "Method", "Environment"]
+    const rows = filteredTransactions.map(tx => {
+      const charge = readDodoCharge(tx)
+      const date = new Date(tx.timestamp)
+      return [
+        tx.txId || tx.id,
+        tx.displayName,
+        tx.email,
+        PLAN_LABELS[tx.plan] || tx.plan,
+        charge ? formatCharge(charge.currency, charge.minorUnits).decimal : isFreeGrant(tx) ? "0" : "",
+        charge?.currency,
+        Number.isFinite(date.getTime()) ? date.toISOString() : "",
+        transactionStatusLabel(tx.status),
+        tx.paymentMethod || (isFreeGrant(tx) ? "Admin Grant" : ""),
+        tx.verifiedPaymentEnvironment,
+      ].map(value => String(value ?? ""))
+    })
+    downloadCsv(`TakeoutFix_Transactions_Export_${Date.now()}.csv`, [headers, ...rows])
   }
 
   const GATEWAY_NAMES: Record<string, string> = {
@@ -245,6 +189,12 @@ export default function AdminTransactions() {
     tableRows = (
       <tr>
         <td colSpan={7} className="px-6 py-12 text-center text-zinc-500">Syncing transaction registry...</td>
+      </tr>
+    )
+  } else if (loadFailed) {
+    tableRows = (
+      <tr>
+        <td colSpan={7} className="px-6 py-12 text-center text-muted-foreground" role="status">Could not load transactions. Reload this page to try again.</td>
       </tr>
     )
   } else if (paginatedTransactions.length === 0) {
@@ -264,7 +214,7 @@ export default function AdminTransactions() {
             </h4>
             <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
               {filterType === "commercial" 
-                ? `Your ${gatewayLabel} gateway is live. When users complete paid upgrades on checkout, real payments will automatically stream in here. (${grantTx.length} Free Grants / manual upgrades are available in the Free Grants tab).`
+                ? `No paid transactions match these filters. The configured gateway is ${gatewayLabel}.`
                 : "No records match your active search and filter criteria."}
             </p>
             {filterType === "commercial" && grantTx.length > 0 && (
@@ -283,7 +233,7 @@ export default function AdminTransactions() {
     tableRows = paginatedTransactions.map((tx) => {
       const statusStyle = getStatusBadgeStyle(tx.status)
       const planClass = getPlanBadgeClass(tx.plan)
-      const isFreeGrant = isGrant(tx)
+      const grant = isFreeGrant(tx)
       return (
         <tr key={tx.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/20 transition-colors">
           <td className="px-6 py-4">
@@ -294,7 +244,7 @@ export default function AdminTransactions() {
               <div>
                 <div className="font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
                   <span>{tx.displayName || 'Unknown user'}</span>
-                  {isFreeGrant && (
+                  {grant && (
                     <span className="text-[9px] px-1.5 py-0.2 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700">
                       Grant
                     </span>
@@ -311,11 +261,7 @@ export default function AdminTransactions() {
             </span>
           </td>
           <td className="px-6 py-4 font-bold text-zinc-900 dark:text-white">
-            {tx.amount === 0 ? (
-              <span className="text-[10px] text-zinc-500 font-semibold font-sans italic">Free Grant (₹0)</span>
-            ) : (
-              `₹${tx.amount.toLocaleString("en-IN")}.00`
-            )}
+            {transactionDisplay(tx).amountLabel}
           </td>
           <td className="px-6 py-4 text-zinc-600 dark:text-zinc-400">
             {new Date(tx.timestamp).toLocaleString("en-IN", {
@@ -329,34 +275,37 @@ export default function AdminTransactions() {
           <td className="px-6 py-4">
             <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full font-semibold text-[11px] border ${statusStyle.badge}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`}></span>
-              {tx.status}
+              {[transactionStatusLabel(tx.status), transactionEnvironmentLabel(tx)].filter(Boolean).join(" · ")}
             </span>
           </td>
           <td className="px-6 py-4 text-right">
             <DropdownMenu>
-              <DropdownMenuTrigger className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors focus:outline-none select-none cursor-pointer">
+              <DropdownMenuTrigger aria-label={`Actions for ${tx.txId || tx.id}`} className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors focus-visible:ring-2 focus-visible:ring-ring select-none cursor-pointer">
                 <MoreVertical className="w-4 h-4" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-200 min-w-[150px] p-1 shadow-2xl mr-4">
+              <DropdownMenuContent className="min-w-[150px] border-border bg-popover p-1 text-popover-foreground shadow-sm">
                 <DropdownMenuLabel className="text-[10px] text-zinc-500 uppercase tracking-wider px-2 py-1">Actions</DropdownMenuLabel>
                 <DropdownMenuSeparator className="bg-zinc-200 dark:bg-zinc-800" />
                 <DropdownMenuItem 
-                  onClick={() => {
-                    navigator.clipboard.writeText(tx.txId);
-                    useToastStore.getState().addToast("Transaction ID copied to clipboard!", "success");
+                  onSelect={async () => {
+                    try {
+                      await navigator.clipboard.writeText(tx.txId || tx.id)
+                      useToastStore.getState().addToast("Transaction ID copied.", "success")
+                    } catch {
+                      useToastStore.getState().addToast("Could not copy the transaction ID.", "error")
+                    }
                   }}
                   className="flex items-center gap-2 px-2 py-1.5 text-xs text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   Copy ID
                 </DropdownMenuItem>
-                {tx.status === "succeeded" && tx.amount > 0 && (
-                  <DropdownMenuItem 
-                    onClick={() => handleRefund(tx)}
-                    className="flex items-center gap-2 px-2 py-1.5 text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-500/10 rounded cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Refund
+                {canManageRefunds && tx.paymentMethod === "Dodo Payments"
+                  && (tx.status === "succeeded" || tx.status === "refunded") && (tx.amount ?? 0) > 0 && (
+                  <DropdownMenuItem asChild>
+                    <a href="https://app.dodopayments.com" target="_blank" rel="noopener noreferrer">
+                      Manage refund in Dodo
+                    </a>
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
@@ -374,13 +323,14 @@ export default function AdminTransactions() {
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white">{gatewayLabel} Transactions Log</h2>
           <p className="text-zinc-600 dark:text-zinc-400 text-xs mt-1">
-            Real-time payment registry matching your active checkout gateway configuration.
+            TakeoutFix transaction records. Use the payment provider’s dashboard to confirm refund status.
           </p>
         </div>
 
         <div className="flex items-center gap-3">
           <button 
             onClick={exportToCSV}
+            disabled={loading || loadFailed || filteredTransactions.length === 0}
             className="btn-admin-outline cursor-pointer flex items-center gap-1.5"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" /> Export CSV
@@ -388,28 +338,31 @@ export default function AdminTransactions() {
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        <div className="admin-panel-card rounded-2xl p-6 shadow-sm flex flex-col justify-between">
-          <div className="text-zinc-500 text-xs font-bold uppercase tracking-wider">Commercial Revenue</div>
-          <div className="text-3xl font-extrabold text-zinc-900 dark:text-white mt-3">
-            ₹{totalCommercialRevenue.toLocaleString("en-IN")}.00
+      <section className="border-y border-border py-4" aria-labelledby="transaction-summary-title">
+        <h2 id="transaction-summary-title" className="text-sm font-semibold">Payment summary</h2>
+        <dl className="mt-3 flex flex-wrap gap-x-10 gap-y-3 text-sm">
+          <div>
+            <dt className="text-muted-foreground">Successful live charges by currency</dt>
+            {totals.size > 0
+              ? [...totals].sort(([left], [right]) => left.localeCompare(right)).map(([currency, amount]) =>
+                  <dd key={currency} className="font-medium tabular-nums">{formatCharge(currency, amount).label}</dd>)
+              : <dd>{loading ? "Loading amounts…" : loadFailed ? "Unavailable" : "No recorded live charges"}</dd>}
           </div>
-          <div className="text-[11px] text-zinc-500 mt-1">Real paid customer orders</div>
-        </div>
-
-        <div className="admin-panel-card rounded-2xl p-6 shadow-sm flex flex-col justify-between">
-          <div className="text-zinc-500 text-xs font-bold uppercase tracking-wider">Successful Commercial</div>
-          <div className="text-3xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-3">{succeededCommercialCount}</div>
-          <div className="text-[11px] text-zinc-500 mt-1">Paid transactions from live checkout</div>
-        </div>
-
-        <div className="admin-panel-card rounded-2xl p-6 shadow-sm flex flex-col justify-between">
-          <div className="text-zinc-500 text-xs font-bold uppercase tracking-wider">Free Grants & Manual Upgrades</div>
-          <div className="text-3xl font-extrabold text-zinc-600 dark:text-zinc-400 mt-3">{grantTx.length}</div>
-          <div className="text-[11px] text-zinc-500 mt-1">Promotional grants & admin seed users</div>
-        </div>
-      </div>
+          <div>
+            <dt className="text-muted-foreground">Paid transactions</dt>
+            <dd className="font-medium tabular-nums">{loading ? "Loading…" : loadFailed ? "Unavailable" : paidCount}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Free grants</dt>
+            <dd className="font-medium tabular-nums">{loading ? "Loading…" : loadFailed ? "Unavailable" : grantTx.length}</dd>
+          </div>
+        </dl>
+        {unverifiedCount > 0 && (
+          <p className="mt-3 text-sm text-muted-foreground">
+            {unverifiedCount} successful records with unverified amounts or environments are outside the totals.
+          </p>
+        )}
+      </section>
 
       {/* Segmented Filter Pills */}
       <div className="flex flex-wrap items-center gap-2">
@@ -421,7 +374,7 @@ export default function AdminTransactions() {
               : "btn-admin-outline"
           }`}
         >
-          Commercial Payments ({commercialTx.length})
+          Commercial Payments ({commercialCount})
         </button>
         <button
           onClick={() => { setFilterType("admin"); setCurrentPage(1); }}
@@ -470,7 +423,7 @@ export default function AdminTransactions() {
               <option value="super">Super Purchases Only</option>
               <option value="single">Single Time Passes</option>
               <option value="admin">Free Grants Only</option>
-              <option value="refunded">Refunded Only</option>
+              <option value="refunded">Locally recorded refunds</option>
               <option value="processing">In Process Only</option>
             </select>
 

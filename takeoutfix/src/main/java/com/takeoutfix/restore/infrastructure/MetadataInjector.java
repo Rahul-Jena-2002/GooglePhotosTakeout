@@ -5,7 +5,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.File;
-import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -38,7 +37,7 @@ public class MetadataInjector {
      */
     public boolean injectMetadataAndAlbum(File mediaFile, File jsonFile, String albumName, String albumDescription) {
         try {
-            String jsonContent = Files.readString(jsonFile.toPath());
+            String jsonContent = TakeoutSidecar.read(jsonFile.toPath());
             JSONObject json = new JSONObject(jsonContent);
 
             List<String> args = new ArrayList<>();
@@ -56,12 +55,13 @@ public class MetadataInjector {
                 if (isVideo) {
                     args.add("-api");
                     args.add("QuickTimeUTC");
-                    args.add("-QuickTime:CreateDate=" + formattedDate);
-                    args.add("-QuickTime:ModifyDate=" + formattedDate);
-                    args.add("-TrackCreateDate=" + formattedDate);
-                    args.add("-TrackModifyDate=" + formattedDate);
-                    args.add("-MediaCreateDate=" + formattedDate);
-                    args.add("-MediaModifyDate=" + formattedDate);
+                    String utcDate = formattedDate + "+00:00";
+                    args.add("-QuickTime:CreateDate=" + utcDate);
+                    args.add("-QuickTime:ModifyDate=" + utcDate);
+                    args.add("-TrackCreateDate=" + utcDate);
+                    args.add("-TrackModifyDate=" + utcDate);
+                    args.add("-MediaCreateDate=" + utcDate);
+                    args.add("-MediaModifyDate=" + utcDate);
                     args.add("-Keys:CreationDate=" + formattedIso);
                     args.add("-UserData:DateTimeOriginal=" + formattedDate);
                     args.add("-XMP-xmp:CreateDate=" + formattedDate);
@@ -97,7 +97,7 @@ public class MetadataInjector {
                     for (int i = 0; i < peopleArr.length(); i++) {
                         JSONObject p = peopleArr.optJSONObject(i);
                         if (p != null && p.opt("name") instanceof String name) {
-                            String personName = name.trim();
+                            String personName = sanitizeExifValue(name);
                             if (!personName.isEmpty()) {
                                 args.add("-XMP-iptcExt:PersonInImage+=" + personName);
                                 args.add("-XMP-dc:Subject+=" + personName);
@@ -117,10 +117,10 @@ public class MetadataInjector {
             // 3. Description (Media JSON description has priority; fallback to Album description)
             String desc = null;
             if (json.opt("description") instanceof String description) {
-                desc = description.trim();
+                desc = sanitizeExifValue(description);
             }
             if ((desc == null || desc.isEmpty()) && albumDescription != null && !albumDescription.isBlank()) {
-                desc = albumDescription.trim();
+                desc = sanitizeExifValue(albumDescription);
             }
             if (desc != null && !desc.isEmpty()) {
                 args.add("-Description=" + desc);
@@ -129,7 +129,7 @@ public class MetadataInjector {
 
             // 4. Title
             if (json.opt("title") instanceof String rawTitle) {
-                String title = rawTitle.trim();
+                String title = sanitizeExifValue(rawTitle);
                 if (!title.isEmpty()) {
                     args.add("-Title=" + title);
                     args.add("-ObjectName=" + title);
@@ -137,13 +137,14 @@ public class MetadataInjector {
             }
 
             // 5. Album Details (merged — avoids a second ExifTool call)
-            if (albumName != null && !albumName.isBlank()) {
-                args.add("-XMP-dc:Subject+=" + albumName);
-                args.add("-IPTC:Keywords+=" + albumName);
-                args.add("-XMP-lr:HierarchicalSubject+=Albums|" + albumName);
-                args.add("-XMP-xmpDM:album=" + albumName);
+            String cleanAlbum = sanitizeExifValue(albumName);
+            if (!cleanAlbum.isEmpty()) {
+                args.add("-XMP-dc:Subject+=" + cleanAlbum);
+                args.add("-IPTC:Keywords+=" + cleanAlbum);
+                args.add("-XMP-lr:HierarchicalSubject+=Albums|" + cleanAlbum);
+                args.add("-XMP-xmpDM:album=" + cleanAlbum);
                 if (isVideo) {
-                    args.add("-QuickTime:Album=" + albumName);
+                    args.add("-QuickTime:Album=" + cleanAlbum);
                 }
             }
 
@@ -154,7 +155,7 @@ public class MetadataInjector {
             return true;
 
         } catch (Exception e) {
-            System.err.println("Failed to inject metadata for " + mediaFile.getName() + ": " + e.getMessage());
+            System.err.println("Failed to write media metadata: " + e.getClass().getSimpleName());
             return false;
         }
     }
@@ -172,32 +173,42 @@ public class MetadataInjector {
     }
 
     public boolean injectAlbumName(File mediaFile, String albumName, String albumDescription) {
+        String cleanAlbum = sanitizeExifValue(albumName);
+        if (cleanAlbum.isEmpty()) {
+            return true;
+        }
         List<String> args = new ArrayList<>();
         args.add("-overwrite_original");
         
         // XMP Subject (recognized by Lightroom, digiKam, Apple Photos)
-        args.add("-XMP-dc:Subject+=" + albumName);
+        args.add("-XMP-dc:Subject+=" + cleanAlbum);
         
         // IPTC Keywords (recognized by most photo management apps)
-        args.add("-IPTC:Keywords+=" + albumName);
+        args.add("-IPTC:Keywords+=" + cleanAlbum);
         
         // Lightroom Hierarchical Subject (Albums|AlbumName format)
-        args.add("-XMP-lr:HierarchicalSubject+=Albums|" + albumName);
+        args.add("-XMP-lr:HierarchicalSubject+=Albums|" + cleanAlbum);
 
         // XMP Dynamic Media Album schema
-        args.add("-XMP-xmpDM:album=" + albumName);
+        args.add("-XMP-xmpDM:album=" + cleanAlbum);
 
         if (isVideoFile(mediaFile)) {
-            args.add("-QuickTime:Album=" + albumName);
+            args.add("-QuickTime:Album=" + cleanAlbum);
         }
 
-        if (albumDescription != null && !albumDescription.isBlank()) {
-            args.add("-Description=" + albumDescription.trim());
-            args.add("-ImageDescription=" + albumDescription.trim());
+        String cleanDesc = sanitizeExifValue(albumDescription);
+        if (!cleanDesc.isEmpty()) {
+            args.add("-Description=" + cleanDesc);
+            args.add("-ImageDescription=" + cleanDesc);
         }
         
         args.add(mediaFile.getAbsolutePath());
         return exifToolEngine.execute(args);
+    }
+
+    private static String sanitizeExifValue(String value) {
+        if (value == null) return "";
+        return value.replaceAll("[\\r\\n\\u0085\\u2028\\u2029\\u0000]+", " ").trim();
     }
 
     private boolean isVideoFile(File f) {

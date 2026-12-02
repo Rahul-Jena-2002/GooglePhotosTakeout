@@ -13,7 +13,7 @@
  */
 
 import { db } from "../firebase";
-import { collection, addDoc, serverTimestamp, query, where, getDocs, doc, getDoc, Timestamp } from "firebase/firestore";
+import { collection, addDoc, query, where, getDocs, doc, getDoc, Timestamp } from "firebase/firestore";
 
 /**
  * Retrieves EmailJS credentials from Firestore settings/system with fallback to environment variables.
@@ -49,8 +49,8 @@ export async function getEmailCredentials(): Promise<{
       else if (!templateId && data.emailjs_ticket_template_id) templateId = data.emailjs_ticket_template_id;
       if (data.emailjs_public_key) publicKey = data.emailjs_public_key;
     }
-  } catch (err) {
-    console.warn("[AdminNotify] Could not check Firestore settings/system for email keys:", err);
+  } catch {
+    console.warn("[AdminNotify] Could not read email settings.");
   }
 
   return { serviceId, templateId, publicKey };
@@ -116,8 +116,8 @@ export async function createAdminInviteNotification(
         read:           false,
         createdAt:      Date.now(),
       });
-    } catch (e) {
-      console.warn("[AdminNotify] Could not create inviter confirmation notification:", e);
+    } catch {
+      console.warn("[AdminNotify] Could not create the inviter notification.");
     }
   }
 }
@@ -180,10 +180,9 @@ export async function sendAdminInviteEmail(
       publicKey
     );
     return { success: true };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error("[AdminNotify] EmailJS send failed:", msg);
-    return { success: false, error: msg };
+  } catch {
+    console.error("[AdminNotify] Email delivery failed.");
+    return { success: false, error: "Email delivery could not be confirmed." };
   }
 }
 

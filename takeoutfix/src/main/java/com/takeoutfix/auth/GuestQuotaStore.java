@@ -11,7 +11,7 @@ import java.util.prefs.Preferences;
 
 /**
  * Local persistent quota tracker for Guest Mode (unauthenticated trial).
- * Enforces a strict limit of 1 GB (1,073,741,824 bytes).
+ * Enforces a cumulative 100-file guest allowance.
  * Uses dual-vault redundancy: standard JSON file + OS Java Preferences
  * so deleting either one automatically self-heals from the other.
  */
@@ -19,8 +19,7 @@ public final class GuestQuotaStore {
 
     private static final Logger log = LoggerFactory.getLogger(GuestQuotaStore.class);
 
-    public static final int MAX_GUEST_FILES = Integer.MAX_VALUE; // No file count limit in guest mode
-    public static final long MAX_GUEST_BYTES = 1024L * 1024L * 1024L; // 1 GB free trial limit
+    public static final int MAX_GUEST_FILES = 100;
 
     private static final File CONFIG_DIR = new File(System.getProperty("user.home"), ".takeoutfix");
     private static final File GUEST_QUOTA_FILE = new File(CONFIG_DIR, "guest_quota.json");
@@ -31,7 +30,7 @@ public final class GuestQuotaStore {
 
     private static int cachedFiles = -1;
     private static long cachedBytes = -1;
-    private static final GuestQuotaReservations RESERVATIONS = new GuestQuotaReservations(MAX_GUEST_BYTES);
+    private static final GuestQuotaReservations RESERVATIONS = new GuestQuotaReservations(MAX_GUEST_FILES);
 
     public enum ReservationStatus { RESERVED, WAIT, LIMIT }
     public record ReservationAttempt(ReservationStatus status, Object token) {}
@@ -52,7 +51,12 @@ public final class GuestQuotaStore {
             byteCount = PREFS.getLong(PREF_KEY_BYTES, 0L);
         } catch (Exception ignored) {}
 
-        // 2. Read from JSON file
+        // 2. Read from encrypted/locked local SQLite vault
+        LocalSecureVault vault = LocalSecureVault.getInstance();
+        fileCount = Math.max(fileCount, vault.getLong("guest_quota_files").orElse(0L).intValue());
+        byteCount = Math.max(byteCount, vault.getLong("guest_quota_bytes").orElse(0L));
+
+        // 3. One-time migration from legacy plain JSON file (if present), then remove plain file
         if (GUEST_QUOTA_FILE.exists()) {
             try {
                 String content = Files.readString(GUEST_QUOTA_FILE.toPath(), StandardCharsets.UTF_8);
@@ -61,8 +65,9 @@ public final class GuestQuotaStore {
                 long jsonBytes = json.optLong("bytes", 0);
                 fileCount = Math.max(fileCount, jsonFiles);
                 byteCount = Math.max(byteCount, jsonBytes);
+                Files.deleteIfExists(GUEST_QUOTA_FILE.toPath());
             } catch (Exception e) {
-                log.warn("Failed to read guest quota store: {}", e.getMessage());
+                log.warn("Failed to migrate guest quota store: {}", e.getClass().getSimpleName());
             }
         }
 
@@ -80,22 +85,13 @@ public final class GuestQuotaStore {
             PREFS.putLong(PREF_KEY_BYTES, cachedBytes);
             PREFS.flush();
         } catch (Exception e) {
-            log.warn("Failed to flush preferences: {}", e.getMessage());
+            log.warn("Failed to flush preferences: {}", e.getClass().getSimpleName());
         }
 
-        // 2. Persist to JSON file
-        try {
-            if (!CONFIG_DIR.exists()) {
-                CONFIG_DIR.mkdirs();
-            }
-            JSONObject json = new JSONObject();
-            json.put("files", cachedFiles);
-            json.put("bytes", cachedBytes);
-            json.put("updatedAt", System.currentTimeMillis());
-            Files.writeString(GUEST_QUOTA_FILE.toPath(), json.toString(2), StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            log.error("Failed to persist guest quota: {}", e.getMessage());
-        }
+        // 2. Persist to encrypted/locked SQLite vault
+        LocalSecureVault vault = LocalSecureVault.getInstance();
+        vault.putLong("guest_quota_files", cachedFiles);
+        vault.putLong("guest_quota_bytes", cachedBytes);
     }
 
     public static synchronized int getRestoredFiles() {
@@ -117,7 +113,7 @@ public final class GuestQuotaStore {
 
     public static synchronized ReservationAttempt tryReserve(long bytes) {
         loadIfNeeded();
-        GuestQuotaReservations.Attempt attempt = RESERVATIONS.tryReserve(cachedBytes, bytes);
+        GuestQuotaReservations.Attempt attempt = RESERVATIONS.tryReserve(cachedFiles, bytes);
         return new ReservationAttempt(ReservationStatus.valueOf(attempt.status().name()), attempt.token());
     }
 
@@ -128,16 +124,12 @@ public final class GuestQuotaStore {
 
     public static synchronized boolean isExhausted() {
         loadIfNeeded();
-        return cachedBytes >= MAX_GUEST_BYTES;
+        return cachedFiles >= MAX_GUEST_FILES;
     }
 
     public static synchronized int getRemainingFiles() {
-        return Integer.MAX_VALUE;
-    }
-
-    public static synchronized long getRemainingBytes() {
         loadIfNeeded();
-        return Math.max(0L, MAX_GUEST_BYTES - cachedBytes);
+        return Math.max(0, MAX_GUEST_FILES - cachedFiles);
     }
 
     public static synchronized void resetForTesting() {

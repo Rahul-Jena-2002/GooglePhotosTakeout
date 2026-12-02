@@ -12,7 +12,6 @@
 import { auth, db } from "../firebase";
 import { sendEmailVerification } from "firebase/auth";
 import { collection, query, where, onSnapshot, updateDoc, doc, Timestamp } from "firebase/firestore";
-import { escapeHtml } from "./escapeHtml";
 
 interface NotificationItem {
   id: string;
@@ -30,6 +29,7 @@ let unsubNotifications: (() => void) | null = null;
 let ticketItems: NotificationItem[] = [];
 let notifItems: NotificationItem[] = [];
 let emailVerificationNeeded = false;
+let listenerGeneration = 0;
 
 // ─── Render ───────────────────────────────────────────────────────────────────
 
@@ -46,61 +46,67 @@ function renderAll() {
   const notifList = document.getElementById("notification-list");
 
   if (badge) {
-    if (unread.length > 0) {
-      badge.innerText = String(unread.length);
-      badge.classList.remove("hidden");
-    } else {
-      badge.classList.add("hidden");
-    }
+    badge.textContent = String(unread.length);
+    badge.classList.toggle("hidden", unread.length === 0);
+    badge.classList.toggle("flex", unread.length > 0);
   }
-  if (label) label.innerText = unread.length > 0 ? `${unread.length} New` : "Notifications";
+  if (label) label.textContent = `${unread.length} unread`;
+  document.getElementById("notification-btn")?.setAttribute(
+    "aria-label", unread.length > 0 ? `Notifications, ${unread.length} unread` : "Notifications",
+  );
 
   if (notifList) {
+    notifList.replaceChildren();
     if (all.length === 0) {
-      notifList.innerHTML = `<div class="px-4 py-6 text-center text-xs text-white/50">No notifications</div>`;
+      const empty = document.createElement("div");
+      empty.className = "px-4 py-6 text-center text-sm text-foreground";
+      empty.textContent = "No notifications";
+      notifList.append(empty);
     } else {
-      notifList.innerHTML = all.map(n => {
-        const dot = !n.read ? `<span class="w-1.5 h-1.5 rounded-full bg-indigo-400 flex-shrink-0"></span>` : "";
-        const typeLabel = n.type === "admin_invite"
-          ? `<span class="text-[9px] font-bold text-indigo-400 uppercase tracking-wide">Admin Invite</span>`
-          : n.type === "ticket_resolved"
-          ? `<span class="text-[9px] font-bold text-emerald-400 uppercase tracking-wide">Ticket Resolved</span>`
-          : `<span class="text-[9px] font-bold text-zinc-400 uppercase tracking-wide">System</span>`;
-        return `
-          <a href="${escapeHtml(n.href)}" class="block px-4 py-2.5 hover:bg-white/5 text-left border-b border-white/5 last:border-0 transition-colors" data-notif-id="${escapeHtml(n.id)}" data-notif-type="${escapeHtml(n.type)}">
-            <div class="flex items-start gap-2">
-              ${dot}
-              <div class="flex-1 min-w-0">
-                ${typeLabel}
-                <div class="text-[11px] font-bold text-white truncate mt-0.5">${escapeHtml(n.title)}</div>
-                <p class="text-xs text-white/60 mt-0.5 line-clamp-2">${escapeHtml(n.body)}</p>
-              </div>
-            </div>
-          </a>
-        `;
-      }).join("");
-
-      // Mark as read on click
-      notifList.querySelectorAll("[data-notif-id]").forEach(el => {
-        el.addEventListener("click", async () => {
-          const id = (el as HTMLElement).dataset.notifId!;
-          const type = (el as HTMLElement).dataset.notifType!;
-          if (type !== "ticket_resolved") {
+      for (const n of all) {
+        const link = document.createElement("a");
+        link.href = n.href;
+        link.className = "block border-b border-border px-4 py-2.5 text-left text-foreground last:border-0 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+        const content = document.createElement("div");
+        const typeLabel = document.createElement("span");
+        typeLabel.className = "text-xs";
+        if (n.type === "admin_invite") {
+          typeLabel.textContent = "Admin Invite";
+        } else if (n.type === "ticket_resolved") {
+          typeLabel.textContent = "Ticket Resolved";
+        } else {
+          typeLabel.textContent = "System";
+        }
+        if (!n.read) typeLabel.append(" · Unread");
+        const title = document.createElement("div");
+        title.className = "mt-0.5 break-words text-sm font-semibold";
+        title.textContent = n.title;
+        const body = document.createElement("p");
+        body.className = "mt-0.5 line-clamp-2 break-words text-xs text-foreground";
+        body.textContent = n.body;
+        content.append(typeLabel, title, body);
+        link.append(content);
+        if (n.type !== "ticket_resolved") {
+          link.addEventListener("click", async () => {
             try {
-              await updateDoc(doc(db, "notifications", id), { read: true });
-            } catch { /* ignore */ }
-          }
-        });
-      });
+              await updateDoc(doc(db, "notifications", n.id), { read: true });
+            } catch {
+              console.warn("Could not mark the notification as read.");
+            }
+          });
+        }
+        notifList.append(link);
+      }
     }
     if (emailVerificationNeeded) {
       const notice = document.createElement("div");
-      notice.className = "px-4 py-3 text-xs text-zinc-400";
+      notice.className = "border-b border-border px-4 py-3 text-sm text-foreground";
       const message = document.createElement("span");
+      message.setAttribute("role", "status");
       message.textContent = "Verify your email to see personal notifications. ";
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "underline";
+      button.className = "font-medium underline underline-offset-4";
       button.textContent = "Send verification email";
       button.addEventListener("click", async () => {
         if (!auth?.currentUser) return;
@@ -124,12 +130,16 @@ function renderAll() {
 
 export function startNotificationListeners(uid: string, email: string, emailVerified: boolean) {
   stopNotificationListeners();
+  const generation = listenerGeneration;
+  const isCurrent = () => generation === listenerGeneration && auth?.currentUser?.uid === uid;
   emailVerificationNeeded = !emailVerified;
+  if (emailVerificationNeeded) renderAll();
 
   // 1. Resolved support tickets
   unsubTickets = onSnapshot(
     query(collection(db, "tickets"), where("uid", "==", uid), where("status", "==", "RESOLVED")),
     snap => {
+      if (!isCurrent()) return;
       ticketItems = snap.docs.map(d => {
         const data = d.data();
         return {
@@ -144,7 +154,7 @@ export function startNotificationListeners(uid: string, email: string, emailVeri
       });
       renderAll();
     },
-    () => {}
+    () => { if (isCurrent()) console.warn("Support notifications are unavailable."); }
   );
 
   // 2. Real-time notifications (admin invites, system alerts, global promo announcements)
@@ -156,6 +166,7 @@ export function startNotificationListeners(uid: string, email: string, emailVeri
         : [where("recipientEmail", "==", "all")]),
     ),
     snap => {
+      if (!isCurrent()) return;
       notifItems = snap.docs.map(d => {
         const data = d.data();
         const isAdminInvite = data.type === "ADMIN_INVITE";
@@ -171,11 +182,12 @@ export function startNotificationListeners(uid: string, email: string, emailVeri
       });
       renderAll();
     },
-    () => {}
+    () => { if (isCurrent()) console.warn("Account notifications are unavailable."); }
   );
 }
 
 export function stopNotificationListeners() {
+  listenerGeneration++;
   unsubTickets?.();
   unsubNotifications?.();
   unsubTickets = null;
@@ -183,6 +195,7 @@ export function stopNotificationListeners() {
   ticketItems = [];
   notifItems = [];
   emailVerificationNeeded = false;
+  renderAll();
 }
 
 // ─── Legacy bind helper (for Astro pages that use the old API) ─────────────────
@@ -190,6 +203,8 @@ export function stopNotificationListeners() {
 export const bindNotificationFetch = (uid: string, email?: string, emailVerified = false) => {
   if (email) {
     startNotificationListeners(uid, email, emailVerified);
+  } else {
+    stopNotificationListeners();
   }
   // Notification list opens on bell click — listeners already running
 };

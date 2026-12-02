@@ -2,166 +2,149 @@
 export const prerender = true;
 import Layout from "../layouts/Layout.astro";
 import Compare from "../components/ui/Compare";
+
+const sourceUrl = "https://github.com/Rahul-Jena-2002/GooglePhotosTakeout";
+
+const faqSchema = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: [
+    {
+      "@type": "Question",
+      name: "How do I merge Google Takeout JSON files with photos without using ExifTool commands?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Open TakeoutFix in your browser or desktop app, select your extracted Google Takeout folder or ZIPs, and choose an output folder. TakeoutFix runs ExifTool locally via WebAssembly (or native ExifTool on desktop) to match JSON sidecars—including truncated filenames and supplemental-metadata.json—and write dates, GPS, and descriptions into output copies."
+      }
+    },
+    {
+      "@type": "Question",
+      name: "What if Google Takeout gave me several ZIP files?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Keep the original ZIPs as a backup. Extract the parts into a working folder and preserve the folders inside each archive so photos and their JSON files can be matched, or load multi-part ZIPs in TakeoutFix."
+      }
+    },
+    {
+      "@type": "Question",
+      name: "Why does the restored photo still show today’s date?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Your file manager may be showing when the copy was created. Open the copy in your photo app and inspect its embedded EXIF DateTimeOriginal or QuickTime Keys:CreationDate tag."
+      }
+    },
+    {
+      "@type": "Question",
+      name: "How does TakeoutFix handle HEIC, Live Photos, and MP4/MOV videos?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "TakeoutFix writes EXIF/XMP metadata directly into HEIC images without re-encoding, matches Live Photo companion MP4/MOV clips by shared filename stem, and writes QuickTime UTC and Keys:CreationDate tags so videos do not shift by timezone hours."
+      }
+    }
+  ]
+};
 ---
 
 <Layout 
-  title="Google Takeout Fixer: Restore Photo Dates & Metadata | TakeoutFix"
-  description="Fix Google Takeout photos that show the wrong date or lose location metadata. TakeoutFix matches JSON sidecars and restores available dates and GPS data locally in your browser."
+  title="Google Takeout Metadata Fixer: Restore Photo Dates, GPS & EXIF | TakeoutFix"
+  description="Fix Google Takeout wrong photo dates and missing GPS metadata. Merge JSON sidecars into JPG, HEIC, PNG, MP4, and MOV locally in your browser or desktop app without uploading photos."
   showSideAds={false}
 >
-  <div class="flex flex-col items-center bg-background text-foreground w-full overflow-x-hidden aceternity-grid">
+  <script type="application/ld+json" set:html={JSON.stringify(faqSchema)} />
+  <div class="flex flex-col items-center bg-zinc-50 text-foreground w-full overflow-x-hidden dark:bg-background">
     
     <!-- 1. HERO SECTION -->
-    <section class="w-full max-w-7xl mx-auto px-6 pt-32 pb-20 relative z-10 font-sans">
-      <div class="grid lg:grid-cols-12 gap-12 items-center text-left">
-        <div class="lg:col-span-7 space-y-6">
-          <div class="inline-flex items-center gap-2 px-3 py-1 bg-zinc-100 dark:bg-zinc-900 rounded-full border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-900 dark:text-zinc-100 uppercase tracking-wider">
-            ✓ Free to use · No subscription required
-          </div>
-          <h1 class="text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight text-foreground leading-tight">
-            Restore your Google Takeout photos with TakeoutFix.
+    <section class="w-full max-w-7xl mx-auto px-6 pt-10 pb-10 sm:pt-16 sm:pb-14 relative z-10 font-sans">
+      <div class="grid items-center gap-8 text-left lg:grid-cols-12 lg:gap-12">
+        <div class="space-y-5 lg:col-span-7">
+          <h1 class="max-w-[22ch] text-balance text-4xl font-bold leading-[1.08] tracking-tight text-foreground sm:text-5xl lg:text-6xl">
+            Restore photo dates from Google Takeout
           </h1>
-          <p class="text-lg sm:text-xl text-zinc-500 font-normal leading-relaxed max-w-2xl">
-            Start restoring your photos for free on your computer. Google Takeout can put some photo details in separate files. TakeoutFix helps match available details to supported photos. Check a few restored files in your photo app before importing the rest.
+          <p class="text-lg sm:text-xl text-zinc-600 dark:text-zinc-400 font-normal leading-relaxed max-w-[52ch]">
+            Recover capture dates and locations from your Google Photos export’s JSON files. Your photos stay on your device.
           </p>
-          <p class="text-sm text-zinc-600 dark:text-zinc-400">Guests can process up to 1 GB. Sign in for free to remove that limit; your device and browser still have practical limits.</p>
-          
-          <!-- Mobile Image -->
-          <div class="block lg:hidden relative animate-fade-in my-6">
-            <div class="absolute inset-0 bg-zinc-500/5 blur-[120px] rounded-full"></div>
-            <img 
-              src="/hero-graphic-light.webp" 
-              alt="TakeoutFix local workspace metadata restoration tool interface screenshot" 
-              class="relative rounded-lg border border-zinc-200 dark:border-zinc-800 shadow-none w-full object-cover max-h-[300px] block dark:hidden"
-              loading="lazy"
-              fetchpriority="high"
-              width="1024"
-              height="1024"
-              decoding="async"
-            />
-            <img 
-              src="/hero-graphic-dark.webp" 
-              alt="TakeoutFix local workspace metadata restoration tool interface screenshot" 
-              class="relative rounded-lg border border-zinc-200 dark:border-zinc-800 shadow-none w-full object-cover max-h-[300px] hidden dark:block"
-              loading="lazy"
-              fetchpriority="high"
-              width="1024"
-              height="1024"
-              decoding="async"
-            />
-          </div>
-
-          <div class="flex flex-col sm:flex-row gap-4 pt-2 items-center">
-            <a href="/restore-data" class="text-zinc-500 hover:text-foreground transition-colors flex items-center justify-center h-14 font-bold px-6 w-full sm:w-auto">
-              Restore Guide
+          <div class="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1">
+            <a href="/tool" class="btn-monochrome-primary flex min-h-14 w-full items-center justify-center rounded-lg px-6 text-center font-bold sm:w-auto">
+              Restore photos in your browser
             </a>
-            <a href="/tool" class="btn-monochrome-primary rounded-lg px-8 h-14 font-bold transition-all w-full sm:w-auto cursor-pointer flex items-center justify-center gap-2">
-              Restore My Data
-              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            <a href="/restore-data" class="flex min-h-11 items-center justify-center font-semibold underline underline-offset-4">
+              Read the restore guide
             </a>
           </div>
+          <div class="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-sm text-zinc-600 dark:text-zinc-400">
+            <span>Try up to 100 files without an account.</span>
+            <a href={sourceUrl} class="font-medium text-foreground underline underline-offset-4">Inspect the source on GitHub</a>
+          </div>
         </div>
-        <div class="hidden lg:block lg:col-span-5 relative animate-fade-in">
-          <div class="absolute inset-0 bg-zinc-500/5 blur-[120px] rounded-full"></div>
-          <img 
-            src="/hero-graphic-light.webp" 
-            alt="TakeoutFix local workspace metadata restoration tool interface screenshot" 
-            class="relative rounded-lg border border-zinc-200 dark:border-zinc-800 shadow-none w-full object-cover max-h-[450px] block dark:hidden"
-            loading="lazy"
-            fetchpriority="high"
-            width="1024"
-            height="1024"
-            decoding="async"
-          />
-          <img 
-            src="/hero-graphic-dark.webp" 
-            alt="TakeoutFix local workspace metadata restoration tool interface screenshot" 
-            class="relative rounded-lg border border-zinc-200 dark:border-zinc-800 shadow-none w-full object-cover max-h-[450px] hidden dark:block"
-            loading="lazy"
-            fetchpriority="high"
-            width="1024"
-            height="1024"
-            decoding="async"
-          />
-        </div>
+        <figure class="mx-auto w-full max-w-md min-w-0 overflow-hidden rounded-xl border border-zinc-200 bg-background dark:border-zinc-800 lg:col-span-5 lg:max-w-none">
+          <div
+            role="img"
+            aria-label="Illustration of an original JPEG and its separate JSON file combining into a photo with embedded metadata"
+            class="aspect-square w-full bg-[#fcfcfc] bg-[url('/hero-graphic-light.webp')] bg-contain bg-center bg-no-repeat dark:bg-[#111820] dark:bg-[url('/hero-graphic-dark.webp')]"
+          ></div>
+          <figcaption class="flex flex-wrap items-center justify-between gap-x-4 px-4 py-1 text-sm sm:px-5">
+            <span class="text-zinc-600 dark:text-zinc-400">Photo + JSON → restored copy</span>
+            <a href="#sample" class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Try the interactive demo</a>
+          </figcaption>
+        </figure>
       </div>
 
-      <!-- TRUST BAR / CHECKLIST (IMMEDIATELY BELOW HERO) -->
-      <div class="flex flex-wrap justify-center gap-x-8 gap-y-4 text-sm font-semibold text-zinc-700 dark:text-zinc-300 px-4 py-8 border-y border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/20 mt-16 rounded-lg">
-        <div class="flex items-center gap-2">
-          <svg class="w-4 h-4 text-zinc-900 dark:text-zinc-100 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-          </svg>
-          <span>Free to get started</span>
-        </div>
-        <div class="flex items-center gap-2">
-          <svg class="w-4 h-4 text-zinc-900 dark:text-zinc-100 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-          </svg>
-          <span>Process your photos locally</span>
-        </div>
-        <div class="flex items-center gap-2">
-          <svg class="w-4 h-4 text-zinc-900 dark:text-zinc-100 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-          </svg>
-          <span>Recover available dates &amp; locations</span>
-        </div>
-      </div>
     </section>
 
 
 
-    <section class="w-full max-w-7xl mx-auto px-4 py-10 relative z-10" aria-labelledby="quick-start-heading">
-      <div class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-6 sm:p-8">
-        <h2 id="quick-start-heading" class="text-2xl font-bold text-foreground mb-6">Getting started is simple</h2>
-        <ol class="grid gap-5 md:grid-cols-3 text-sm text-zinc-600 dark:text-zinc-400">
-          <li><strong class="block text-foreground mb-1">1. Download your photos</strong>Use Google Takeout to download your Google Photos export.</li>
-          <li><strong class="block text-foreground mb-1">2. Choose your files</strong>In the browser tool, select an extracted folder or a ZIP file. In the desktop app, select an extracted folder.</li>
-          <li><strong class="block text-foreground mb-1">3. Check the result</strong>Save restored copies, review the unmatched files, and try a few photos in your photo app.</li>
+    <section id="restore-workflow" class="mx-auto w-full max-w-7xl px-6" aria-labelledby="quick-start-heading">
+      <div class="grid gap-6 border-y border-zinc-200 py-8 dark:border-zinc-800 md:grid-cols-[1fr_2fr] md:gap-12">
+        <div>
+          <h2 id="quick-start-heading" class="text-3xl font-bold tracking-tight">How to restore your photos</h2>
+          <a href="/restore-data" class="mt-2 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Read the restoration walkthrough</a>
+        </div>
+        <ol class="list-decimal space-y-4 pl-5 text-zinc-700 dark:text-zinc-300">
+          <li><strong class="text-foreground">Download your Google Photos export.</strong> Keep each original ZIP as a backup.</li>
+          <li><strong class="text-foreground">Choose your files.</strong> Keep each photo or video and its matching JSON in the same folder. Open the ZIP or extracted folder in the browser, or choose the extracted folder in the desktop app.</li>
+          <li><strong class="text-foreground">Run the restore.</strong> TakeoutFix matches the JSON files to your photos and writes supported dates and locations to output copies.</li>
+          <li><strong class="text-foreground">Check the results.</strong> Open a few copies in your photo app and check the Issues Report before importing the rest.</li>
         </ol>
-        <p class="mt-5 text-sm text-zinc-500">Keep your original download as a backup. TakeoutFix can only restore details that are present and supported.</p>
       </div>
     </section>
 
     <!-- 3. PROBLEM SECTION -->
-    <section class="w-full max-w-7xl mx-auto px-4 py-24 sm:py-32 grid md:grid-cols-2 gap-16 items-center relative z-10">
+    <section class="w-full max-w-7xl mx-auto px-6 py-14 sm:py-20 grid md:grid-cols-2 gap-8 lg:gap-16 items-center relative z-10">
       <div>
-        <h2 class="text-4xl md:text-5xl font-bold tracking-tighter mb-6">The Google Takeout Problem.</h2>
-        <div class="space-y-6 text-lg sm:text-xl text-zinc-500 leading-relaxed">
-          <p>After a Google Photos download, some photos may show the download date instead of when they were taken. Extra files in your download can contain the original date or location. TakeoutFix helps put available details back with supported photos and videos.</p>
+        <h2 class="text-4xl md:text-5xl font-bold tracking-tighter mb-6">Why exported photos show the wrong date</h2>
+        <div class="space-y-4 text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
+          <p>Google Takeout may store the capture date or location in a separate JSON file. If a photo app can’t find a capture date inside the photo, it may show the download date instead.</p>
+          <p>The “Date created” column in File Explorer or Finder can still show a newer date after a successful restore. Check the capture date in the photo app you plan to use. <a href="/guides/restore-photo-metadata" class="font-medium text-foreground underline underline-offset-4">Learn how to check what’s missing</a>.</p>
         </div>
       </div>
-      <div class="relative">
-        <div class="absolute inset-0 bg-zinc-500/5 blur-[100px] rounded-full"></div>
-        <div class="relative bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-6 sm:p-8 flex flex-col gap-4 shadow-none">
-          <div class="flex items-center justify-between p-4 bg-zinc-100 dark:bg-zinc-900 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
-            <span class="font-mono text-xs sm:text-sm truncate mr-2 text-foreground">IMG_20140812.jpg</span>
-            <svg class="w-5 h-5 text-red-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
+      <figure class="min-w-0 rounded-lg border border-zinc-200 bg-background p-5 dark:border-zinc-800 sm:p-6">
+        <figcaption class="font-semibold text-foreground">How the sample photo gets its date back</figcaption>
+        <p class="mt-2 text-sm text-zinc-700 dark:text-zinc-300">The squirrel photo and its JSON sidecar sit in the same folder in the practice ZIP.</p>
+        <dl class="mt-4 divide-y divide-zinc-200 border-t border-zinc-200 text-sm dark:divide-zinc-800 dark:border-zinc-800">
+          <div class="flex flex-wrap justify-between gap-x-4 gap-y-1 py-3">
+            <dt class="font-semibold">Photo</dt>
+            <dd class="text-zinc-700 dark:text-zinc-300">The practice copy of <code>red-squirrel.jpg</code> has no embedded capture date.</dd>
           </div>
-          <div class="flex justify-center">
-            <svg class="w-6 h-6 text-zinc-400 dark:text-zinc-600 rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
-            </svg>
+          <div class="py-3">
+            <dt class="font-semibold">Matching JSON</dt>
+            <dd class="mt-1 break-all text-zinc-700 dark:text-zinc-300"><code>red-squirrel.jpg.supplemental-metadata.json</code></dd>
+            <dd class="mt-1 text-zinc-700 dark:text-zinc-300"><code>photoTakenTime.timestamp</code> holds <code>1686506481</code>.</dd>
           </div>
-          <div class="flex items-center justify-between p-4 bg-zinc-100 dark:bg-zinc-900 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
-            <span class="font-mono text-xs sm:text-sm truncate mr-2 text-foreground">IMG_20140812.jpg.json</span>
-            <svg class="w-5 h-5 text-amber-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-            </svg>
+          <div class="flex flex-wrap justify-between gap-x-4 gap-y-1 pt-3">
+            <dt class="font-semibold">Restored copy</dt>
+            <dd class="text-zinc-700 dark:text-zinc-300"><time datetime="2023-06-11T18:01:21Z">11 June 2023, 18:01:21 UTC</time></dd>
           </div>
-          <div class="mt-4 text-center text-sm text-red-500 font-medium bg-red-500/10 border border-red-500/20 py-2 rounded-lg">Separated Dates &amp; Locations</div>
-        </div>
-      </div>
+        </dl>
+        <p class="mt-3 text-xs text-zinc-600 dark:text-zinc-400">The practice sidecar treats the camera’s recorded time as UTC.</p>
+      </figure>
     </section>
 
-    <!-- 4. SOLUTION (BEFORE / AFTER - INTERACTIVE COMPARE SLIDER) -->
-    <section class="w-full py-24 sm:py-32 relative z-10">
-      <div class="max-w-7xl mx-auto px-4 text-center">
-        <h2 class="text-4xl md:text-5xl font-bold tracking-tighter mb-16">The TakeoutFix Solution</h2>
-        <p class="text-sm text-zinc-500 mb-4">Illustrative example: dates and locations can be restored only when available in supported files.</p>
-        <Compare client:visible={{ rootMargin: "200px" }} />
+    <section id="sample" class="w-full max-w-7xl scroll-mt-24 px-6 relative z-10">
+      <div class="border-y border-zinc-200 py-12 text-center dark:border-zinc-800 sm:py-16">
+        <h2 class="mb-4 text-4xl font-bold tracking-tighter md:text-5xl">What a restore changes</h2>
+        <p class="sample-compare-instructions mb-6 text-sm text-zinc-600 dark:text-zinc-400">Drag the divider across the watermark to reveal the before and after EXIF values.</p>
+        <noscript><p class="mb-6 text-sm text-zinc-600 dark:text-zinc-400">Enable JavaScript to move the divider. You can still download both JPEGs below.</p></noscript>
+        <Compare client:visible />
       </div>
     </section>
 
@@ -170,90 +153,19 @@ import Compare from "../components/ui/Compare";
       <svg class="w-16 h-16 sm:w-20 sm:h-20 text-zinc-900 dark:text-zinc-100 mx-auto mb-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
       </svg>
-      <h2 class="text-4xl sm:text-5xl font-bold tracking-tighter mb-6">Your Photos Stay on Your Computer.</h2>
-      <p class="text-xl sm:text-2xl text-zinc-500 max-w-3xl mx-auto leading-relaxed mb-12">
-        The restore tool works on your device. It does not send the photos you select to our servers. Keep a copy of your original download before restoring.
+      <h2 class="text-4xl sm:text-5xl font-bold tracking-tighter mb-6">Your photos stay on your computer</h2>
+      <p class="text-lg sm:text-xl text-zinc-700 dark:text-zinc-300 max-w-3xl mx-auto leading-relaxed">
+        The restore tool reads and writes files on your device. The photos you select for restoration stay there. Keep your original Takeout download and save your restored copies separately.
       </p>
-      <div class="grid md:grid-cols-3 gap-8 max-w-5xl mx-auto text-left">
-        <div class="bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-6 rounded-xl">
-          <h3 class="text-xl font-bold mb-2">1. Select your files</h3>
-          <p class="text-zinc-500 text-sm leading-relaxed">Choose the Google Takeout folder you downloaded onto your computer.</p>
-        </div>
-        <div class="bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-6 rounded-xl">
-          <h3 class="text-xl font-bold mb-2">2. Match the details</h3>
-          <p class="text-zinc-500 text-sm leading-relaxed">TakeoutFix looks for matching details files. Some files may need your review.</p>
-        </div>
-        <div class="bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-6 rounded-xl">
-          <h3 class="text-xl font-bold mb-2">3. Fix your photos</h3>
-          <p class="text-zinc-500 text-sm leading-relaxed">Start the restore, then check the report and try a few copies in your photo app.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 6. HOW IT WORKS DIAGRAM -->
-    <section class="w-full py-36 text-center relative overflow-hidden z-10">
-      <div class="max-w-7xl mx-auto px-4">
-        <h2 class="text-4xl font-bold tracking-tighter mb-16">How It Works</h2>
-        
-        {/* Timeline Navigation Controls */}
-        <div class="flex justify-center items-center gap-3 mb-6 max-w-4xl mx-auto px-6">
-          <button id="timeline-arrow-left" class="w-10 h-10 rounded-full border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 bg-background flex items-center justify-center text-foreground transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer" aria-label="Previous step">
-            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
-            </svg>
-          </button>
-
-          <button id="timeline-play-pause" class="w-10 h-10 rounded-full border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 bg-background flex items-center justify-center text-foreground transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer" aria-label="Pause auto-scroll">
-            <svg id="play-pause-icon" class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-              <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>
-            </svg>
-          </button>
-
-          <button id="timeline-arrow-right" class="w-10 h-10 rounded-full border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 bg-background flex items-center justify-center text-foreground transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer" aria-label="Next step">
-            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-            </svg>
-          </button>
-        </div>
-
-        <!-- Timeline slider container -->
-        <div class="relative max-w-4xl mx-auto px-6">
-          <!-- Center Focus Target Frame Indicator -->
-          <div class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[280px] h-[210px] border-2 border-zinc-400/20 dark:border-zinc-600/20 rounded-lg pointer-events-none z-20 bg-zinc-500/[0.02]"></div>
-
-          <!-- Scrollable Track (Only 4 cards, no cycles) -->
-          <div id="timeline-track" class="timeline-scroll-track flex flex-row items-center gap-6 overflow-x-auto no-scrollbar w-full py-12 select-none">
-            <div class="slider-card bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-8 rounded-lg w-64 min-w-[256px] h-48 flex-shrink-0 transition-all duration-300 flex flex-col justify-center text-center scroll-snap-align-center" data-step="0">
-              <div class="text-3xl font-black text-foreground mb-2 tracking-tight">Takeout</div>
-              <div class="text-zinc-500 text-sm font-semibold">Select your Takeout folder</div>
-            </div>
-            <div class="slider-card bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-8 rounded-lg w-64 min-w-[256px] h-48 flex-shrink-0 transition-all duration-300 flex flex-col justify-center text-center scroll-snap-align-center" data-step="1">
-              <div class="text-3xl font-black text-foreground mb-2 tracking-tight">Match</div>
-              <div class="text-zinc-500 text-sm font-semibold">Find each photo's details</div>
-            </div>
-            <div class="slider-card bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-8 rounded-lg w-64 min-w-[256px] h-48 flex-shrink-0 transition-all duration-300 flex flex-col justify-center text-center scroll-snap-align-center" data-step="2">
-              <div class="text-3xl font-black text-foreground mb-2 tracking-tight">Restore</div>
-              <div class="text-zinc-500 text-sm font-semibold">Put dates and locations back</div>
-            </div>
-            <div class="slider-card bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-8 rounded-lg w-64 min-w-[256px] h-48 flex-shrink-0 transition-all duration-300 flex flex-col justify-center text-center scroll-snap-align-center" data-step="3">
-              <div class="text-3xl font-black text-foreground mb-2 tracking-tight">Restored</div>
-                <div class="text-zinc-500 text-sm font-semibold font-sans">Example result</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="mt-16">
-          <a href="/restore-data" class="btn-monochrome-primary inline-block px-8 py-3 rounded-lg text-sm font-semibold transition-all">See here for more details</a>
-        </div>
+      <div class="mt-4 flex flex-wrap justify-center gap-x-6">
+        <a href="/privacy" class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Read about account data and privacy</a>
+        <a href={sourceUrl} class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">See how local processing works</a>
       </div>
     </section>
 
     <!-- 7. COMPLETE PHOTOGRAPHY & ARCHIVAL TOOLKIT SECTION -->
     <section class="w-full max-w-7xl mx-auto px-4 py-20 relative z-10 border-t border-zinc-200 dark:border-zinc-800/80">
       <div class="text-center max-w-3xl mx-auto mb-14">
-        <div class="inline-flex items-center gap-2 px-3 py-1 bg-purple-500/10 dark:bg-purple-950/30 rounded-full border border-purple-500/20 text-xs font-semibold text-purple-600 dark:text-purple-300 uppercase tracking-wider mb-4">
-          Google Takeout restoration
-        </div>
         <h2 class="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-foreground">
           Put available photo details back.
         </h2>
@@ -266,8 +178,7 @@ import Compare from "../components/ui/Compare";
       <div class="max-w-3xl mx-auto">
         
         <!-- Tool: TakeoutFix Core -->
-        <div class="rounded-2xl border border-indigo-500/30 bg-zinc-50 dark:bg-zinc-950/80 p-8 flex flex-col justify-between shadow-xl relative overflow-hidden group">
-          <div class="absolute top-0 right-0 w-64 h-64 bg-indigo-500/5 rounded-full blur-3xl -z-10 pointer-events-none"></div>
+        <div class="rounded-xl border border-zinc-200 bg-background p-8 dark:border-zinc-800">
           <div>
             <div class="flex items-center justify-between mb-6">
               <div class="w-12 h-12 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold">
@@ -275,7 +186,7 @@ import Compare from "../components/ui/Compare";
                   <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
                 </svg>
               </div>
-              <span class="text-xs px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold border border-emerald-500/20">
+              <span class="text-xs px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-400 font-semibold border border-emerald-500/20">
                 Local browser processing
               </span>
             </div>
@@ -287,8 +198,8 @@ import Compare from "../components/ui/Compare";
             </p>
           </div>
           <div class="pt-8">
-            <a href="/tool" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm shadow-md transition-all">
-              Launch Restoration Tool &rarr;
+            <a href="/tool" class="btn-monochrome-primary inline-flex items-center px-6 py-3 rounded-lg font-bold text-sm">
+              Open restore tool
             </a>
           </div>
         </div>
@@ -296,7 +207,7 @@ import Compare from "../components/ui/Compare";
       </div>
 
       <!-- Desktop App Spotlight Banner -->
-      <div class="mt-12 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-gradient-to-r from-zinc-100 via-zinc-50 to-zinc-100 dark:from-zinc-900/90 dark:via-zinc-950 dark:to-zinc-900/90 p-8 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-6">
+      <div class="mt-12 rounded-xl border border-zinc-200 bg-zinc-100 p-8 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-6 dark:border-zinc-800 dark:bg-zinc-900">
         <div class="space-y-2 text-left max-w-2xl">
           <div class="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-md bg-zinc-200 dark:bg-zinc-800 text-xs font-mono font-semibold text-zinc-800 dark:text-zinc-300">
             Native Desktop App · Windows / macOS / Linux
@@ -305,214 +216,48 @@ import Compare from "../components/ui/Compare";
             Working with a very large Takeout archive?
           </h3>
           <p class="text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
-            Prefer a separate program? Visit the desktop download page to see the available releases and requirements.
+            The desktop app works with an extracted Takeout folder and saves copies to a location you choose. See the download page for current releases and requirements.
           </p>
         </div>
         <div class="flex-shrink-0">
           <a href="/download" class="btn-monochrome-primary px-6 py-3 rounded-lg text-sm font-bold flex items-center gap-2">
-              Download Studio Desktop
+              Desktop downloads
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
               </svg>
           </a>
         </div>
       </div>
+      <p class="mt-8 text-center text-sm text-zinc-600 dark:text-zinc-400"><a href="/reviews" class="font-semibold text-foreground underline underline-offset-4">Read community reviews</a> or share your experience with TakeoutFix.</p>
+    </section>
+
+    <section class="relative z-10 mx-auto w-full max-w-7xl px-6 pb-20" aria-labelledby="takeout-faq">
+      <div class="mx-auto max-w-3xl">
+        <h2 id="takeout-faq" class="mb-4 text-2xl font-bold tracking-tight sm:text-3xl">Common Google Takeout questions</h2>
+        <div class="divide-y divide-zinc-200 border-y border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+          <details class="py-3">
+            <summary class="cursor-pointer py-2 font-semibold">How do I merge Google Takeout JSON files with photos without ExifTool commands?</summary>
+            <p class="pb-2 pt-1 text-zinc-700 dark:text-zinc-300">Open the <a href="/tool" class="font-medium underline underline-offset-4">TakeoutFix browser tool</a> or <a href="/download" class="font-medium underline underline-offset-4">desktop app</a>, pick your Takeout folder or ZIPs, and choose an output folder. TakeoutFix runs ExifTool locally to match standard, truncated, and <code>.supplemental-metadata.json</code> sidecars and write dates, GPS, and captions without uploading your photos.</p>
+          </details>
+          <details class="py-3">
+            <summary class="cursor-pointer py-2 font-semibold">How does TakeoutFix handle HEIC, Live Photos, and MP4/MOV videos?</summary>
+            <p class="pb-2 pt-1 text-zinc-700 dark:text-zinc-300">TakeoutFix updates HEIC containers without re-encoding pixels, matches Live Photo video clips by shared filename stem, and writes QuickTime UTC timestamps so videos align with photos. <a href="/guides/google-takeout-heic-live-photos-metadata" class="font-medium underline underline-offset-4">Read the HEIC and Live Photos guide</a>.</p>
+          </details>
+          <details class="py-3">
+            <summary class="cursor-pointer py-2 font-semibold">What if Google Takeout gave me several ZIP files?</summary>
+            <p class="pb-2 pt-1 text-zinc-700 dark:text-zinc-300">Keep the original ZIPs as a backup. Extract the parts into a working folder and preserve the folders inside each archive so photos and their JSON files can be matched. Check the file count before restoring. <a href="/restore-data" class="font-medium underline underline-offset-4">Follow the restore walkthrough</a>.</p>
+          </details>
+          <details class="py-3">
+            <summary class="cursor-pointer py-2 font-semibold">Why does the restored photo still show today’s date?</summary>
+            <p class="pb-2 pt-1 text-zinc-700 dark:text-zinc-300">Your file manager may be showing when the copy was created. Open the copy in your photo app and look for the date taken in its photo details. <a href="/guides/verify-restored-photo-metadata" class="font-medium underline underline-offset-4">See how to verify restored dates</a>.</p>
+          </details>
+          <details class="py-3">
+            <summary class="cursor-pointer py-2 font-semibold">Can I recover a missing photo location?</summary>
+            <p class="pb-2 pt-1 text-zinc-700 dark:text-zinc-300">TakeoutFix can restore a location when the matching JSON file contains usable coordinates and the media format supports writing them. If the details file has no location, keep the original and check the restore report. <a href="/guides/google-takeout-missing-photo-location" class="font-medium underline underline-offset-4">Troubleshoot missing locations</a>.</p>
+          </details>
+        </div>
+      </div>
     </section>
 
   </div>
 </Layout>
-
-<script>
-  let autoPlayInterval: number | undefined;
-  let userInteractionTimeout: number | undefined;
-  let timelineObserver: IntersectionObserver | undefined;
-  let timelineCleanup: (() => void) | undefined;
-
-  // Clean up animation timers globally when page shifts (Astro lifecycle)
-  document.addEventListener("astro:before-preparation", () => {
-    window.clearInterval(autoPlayInterval);
-    window.clearTimeout(userInteractionTimeout);
-    timelineObserver?.disconnect();
-    timelineCleanup?.();
-    timelineCleanup = undefined;
-  });
-
-  // 4. Discrete Auto-scrolling Timeline Slider with Play/Pause and Center Magnify
-  const setupTimelineSlider = () => {
-    const track = document.getElementById("timeline-track") as HTMLDivElement | null;
-    const arrowLeft = document.getElementById("timeline-arrow-left") as HTMLButtonElement | null;
-    const arrowRight = document.getElementById("timeline-arrow-right") as HTMLButtonElement | null;
-    const playPauseBtn = document.getElementById("timeline-play-pause") as HTMLButtonElement | null;
-    const playPauseIcon = document.getElementById("play-pause-icon") as SVGElement | null;
-
-    if (!track || !arrowLeft || !arrowRight || !playPauseBtn || !playPauseIcon) return;
-
-    const abort = new AbortController();
-    let scrollSettleTimeout: number | undefined;
-    timelineCleanup = () => {
-      abort.abort();
-      window.clearTimeout(scrollSettleTimeout);
-    };
-
-    const cardWidth = 256;
-    const gap = 24;
-    const itemWidth = cardWidth + gap; // 280px
-
-    let activeStep = 0;
-    let isPlaying = false;
-    let isExplicitlyPaused = false;
-    let isAutoScrollingToStep = false;
-    let isVisible = false;
-    let initialized = false;
-
-    const updateCenterMagnification = () => {
-      const rect = track.getBoundingClientRect();
-      const center = rect.left + rect.width / 2;
-      const cards = track.querySelectorAll(".slider-card");
-
-      cards.forEach(card => {
-        const cardRect = card.getBoundingClientRect();
-        const cardCenter = cardRect.left + cardRect.width / 2;
-        const distance = Math.abs(center - cardCenter);
-
-        // Magnify center card: 1.12x scale, opacity 1. Others scale down to 0.88x and 0.4 opacity
-        const maxDistance = 300;
-        const factor = Math.max(0, 1 - distance / maxDistance);
-        const scale = 0.88 + factor * 0.24; // 0.88 to 1.12
-        const opacity = 0.4 + factor * 0.6; // 0.4 to 1.0
-
-        const htmlCard = card as HTMLDivElement;
-        htmlCard.style.transform = `scale(${scale})`;
-        htmlCard.style.opacity = `${opacity}`;
-        // Use box-shadow instead of border-color — composited property, no layout shift
-        if (distance < 140) {
-          htmlCard.style.boxShadow = "0 0 0 1.5px var(--color-indigo-400, #818cf8)";
-        } else {
-          htmlCard.style.boxShadow = "none";
-        }
-      });
-    };
-
-    const scrollToStep = (step: number, smooth = true) => {
-      activeStep = step;
-      isAutoScrollingToStep = true;
-      const animate = smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      track.scrollTo({
-        left: step * itemWidth,
-        behavior: animate ? "smooth" : "instant"
-      });
-      // Allow scroll listener to settle before resetting flag
-      window.clearTimeout(scrollSettleTimeout);
-      scrollSettleTimeout = window.setTimeout(() => {
-        isAutoScrollingToStep = false;
-        updateCenterMagnification();
-      }, animate ? 500 : 0);
-    };
-
-    const startAutoPlay = (manual = false) => {
-      if (!isVisible || isExplicitlyPaused || (!manual && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
-      isPlaying = true;
-      updatePlayIconState();
-      window.clearInterval(autoPlayInterval);
-      autoPlayInterval = window.setInterval(() => {
-        const nextStep = (activeStep + 1) % 4;
-        scrollToStep(nextStep);
-      }, 3000); // Step every 3 seconds
-    };
-
-    const stopAutoPlay = () => {
-      isPlaying = false;
-      updatePlayIconState();
-      window.clearInterval(autoPlayInterval);
-    };
-
-    const updatePlayIconState = () => {
-      if (isPlaying) {
-        // Render Pause icon
-        playPauseIcon.innerHTML = `<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>`;
-        playPauseBtn.setAttribute("aria-label", "Pause auto-scroll");
-      } else {
-        // Render Play icon
-        playPauseIcon.innerHTML = `<path d="M8 5v14l11-7z"/>`;
-        playPauseBtn.setAttribute("aria-label", "Play auto-scroll");
-      }
-    };
-
-    const handleUserInteraction = () => {
-      stopAutoPlay();
-      window.clearTimeout(userInteractionTimeout);
-      
-      // Only set auto-resume timeout if NOT explicitly paused by clicking Pause
-      if (!isExplicitlyPaused) {
-        userInteractionTimeout = window.setTimeout(() => {
-          startAutoPlay();
-        }, 8000); // Resume auto-scroll after 8s of inactivity
-      }
-    };
-
-    // Listeners
-    track.addEventListener("scroll", () => {
-      updateCenterMagnification();
-
-      // Find closest step when user is manually scrolling/swiping
-      if (!isAutoScrollingToStep) {
-        const scrollPos = track.scrollLeft;
-        const currentStep = Math.round(scrollPos / itemWidth);
-        activeStep = Math.max(0, Math.min(3, currentStep));
-      }
-    }, { signal: abort.signal });
-
-    // Pause autoplay on direct click/drag/touch interactions with track
-    track.addEventListener("mousedown", handleUserInteraction, { signal: abort.signal });
-    track.addEventListener("touchstart", handleUserInteraction, { passive: true, signal: abort.signal });
-    track.addEventListener("wheel", handleUserInteraction, { passive: true, signal: abort.signal });
-
-    // Arrow controls
-    arrowLeft.addEventListener("click", () => {
-      handleUserInteraction();
-      const prevStep = (activeStep - 1 + 4) % 4;
-      scrollToStep(prevStep);
-    }, { signal: abort.signal });
-
-    arrowRight.addEventListener("click", () => {
-      handleUserInteraction();
-      const nextStep = (activeStep + 1) % 4;
-      scrollToStep(nextStep);
-    }, { signal: abort.signal });
-
-    // Play/Pause toggle button
-    playPauseBtn.addEventListener("click", () => {
-      window.clearTimeout(userInteractionTimeout);
-      if (isPlaying) {
-        isExplicitlyPaused = true;
-        stopAutoPlay();
-      } else {
-        isExplicitlyPaused = false;
-        startAutoPlay(true);
-      }
-    }, { signal: abort.signal });
-
-    // Run animation and initial styling
-    updatePlayIconState();
-    timelineObserver = new IntersectionObserver(([entry]) => {
-      isVisible = entry.isIntersecting;
-      if (entry.isIntersecting) {
-        if (!initialized) {
-          scrollToStep(0, false);
-          initialized = true;
-        }
-        updateCenterMagnification();
-        startAutoPlay();
-      } else {
-        window.clearTimeout(userInteractionTimeout);
-        stopAutoPlay();
-      }
-    });
-    timelineObserver.observe(track);
-  };
-
-  // Run all setups on page load
-  document.addEventListener("astro:page-load", () => {
-    setupTimelineSlider();
-  });
-</script>

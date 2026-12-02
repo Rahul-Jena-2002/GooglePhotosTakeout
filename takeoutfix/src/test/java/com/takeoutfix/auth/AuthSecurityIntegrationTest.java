@@ -171,7 +171,9 @@ public class AuthSecurityIntegrationTest {
             HttpRequest validRequest = HttpRequest.newBuilder()
                     .uri(URI.create("http://127.0.0.1:" + port + "/auth/callback?code=valid&state=" + expectedState))
                     .GET().build();
-            assertEquals(200, client.send(validRequest, HttpResponse.BodyHandlers.ofString()).statusCode());
+            HttpResponse<String> redirect = client.send(validRequest, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, redirect.statusCode());
+            assertTrue(redirect.headers().firstValue("Access-Control-Allow-Origin").isEmpty());
             assertEquals("valid", future.get(3, TimeUnit.SECONDS).get("code"));
 
         } finally {
@@ -194,11 +196,11 @@ public class AuthSecurityIntegrationTest {
             }
         };
         AuthSession session = service.exchangeGoogleCredential(Map.of(
-                "idToken", "test-token", "uid", "verified-uid", "email", "fake@example.com", "plan", "pro"));
+                "idToken", "test-token", "refreshToken", "fixture-refresh", "uid", "verified-uid", "email", "fake@example.com", "plan", "pro"));
         assertEquals("real@example.com", session.getEmail());
         assertEquals("free", session.getPlan());
         assertThrows(AuthException.class, () -> service.exchangeGoogleCredential(Map.of(
-                "idToken", "test-token", "uid", "other-uid")));
+                "idToken", "test-token", "refreshToken", "fixture-refresh", "uid", "other-uid")));
         FirebaseTokenService unavailable = new FirebaseTokenService() {
             @Override
             public JSONObject lookupAccountByIdToken(String idToken) throws AuthException {
@@ -206,7 +208,29 @@ public class AuthSecurityIntegrationTest {
             }
         };
         assertThrows(AuthException.class, () -> unavailable.exchangeGoogleCredential(Map.of(
-                "idToken", "test-token", "uid", "verified-uid")));
+                "idToken", "test-token", "refreshToken", "fixture-refresh", "uid", "verified-uid")));
+    }
+
+    @Test
+    void directGoogleSignInRequiresACompleteResponseBeforeLoadingPlan() throws Exception {
+        FirebaseTokenService service = new FirebaseTokenService() {
+            @Override
+            public String fetchPlanFromFirestore(String uid, String idToken) {
+                assertEquals("fixture-user", uid);
+                assertEquals("fixture-id", idToken);
+                return "free";
+            }
+        };
+        JSONObject response = new JSONObject().put("localId", "fixture-user").put("email", "fixture@example.test")
+                .put("idToken", "fixture-id").put("mfaPendingCredential", "fixture-pending");
+        assertTrue(assertThrows(AuthException.class, () -> service.sessionFromGoogleResponse(response))
+                .getMessage().contains("requires a second factor"));
+        response.remove("mfaPendingCredential");
+        assertThrows(AuthException.class, () -> service.sessionFromGoogleResponse(response));
+        response.put("refreshToken", "fixture-refresh");
+        var session = service.sessionFromGoogleResponse(response);
+        assertTrue(session.isAuthenticated());
+        assertEquals("fixture-refresh", session.getRefreshToken());
     }
 
     @Test
@@ -240,9 +264,16 @@ public class AuthSecurityIntegrationTest {
             assertEquals(403, rejected.statusCode());
             HttpResponse<String> allowed = client.send(HttpRequest.newBuilder(uri)
                     .header("Origin", "https://takeoutfix.pages.dev")
+                    .header("Access-Control-Request-Method", "POST")
                     .method("OPTIONS", HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(204, allowed.statusCode());
             assertEquals("https://takeoutfix.pages.dev", allowed.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+            assertEquals("POST", allowed.headers().firstValue("Access-Control-Allow-Methods").orElse(""));
+            HttpResponse<String> missingOrigin = client.send(HttpRequest.newBuilder(uri)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(403, missingOrigin.statusCode());
+            assertTrue(missingOrigin.headers().firstValue("Access-Control-Allow-Origin").isEmpty());
             assertFalse(future.isDone());
         } finally {
             server.stop();
@@ -279,11 +310,14 @@ public class AuthSecurityIntegrationTest {
             URI uri = URI.create("http://127.0.0.1:" + port + "/callback");
             HttpClient client = HttpClient.newHttpClient();
             HttpResponse<String> oversized = client.send(HttpRequest.newBuilder(uri)
+                    .header("Origin", "https://takeoutfix.pages.dev")
+                    .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString("x".repeat(65537))).build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(413, oversized.statusCode());
             assertEquals("no-store", oversized.headers().firstValue("Cache-Control").orElse(""));
             assertEquals("no-referrer", oversized.headers().firstValue("Referrer-Policy").orElse(""));
             HttpResponse<String> unsupported = client.send(HttpRequest.newBuilder(uri)
+                    .header("Origin", "https://takeoutfix.pages.dev")
                     .method("PUT", HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(405, unsupported.statusCode());
             assertFalse(future.isDone());
@@ -307,14 +341,14 @@ public class AuthSecurityIntegrationTest {
         int port = server.start("expected-state", future);
         try {
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create("http://127.0.0.1:" + port + "/callback?state=expected-state&code=test"))
+                    .uri(URI.create("http://127.0.0.1:" + port + "/auth/callback?state=expected-state&code=test%26part%2Btwo"))
                     .timeout(java.time.Duration.ofSeconds(2)).GET().build();
             assertEquals(200, HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
         } finally {
             release.countDown();
             server.stop();
         }
-        assertEquals("test", future.get(3, TimeUnit.SECONDS).get("code"));
+        assertEquals("test&part+two", future.get(3, TimeUnit.SECONDS).get("code"));
     }
 
     @Test
@@ -323,13 +357,43 @@ public class AuthSecurityIntegrationTest {
         CompletableFuture<Map<String, Object>> future = new CompletableFuture<>();
         int port = server.start("expected-state", future);
         try {
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create("http://127.0.0.1:" + port + "/callback"))
+            HttpClient client = HttpClient.newHttpClient();
+            URI uri = URI.create("http://127.0.0.1:" + port + "/callback");
+            HttpRequest wrongPath = HttpRequest.newBuilder(URI.create(uri + "/other"))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"expected-state\",\"idToken\":\"test-token\"}"))
                     .build();
-            HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+            assertEquals(404, client.send(wrongPath, HttpResponse.BodyHandlers.discarding()).statusCode());
+            HttpRequest missingToken = HttpRequest.newBuilder(URI.create(uri + "?idToken=ignored"))
+                    .header("Origin", "https://takeoutfix.pages.dev")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"expected-state\"}")).build();
+            assertEquals(400, client.send(missingToken, HttpResponse.BodyHandlers.discarding()).statusCode());
+            HttpRequest missingRefresh = HttpRequest.newBuilder(uri)
+                    .header("Origin", "https://takeoutfix.pages.dev")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"expected-state\",\"idToken\":\"test-token\"}"))
+                    .build();
+            assertEquals(400, client.send(missingRefresh, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertFalse(future.isDone());
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(uri)
+                    .header("Origin", "https://takeoutfix.pages.dev")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"state\":\"expected-state\",\"idToken\":\"test-token\",\"refreshToken\":\"fixture-refresh\"}"))
+                    .build();
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
             assertEquals(200, response.statusCode());
+            String policy = response.headers().firstValue("Content-Security-Policy").orElseThrow();
+            var nonce = java.util.regex.Pattern.compile("script-src 'nonce-([^']+)'").matcher(policy);
+            assertTrue(nonce.find());
+            assertTrue(policy.contains("default-src 'none'"));
+            assertTrue(policy.contains("frame-ancestors 'none'"));
+            assertTrue(policy.contains("style-src 'nonce-" + nonce.group(1) + "'"));
+            assertTrue(response.body().contains("<script nonce=\"" + nonce.group(1) + "\">"));
+            assertTrue(response.body().contains("<style nonce=\"" + nonce.group(1) + "\">"));
+            assertFalse(response.body().contains("fonts.googleapis.com"));
             assertEquals("test-token", future.get(3, TimeUnit.SECONDS).get("idToken"));
         } finally {
             server.stop();

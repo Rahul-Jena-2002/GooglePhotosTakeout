@@ -1,0 +1,59 @@
+---
+export const prerender = true;
+import Layout from "../../layouts/Layout.astro";
+
+const articleSchema = {
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  headline: "How to Restore Photo Metadata: Dates, GPS & EXIF",
+  description: "Learn how to restore missing photo metadata from an original, a backup, or a Google Takeout JSON file. Check which date changed and verify a repaired copy.",
+  author: { "@type": "Person", name: "Rahul Jena", url: "https://rahuljena.is-a.dev/" },
+  publisher: { "@type": "Organization", name: "TakeoutFix", url: "https://takeoutfix.pages.dev" },
+  datePublished: "2026-10-14",
+  dateModified: "2026-12-01",
+  mainEntityOfPage: "https://takeoutfix.pages.dev/guides/restore-photo-metadata"
+};
+---
+
+<Layout
+  title="How to Restore Photo Metadata: Dates, GPS & EXIF | TakeoutFix"
+  description="Learn how to restore missing photo metadata from an original, a backup, or a Google Takeout JSON file. Check which date changed and verify a repaired copy."
+>
+  <script type="application/ld+json" set:html={JSON.stringify(articleSchema)} />
+
+  <article class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16 mt-12 space-y-10 leading-relaxed text-zinc-700 dark:text-zinc-300">
+    <header class="space-y-4 border-b border-zinc-200 pb-6 dark:border-zinc-800">
+      <a href="/guides" class="underline text-sm">Photo restoration guides</a>
+      <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">How to restore photo metadata</h1>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">
+        By <strong>Rahul Jena</strong> · Updated <time datetime="2026-12-01">December 1, 2026</time>
+      </p>
+      <p>Start with a copy of the photo and find a source for the missing details. That might be the original image, an older backup, or a separate metadata file. Then repair one photo and check its date and location in the app where you plan to keep it.</p>
+    </header>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">Check which photo date is wrong</h2>
+      <p>Photo metadata is information stored with the image. EXIF is a common format for recording details such as when a photo was taken, the camera model, and GPS coordinates. Your file browser also shows dates for the file itself, such as when it was created on the current disk or last modified.</p>
+      <p>Compare the file’s Created or Modified date with the capture date shown in a photo app or metadata viewer. For example, if the file was downloaded today and its capture date still says 12 July 2019, the original photo date may already be intact. If the destination photo app sorts it under today, check which date that app uses before changing the file.</p>
+    </section>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">Find the best source for the missing details</h2>
+      <ul class="list-disc pl-6 space-y-3">
+        <li><strong>Original photo or backup.</strong> Find the same image from before it was edited, shared, or exported. Check that it contains the missing fields. If you need to keep the edited image, use a metadata editor to copy just those fields onto a duplicate of the edited file.</li>
+        <li><strong>Google Takeout JSON.</strong> Open the details file that belongs to the photo and look for the capture time or location. For example, <code>IMG_0427.jpg.json</code> may be the sidecar for <code>IMG_0427.jpg</code>. An edited image or a truncated filename can make the match ambiguous. Check the title and the known date before applying it. <a href="/guides/google-takeout-json-metadata-explained" class="underline">Read the guide to Takeout JSON files</a>.</li>
+        <li><strong>A date or place you can verify elsewhere.</strong> A dated album or an event record may help you enter a date manually. Record any approximate date as an estimate. Leave GPS or camera settings blank when you cannot verify them.</li>
+      </ul>
+    </section>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">Restore metadata from a Google Takeout export</h2>
+      <ol class="list-decimal pl-6 space-y-2">
+        <li>Keep the original export and choose a small sample of photos with their matching JSON files.</li>
+        <li>Open the <a href="/tool" class="underline">TakeoutFix browser tool</a>, select the sample, and save the restored copies separately. The <a href="/restore-data" class="underline">full Takeout restoration walkthrough</a> explains both folder and ZIP output.</li>
+        <li>Open a restored image and compare its capture date and, when present, GPS with the sidecar. Check the restore report for files that need review.</li>
+      </ol>
+      <p>Compare your results with the <a href="/restore-data#before-after" class="underline">before-and-after Takeout example</a>. If the date still looks wrong, check the timezone and whether the viewer is displaying the filesystem date or an embedded capture date. Follow the <a href="/guides/verify-restored-photo-metadata" class="underline">guide to verifying restored photo metadata</a> before importing the full library.</p>
+    </section>
+  </article>
+</Layout>

@@ -8,6 +8,7 @@ import com.takeoutfix.restore.RestoreTaskService;
 import com.takeoutfix.restore.TakeoutRestoreTask;
 import com.takeoutfix.restore.TakeoutScanTask;
 import com.takeoutfix.restore.infrastructure.ExtractionService;
+import com.takeoutfix.restore.infrastructure.FileOperationService;
 import com.takeoutfix.restore.infrastructure.MediaScanner;
 import com.takeoutfix.task.BackgroundTask;
 import com.takeoutfix.task.TaskManager;
@@ -15,6 +16,10 @@ import javafx.animation.Animation;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
+import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -22,14 +27,17 @@ import javafx.scene.control.*;
 import javafx.scene.input.Dragboard;
 import javafx.scene.input.TransferMode;
 import javafx.scene.layout.*;
-import javafx.scene.paint.Color;
-import javafx.scene.shape.Circle;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.Stage;
 import javafx.util.Duration;
 
 import java.awt.Desktop;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.function.Consumer;
@@ -39,6 +47,8 @@ import java.util.function.Consumer;
  * Clean, restrained layout with high-contrast typography and purple brand accents.
  */
 public class TakeoutRestoreView extends VBox {
+    private static final PseudoClass DROP_TARGET = PseudoClass.getPseudoClass("drop-target");
+    private static final String SAMPLE_ARCHIVE = "takeout-sample.zip";
 
     private final Stage stage;
     private final ExtractionService extractionService;
@@ -49,19 +59,21 @@ public class TakeoutRestoreView extends VBox {
     // KPI Metric Labels
     private final Label kpiScanned = new Label("0");
     private final Label kpiRestored = new Label("0");
-    private final Label kpiRestoredGb = new Label("0.00 GB");
     private final Label kpiNeedsReview = new Label("0");
     private final Label kpiFailed = new Label("0");
 
     // Paths & Source Telemetry
     private File selectedSource = null;
     private File selectedOutput = null;
-    private final Label sourcePathLabel = new Label("Select or drop an extracted Takeout folder");
-    private final Label sourceMetaLabel = new Label("Extract ZIP files before selecting a folder");
-    private final Label outputPathLabel = new Label("Choose a folder for restored copies");
-    private final Label outputMetaLabel = new Label("");
-    private final Button btnSourceClear = new Button("✕");
-    private final Button btnDestClear = new Button("✕");
+    private static final String SOURCE_HINT = "Extract your ZIP first. You can also drop the extracted folder here.";
+    private static final String EMPTY_SOURCE = "No Takeout folder selected";
+    private static final String EMPTY_OUTPUT = "No output folder selected";
+
+    private final Label sourcePathLabel = new Label(EMPTY_SOURCE);
+    private final Label sourceMetaLabel = new Label(SOURCE_HINT);
+    private final Label outputPathLabel = new Label(EMPTY_OUTPUT);
+    private final Button btnSourceClear = new Button();
+    private final Button btnDestClear = new Button();
 
     // Action Controls
     private final Button btnStart = new Button("Start Restoration");
@@ -71,7 +83,6 @@ public class TakeoutRestoreView extends VBox {
     private final Button btnOpenOutput = new Button("Open Output Folder");
 
     // Telemetry
-    private final Circle statusPulseDot = new Circle(4.5, Color.web("#22C55E"));
     private final Label operationStateLabel = new Label("Ready to restore");
     private final Label currentFileLabel = new Label("Select an extracted Takeout folder and an output folder to begin.");
     private final Label filesRatioLabel = new Label("0 / 0 files (0%)");
@@ -79,6 +90,8 @@ public class TakeoutRestoreView extends VBox {
     private final Label elapsedValLabel = new Label("00:00:00");
     private final Label speedValLabel = new Label("0.0 f/s • 0.0 MB/s");
     private final Label etaValLabel = new Label("--:--");
+    private final Label processedBytesLabel = new Label("0 MB");
+    private final BooleanProperty operationStarted = new SimpleBooleanProperty(false);
 
     // Restoration Options (All unchecked by default)
     private final CheckBox organizeMonthCheck = new CheckBox("Organize by year and month");
@@ -87,15 +100,12 @@ public class TakeoutRestoreView extends VBox {
     private final CheckBox keepAwakeCheck = new CheckBox("Keep computer awake");
     private final CheckBox shutdownAfterCheck = new CheckBox("Shut down when finished");
 
-    // Storage Telemetry (Side-by-side metric cards: done and required)
     private long sourceSizeBytes = 0;
-    private long restoredBytes = 0;
-    private final Label storageDoneValue = new Label("-- / --");
-    private final Label storageDoneLabel = new Label("done");
-    private final Label storageReqValue = new Label("-- / --");
-    private final Label storageReqLabel = new Label("required");
+    private final Label storageNote = new Label();
 
     private final RestoreLogPanel logPanel;
+    private final TitledPane activityPane;
+    private final ScrollPane workspaceScroll;
 
     private boolean isRunning = false;
     private boolean isPaused = false;
@@ -138,7 +148,7 @@ public class TakeoutRestoreView extends VBox {
         this.stage = stage;
         this.extractionService = extractionService;
         this.userService = userService;
-        this.restoreTasks = new RestoreTaskService(extractionService, statsService);
+        this.restoreTasks = new RestoreTaskService(extractionService, statsService, userService);
         this.onToolSwitch = onToolSwitch;
 
         getStyleClass().add("restore-workspace");
@@ -146,21 +156,35 @@ public class TakeoutRestoreView extends VBox {
         setPadding(new Insets(24));
         VBox.setVgrow(this, Priority.ALWAYS);
 
-        // 1. Header Row
-        getChildren().add(buildHeaderRow());
+        logPanel = new RestoreLogPanel(stage, this::showAlert);
+        activityPane = new TitledPane(null, logPanel);
+        var warnings = logPanel.warningCountProperty();
+        var errors = logPanel.errorCountProperty();
+        activityPane.textProperty().bind(Bindings.createStringBinding(() -> {
+            int warningCount = warnings.get();
+            int errorCount = errors.get();
+            return "Activity & logs"
+                    + (warningCount == 0 ? "" : " · " + warningCount + (warningCount == 1 ? " warning" : " warnings"))
+                    + (errorCount == 0 ? "" : " · " + errorCount + (errorCount == 1 ? " error" : " errors"));
+        }, warnings, errors));
+        activityPane.setAnimated(false);
+        activityPane.setExpanded(false);
+        activityPane.getStyleClass().add("restore-activity");
 
-        // Keep the restore steps visible and let activity expand when needed.
-        VBox workspaceCard = buildUnifiedWorkspaceCard();
-        ScrollPane workspaceScroll = new ScrollPane(workspaceCard);
+        VBox workspace = new VBox(16, buildHeaderRow(), buildRestoreSetup(), buildOutcomeSummary(), activityPane);
+        workspace.setMaxWidth(820);
+        StackPane scrollContent = new StackPane(workspace);
+        scrollContent.setAlignment(Pos.TOP_CENTER);
+        workspaceScroll = new ScrollPane(scrollContent);
         workspaceScroll.setFitToWidth(true);
         workspaceScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         workspaceScroll.getStyleClass().add("restore-workspace-scroll");
         VBox.setVgrow(workspaceScroll, Priority.ALWAYS);
-        logPanel = new RestoreLogPanel(stage, this::showAlert);
-        TitledPane activityPane = new TitledPane("Activity & logs", logPanel);
-        activityPane.setAnimated(false);
-        activityPane.setExpanded(false);
-        getChildren().addAll(workspaceScroll, activityPane);
+        VBox actions = buildActionButtonsBox();
+        actions.setMaxWidth(workspace.getMaxWidth());
+        StackPane actionBar = new StackPane(actions);
+        actionBar.getStyleClass().add("restore-action-bar");
+        getChildren().addAll(workspaceScroll, actionBar);
 
         // Options unchecked by default
         organizeMonthCheck.setSelected(false);
@@ -169,12 +193,7 @@ public class TakeoutRestoreView extends VBox {
         organizeMonthCheck.disableProperty().bind(splitVolumesCheck.selectedProperty());
         organizeMonthCheck.setTooltip(new Tooltip("Year/month organization is available for folder output."));
         splitVolumesCheck.selectedProperty().addListener((observable, wasSelected, selected) -> {
-            if (selected) {
-                organizeMonthCheck.setSelected(false);
-                if (userService == null || !userService.isSignedIn()) {
-                    showAlert("Guest ZIP output", "If ZIP creation is interrupted, files in an unfinished archive may still count toward your guest limit. Folder output avoids this ZIP-specific issue. Keep your originals and check your output.");
-                }
-            }
+            if (selected) organizeMonthCheck.setSelected(false);
         });
         keepAwakeCheck.setSelected(false);
         shutdownAfterCheck.setSelected(false);
@@ -188,185 +207,83 @@ public class TakeoutRestoreView extends VBox {
         HBox header = new HBox(12);
         header.setAlignment(Pos.CENTER_LEFT);
 
-        StackPane iconTile = new StackPane(UiIcons.createSvgIcon(UiIcons.RESTORE, 16, "currentColor"));
-        iconTile.getStyleClass().add("header-icon-tile");
-
-        VBox titleBox = new VBox(2);
+        VBox titleBox = new VBox(4);
         Label mainTitle = new Label("Restore your photos");
         mainTitle.getStyleClass().addAll("page-title", "header-title");
-        mainTitle.setStyle("-fx-font-size: 20px; -fx-font-weight: 700;");
+        mainTitle.getStyleClass().add("restore-hero-title");
 
         Label subtitle = new Label("Add available dates, locations, and details to copies of your photos.");
         subtitle.getStyleClass().addAll("page-description", "header-subtitle");
         subtitle.setStyle("-fx-font-size: 13px;");
+        subtitle.setWrapText(true);
 
         titleBox.getChildren().addAll(mainTitle, subtitle);
-        header.getChildren().addAll(iconTile, titleBox);
+        header.getChildren().add(titleBox);
         return header;
     }
 
-    private GridPane buildKpiCardsDeck() {
-        GridPane deck = new GridPane();
-        deck.setHgap(8);
-        deck.setVgap(8);
-
-        VBox card1 = createSemanticKpiCard("Scanned", kpiScanned, "Files checked", UiIcons.CAMERA);
-        VBox card2 = createSemanticKpiCard("Restored", kpiRestored, "Details added", UiIcons.CHECK_CIRCLE);
-        VBox card3 = createSemanticKpiCard("Review", kpiNeedsReview, "Check these files", UiIcons.ALERT);
-        VBox card4 = createSemanticKpiCard("Failed", kpiFailed, "Files with errors", UiIcons.X);
-
-        for (VBox metric : new VBox[]{card1, card2, card3, card4}) {
-            metric.setMaxWidth(Double.MAX_VALUE);
-            GridPane.setHgrow(metric, Priority.ALWAYS);
-        }
-        deck.add(card1, 0, 0);
-        deck.add(card2, 1, 0);
-        deck.add(card3, 0, 1);
-        deck.add(card4, 1, 1);
-        return deck;
+    private VBox buildOutcomeSummary() {
+        var title = new Label("File outcomes");
+        title.getStyleClass().add("card-title");
+        var metrics = new FlowPane(20, 8,
+                createMetric("Scanned", kpiScanned),
+                createMetric("Restored", kpiRestored),
+                createMetric("Needs review", kpiNeedsReview),
+                createMetric("Failed", kpiFailed));
+        var summary = new VBox(8, title, metrics);
+        summary.getStyleClass().addAll("inner-container", "restore-outcomes");
+        summary.setPadding(new Insets(12));
+        summary.visibleProperty().bind(operationStarted);
+        summary.managedProperty().bind(summary.visibleProperty());
+        return summary;
     }
 
-    private void updateRestoredBytes(long bytes) {
-        this.restoredBytes = bytes;
-        if (bytes <= 0) {
-            kpiRestoredGb.setText("0.00 GB");
-        } else {
-            double gb = bytes / (1024.0 * 1024.0 * 1024.0);
-            if (gb >= 0.01) {
-                kpiRestoredGb.setText(String.format(java.util.Locale.US, "%.2f GB", gb));
-            } else {
-                double mb = bytes / (1024.0 * 1024.0);
-                kpiRestoredGb.setText(String.format(java.util.Locale.US, "%.1f MB", mb));
-            }
-        }
-        updateStorageDisplay();
+    private void updateProcessedBytes(long bytes) {
+        processedBytesLabel.setText(formatStorageSize(bytes));
     }
 
-    private VBox createSemanticKpiCard(String labelText, Label valLabel, String subText, String iconSvg) {
-        VBox card = new VBox(4);
-        card.getStyleClass().add("kpi-card");
-        card.setPadding(new Insets(10, 16, 10, 16));
-        card.setPrefHeight(76);
-        card.setMinHeight(76);
-
-        HBox topRow = new HBox(8);
-        topRow.setAlignment(Pos.CENTER_LEFT);
-
-        Label lbl = new Label(labelText);
-        lbl.getStyleClass().addAll("kpi-title", "kpi-label");
-        lbl.setStyle("-fx-font-size: 12px; -fx-font-weight: 600;");
-
-        Region sp = new Region();
-        HBox.setHgrow(sp, Priority.ALWAYS);
-
-        Node icon = UiIcons.createSvgIcon(iconSvg, 13, "currentColor");
-        icon.setOpacity(0.5);
-
-        topRow.getChildren().addAll(lbl, sp, icon);
-
-        valLabel.getStyleClass().setAll("kpi-value", "text-primary");
-        valLabel.setStyle("-fx-font-size: 26px; -fx-font-weight: 700;");
-
-        Label sub = new Label(subText);
-        sub.getStyleClass().add("text-muted");
-        sub.setStyle("-fx-font-size: 12px;");
-
-        card.getChildren().addAll(topRow, valLabel, sub);
-        return card;
+    private VBox createMetric(String label, Label value) {
+        var name = new Label(label);
+        name.getStyleClass().add("text-secondary");
+        name.setLabelFor(value);
+        value.getStyleClass().add("kpi-value");
+        var metric = new VBox(2, name, value);
+        metric.setMinWidth(100);
+        return metric;
     }
 
-    private VBox buildUnifiedWorkspaceCard() {
-        VBox card = new VBox(10);
-        card.getStyleClass().add("restore-layout");
-        card.setStyle("-fx-background-radius: 12; -fx-border-radius: 12; -fx-border-width: 1; -fx-padding: 16;");
-        VBox.setVgrow(card, Priority.ALWAYS);
+    private VBox buildRestoreSetup() {
+        var options = new TitledPane("Restore options", buildRestorationOptionsCard());
+        options.setAnimated(false);
+        options.setExpanded(false);
+        options.getStyleClass().add("restore-options");
 
-        SplitPane horizSplit = new SplitPane();
-        horizSplit.setOrientation(javafx.geometry.Orientation.HORIZONTAL);
-        horizSplit.setMinHeight(Region.USE_PREF_SIZE);
-        VBox.setVgrow(horizSplit, Priority.ALWAYS);
-
-        // Left Column: Operations Pipeline + KPI Cards
-        VBox leftCol = new VBox(10);
-        leftCol.setMinHeight(Region.USE_PREF_SIZE);
-        VBox.setVgrow(leftCol, Priority.ALWAYS);
-        leftCol.setMinWidth(480);
-
-        VBox srcBox = buildSourceBox();
-        VBox dstBox = buildDestinationBox();
-        VBox actBox = buildActionButtonsBox();
-        VBox progBox = buildProgressTelemetryBox();
-
-        leftCol.getChildren().addAll(srcBox, dstBox, actBox, progBox);
-
-        // Right Column: Restoration Options (compact) + Dedicated Storage Card (outside at bottom)
-        VBox rightCol = new VBox(10);
-        rightCol.setMinHeight(Region.USE_PREF_SIZE);
-        VBox.setVgrow(rightCol, Priority.ALWAYS);
-        rightCol.setPrefWidth(330);
-        rightCol.setMinWidth(280);
-
-        VBox overview = new VBox(4);
-        overview.getStyleClass().add("inner-container");
-        Label overviewTitle = new Label("Overview");
-        overviewTitle.getStyleClass().add("card-title");
-        overview.getChildren().addAll(overviewTitle, buildKpiCardsDeck());
-        VBox optionsCard = buildRestorationOptionsCard();
-        VBox.setVgrow(optionsCard, Priority.NEVER);
-
-        Region rightSpacer = new Region();
-        VBox.setVgrow(rightSpacer, Priority.ALWAYS);
-
-        VBox storageCard = buildDedicatedStorageCard();
-        VBox.setVgrow(storageCard, Priority.NEVER);
-
-        rightCol.getChildren().addAll(overview, optionsCard, rightSpacer, storageCard);
-
-        horizSplit.getItems().addAll(leftCol, rightCol);
-        horizSplit.setDividerPositions(0.70);
-        card.getChildren().add(horizSplit);
-        card.widthProperty().addListener((observable, oldWidth, newWidth) -> {
-            boolean stacked = newWidth.doubleValue() < 820;
-            var orientation = stacked ? javafx.geometry.Orientation.VERTICAL : javafx.geometry.Orientation.HORIZONTAL;
-            if (horizSplit.getOrientation() == orientation) return;
-            leftCol.setMinWidth(stacked ? 0 : 480);
-            rightCol.setMinWidth(stacked ? 0 : 280);
-            horizSplit.setOrientation(orientation);
-            if (stacked) {
-                double width = Math.max(200, newWidth.doubleValue() - 40);
-                double leftHeight = leftCol.prefHeight(width);
-                double rightHeight = rightCol.prefHeight(width);
-                horizSplit.setPrefHeight(leftHeight + rightHeight + 32);
-                horizSplit.setDividerPositions(leftHeight / (leftHeight + rightHeight));
-            } else {
-                horizSplit.setPrefHeight(Region.USE_COMPUTED_SIZE);
-                horizSplit.setDividerPositions(0.70);
-            }
-        });
-        return card;
+        var setup = new VBox(16, buildSourceBox(), buildDestinationBox(), options, buildProgressTelemetryBox());
+        setup.getStyleClass().add("restore-setup");
+        return setup;
     }
 
     private VBox buildSourceBox() {
-        VBox box = new VBox(6);
-        box.getStyleClass().add("inner-container");
-        box.setStyle("-fx-padding: 12;");
+        VBox box = new VBox(8);
+        box.getStyleClass().addAll("inner-container", "restore-source-card");
+        box.setPadding(new Insets(16));
 
-        HBox headerRow = new HBox(8);
-        headerRow.setAlignment(Pos.CENTER_LEFT);
-
-        Label title = new Label("1. Choose your Takeout folder");
+        Label title = new Label("Takeout source");
         title.setStyle("-fx-font-size: 15px; -fx-font-weight: 700;");
         title.getStyleClass().add("card-title");
+        title.setGraphic(UiIcons.createSvgIcon(UiIcons.FOLDER, 16, "currentColor"));
+        title.setGraphicTextGap(8);
 
         sourceMetaLabel.getStyleClass().add("text-muted");
         sourceMetaLabel.setWrapText(true);
-
-        headerRow.getChildren().add(title);
+        sourceMetaLabel.visibleProperty().bind(btnSourceClear.visibleProperty());
+        sourceMetaLabel.managedProperty().bind(sourceMetaLabel.visibleProperty());
 
         HBox row = new HBox(8);
         row.setAlignment(Pos.CENTER_LEFT);
 
-        Button btnFolder = new Button("Browse Folder");
+        Button btnFolder = new Button("Choose folder");
+        btnFolder.setAccessibleText("Choose Takeout folder");
         btnFolder.getStyleClass().add("btn-secondary");
         btnFolder.setGraphic(UiIcons.createSvgIcon(UiIcons.FOLDER, 14, "currentColor"));
         btnFolder.setGraphicTextGap(7);
@@ -389,27 +306,50 @@ public class TakeoutRestoreView extends VBox {
         HBox.setHgrow(sourcePathLabel, Priority.ALWAYS);
 
         btnSourceClear.getStyleClass().add("btn-ghost");
+        btnSourceClear.setAccessibleText("Clear Takeout folder");
+        btnSourceClear.setTooltip(new Tooltip("Clear Takeout folder"));
+        btnSourceClear.setGraphic(UiIcons.createSvgIcon(UiIcons.X, 12, "currentColor"));
+        btnSourceClear.managedProperty().bind(btnSourceClear.visibleProperty());
         btnSourceClear.setStyle("-fx-font-size: 13px; -fx-font-weight: 600; -fx-padding: 2 6 2 6; -fx-cursor: hand;");
         btnSourceClear.setVisible(false);
         btnSourceClear.setOnAction(e -> clearSource());
 
         pathDisplay.getChildren().addAll(pathIcon, sourcePathLabel, btnSourceClear);
         row.getChildren().addAll(pathDisplay, btnFolder);
-        box.getChildren().addAll(headerRow, sourceMetaLabel, row);
+        pathDisplay.visibleProperty().bind(btnSourceClear.visibleProperty());
+        pathDisplay.managedProperty().bind(pathDisplay.visibleProperty());
+        row.alignmentProperty().bind(Bindings.when(btnSourceClear.visibleProperty())
+                .then(Pos.CENTER_LEFT).otherwise(Pos.CENTER));
+
+        Label dropTitle = new Label("Drop an extracted Takeout folder");
+        dropTitle.getStyleClass().add("card-title");
+        Label dropHint = new Label("Extract your ZIP first and keep the photos and JSON files together.");
+        dropHint.getStyleClass().add("text-muted");
+        dropHint.setWrapText(true);
+        var sampleLink = new Hyperlink("Save sample ZIP…");
+        sampleLink.setOnAction(event -> saveSampleArchive());
+        var dropIntro = new VBox(4, UiIcons.createSvgIcon(UiIcons.FOLDER, 28, "currentColor"), dropTitle, dropHint, sampleLink);
+        dropIntro.getStyleClass().add("restore-drop-intro");
+        dropIntro.setAlignment(Pos.CENTER);
+        dropIntro.visibleProperty().bind(btnSourceClear.visibleProperty().not());
+        dropIntro.managedProperty().bind(dropIntro.visibleProperty());
+        box.getChildren().addAll(title, dropIntro, sourceMetaLabel, row);
+        btnSourceClear.visibleProperty().addListener((observable, previous, selected) ->
+                box.pseudoClassStateChanged(PseudoClass.getPseudoClass("source-selected"), selected));
 
         box.setOnDragOver(event -> {
             if (event.getGestureSource() != box && event.getDragboard().hasFiles()) {
                 event.acceptTransferModes(TransferMode.COPY);
-                box.setStyle("-fx-background-color: rgba(167, 139, 250, 0.08); -fx-background-radius: 6; "
-                        + "-fx-border-color: #A78BFA; -fx-border-radius: 6; -fx-border-width: 1; -fx-border-style: dashed; -fx-padding: 8 12 8 12;");
+                box.pseudoClassStateChanged(DROP_TARGET, true);
             }
             event.consume();
         });
         box.setOnDragExited(event -> {
-            box.setStyle("-fx-background-radius: 6; -fx-border-radius: 6; -fx-border-width: 1; -fx-padding: 8 12 8 12;");
+            box.pseudoClassStateChanged(DROP_TARGET, false);
             event.consume();
         });
         box.setOnDragDropped(event -> {
+            box.pseudoClassStateChanged(DROP_TARGET, false);
             Dragboard db = event.getDragboard();
             boolean success = false;
             if (db.hasFiles() && !db.getFiles().isEmpty()) {
@@ -421,7 +361,6 @@ public class TakeoutRestoreView extends VBox {
                     showAlert("Select a Folder", "Extract your Takeout ZIP first, then select or drop the extracted folder.");
                 }
             }
-            box.setStyle("-fx-background-radius: 6; -fx-border-radius: 6; -fx-border-width: 1; -fx-padding: 8 12 8 12;");
             event.setDropCompleted(success);
             event.consume();
         });
@@ -430,28 +369,21 @@ public class TakeoutRestoreView extends VBox {
     }
 
     private VBox buildDestinationBox() {
-        VBox box = new VBox(6);
+        VBox box = new VBox(8);
         box.getStyleClass().add("inner-container");
-        box.setStyle("-fx-padding: 12;");
+        box.setPadding(new Insets(16));
 
-        HBox headerRow = new HBox(8);
-        headerRow.setAlignment(Pos.CENTER_LEFT);
-
-        Label title = new Label("2. Choose where to save copies");
+        Label title = new Label("Save restored copies");
         title.setStyle("-fx-font-size: 15px; -fx-font-weight: 700;");
         title.getStyleClass().add("card-title");
-
-        Region sp = new Region();
-        HBox.setHgrow(sp, Priority.ALWAYS);
-
-        outputMetaLabel.getStyleClass().add("text-muted");
-
-        headerRow.getChildren().addAll(title, sp, outputMetaLabel);
+        title.setGraphic(UiIcons.createSvgIcon(UiIcons.OUTPUT_FOLDER, 16, "currentColor"));
+        title.setGraphicTextGap(8);
 
         HBox row = new HBox(8);
         row.setAlignment(Pos.CENTER_LEFT);
 
-        Button btnDest = new Button("Select Destination");
+        Button btnDest = new Button("Choose folder");
+        btnDest.setAccessibleText("Choose output folder");
         btnDest.getStyleClass().add("btn-secondary");
         btnDest.setGraphic(UiIcons.createSvgIcon(UiIcons.OUTPUT_FOLDER, 14, "currentColor"));
         btnDest.setGraphicTextGap(7);
@@ -474,27 +406,34 @@ public class TakeoutRestoreView extends VBox {
         HBox.setHgrow(outputPathLabel, Priority.ALWAYS);
 
         btnDestClear.getStyleClass().add("btn-ghost");
+        btnDestClear.setAccessibleText("Clear output folder");
+        btnDestClear.setTooltip(new Tooltip("Clear output folder"));
+        btnDestClear.setGraphic(UiIcons.createSvgIcon(UiIcons.X, 12, "currentColor"));
+        btnDestClear.managedProperty().bind(btnDestClear.visibleProperty());
         btnDestClear.setStyle("-fx-font-size: 13px; -fx-font-weight: 600; -fx-padding: 2 6 2 6; -fx-cursor: hand;");
         btnDestClear.setVisible(false);
         btnDestClear.setOnAction(e -> clearDestination());
 
         pathDisplay.getChildren().addAll(pathIcon, outputPathLabel, btnDestClear);
         row.getChildren().addAll(pathDisplay, btnDest);
-        box.getChildren().addAll(headerRow, row);
+        storageNote.getStyleClass().add("text-muted");
+        storageNote.setWrapText(true);
+        storageNote.managedProperty().bind(storageNote.visibleProperty());
+        box.getChildren().addAll(title, row, storageNote);
 
         box.setOnDragOver(event -> {
             if (event.getGestureSource() != box && event.getDragboard().hasFiles()) {
                 event.acceptTransferModes(TransferMode.COPY);
-                box.setStyle("-fx-background-color: rgba(54, 201, 143, 0.08); -fx-background-radius: 6; "
-                        + "-fx-border-color: #36C98F; -fx-border-radius: 6; -fx-border-width: 1; -fx-border-style: dashed; -fx-padding: 8 12 8 12;");
+                box.pseudoClassStateChanged(DROP_TARGET, true);
             }
             event.consume();
         });
         box.setOnDragExited(event -> {
-            box.setStyle("-fx-background-radius: 6; -fx-border-radius: 6; -fx-border-width: 1; -fx-padding: 8 12 8 12;");
+            box.pseudoClassStateChanged(DROP_TARGET, false);
             event.consume();
         });
         box.setOnDragDropped(event -> {
+            box.pseudoClassStateChanged(DROP_TARGET, false);
             Dragboard db = event.getDragboard();
             boolean success = false;
             if (db.hasFiles() && !db.getFiles().isEmpty()) {
@@ -502,7 +441,6 @@ public class TakeoutRestoreView extends VBox {
                 setDestinationFile(f.isDirectory() ? f : f.getParentFile());
                 success = true;
             }
-            box.setStyle("-fx-background-radius: 6; -fx-border-radius: 6; -fx-border-width: 1; -fx-padding: 8 12 8 12;");
             event.setDropCompleted(success);
             event.consume();
         });
@@ -521,7 +459,7 @@ public class TakeoutRestoreView extends VBox {
         btnStart.setGraphicTextGap(8);
         btnStart.setMinWidth(Region.USE_PREF_SIZE);
         btnStart.setMaxWidth(Double.MAX_VALUE);
-        btnStart.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 600; -fx-pref-height: 44px; -fx-padding: 0 18 0 18; -fx-background-radius: 8;");
+        btnStart.setStyle("-fx-font-size: 15px; -fx-font-weight: 700; -fx-pref-height: 48px; -fx-padding: 0 16 0 16; -fx-background-radius: 8;");
         btnStart.setOnAction(e -> handleStart());
 
         btnScan.getStyleClass().add("btn-secondary");
@@ -538,6 +476,7 @@ public class TakeoutRestoreView extends VBox {
         btnPause.setMinWidth(Region.USE_PREF_SIZE);
         btnPause.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 600; -fx-pref-height: 38px; -fx-padding: 0 12 0 12; -fx-background-radius: 6;");
         btnPause.setDisable(true);
+        btnPause.managedProperty().bind(btnPause.visibleProperty());
         btnPause.setOnAction(e -> handlePause());
 
         btnCancel.getStyleClass().add("btn-secondary");
@@ -547,6 +486,7 @@ public class TakeoutRestoreView extends VBox {
         btnCancel.setMinWidth(Region.USE_PREF_SIZE);
         btnCancel.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 600; -fx-pref-height: 38px; -fx-padding: 0 12 0 12; -fx-background-radius: 6;");
         btnCancel.setDisable(true);
+        btnCancel.managedProperty().bind(btnCancel.visibleProperty());
         btnCancel.setOnAction(e -> handleCancel());
 
         btnOpenOutput.getStyleClass().add("btn-secondary");
@@ -556,8 +496,8 @@ public class TakeoutRestoreView extends VBox {
         btnOpenOutput.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 600; -fx-pref-height: 38px; -fx-padding: 0 14 0 14; -fx-background-radius: 6;");
         btnOpenOutput.setOnAction(e -> handleOpenOutput());
 
-        row.getChildren().addAll(btnScan, btnPause, btnCancel, btnOpenOutput);
-        actions.getChildren().addAll(btnStart, row);
+        row.getChildren().addAll(btnStart, btnScan, btnPause, btnCancel, btnOpenOutput);
+        actions.getChildren().add(row);
         return actions;
     }
 
@@ -569,8 +509,6 @@ public class TakeoutRestoreView extends VBox {
         HBox statusRow = new HBox(8);
         statusRow.setAlignment(Pos.CENTER_LEFT);
 
-        statusRow.getChildren().add(statusPulseDot);
-
         operationStateLabel.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 700;");
         operationStateLabel.getStyleClass().add("text-primary");
         statusRow.getChildren().add(operationStateLabel);
@@ -579,6 +517,8 @@ public class TakeoutRestoreView extends VBox {
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
         filesRatioLabel.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 700; -fx-font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace;"); filesRatioLabel.getStyleClass().add("brand-accent");
+        filesRatioLabel.visibleProperty().bind(operationStarted);
+        filesRatioLabel.managedProperty().bind(filesRatioLabel.visibleProperty());
 
         statusRow.getChildren().addAll(spacer, filesRatioLabel);
 
@@ -587,55 +527,28 @@ public class TakeoutRestoreView extends VBox {
 
         progressBar.setMaxWidth(Double.MAX_VALUE);
         progressBar.setPrefHeight(6);
+        progressBar.setAccessibleText("Restore progress");
+        progressBar.visibleProperty().bind(operationStarted);
+        progressBar.managedProperty().bind(progressBar.visibleProperty());
 
-        HBox telemetryRow = new HBox(8);
+        FlowPane telemetryRow = new FlowPane(20, 8,
+                createMetric("Elapsed time", elapsedValLabel),
+                createMetric("Processing speed", speedValLabel),
+                createMetric("Estimated time left", etaValLabel),
+                createMetric("Media processed", processedBytesLabel));
+        telemetryRow.getStyleClass().add("restore-telemetry");
         telemetryRow.setAlignment(Pos.CENTER_LEFT);
-
-        HBox chipElapsed = createTelemetryChip("Elapsed", elapsedValLabel, UiIcons.HISTORY);
-        HBox chipSpeed = createTelemetryChip("Speed", speedValLabel, UiIcons.ZAP);
-        HBox chipEta = createTelemetryChip("Estimated", etaValLabel, UiIcons.CALENDAR);
-
-        HBox.setHgrow(chipElapsed, Priority.ALWAYS);
-        HBox.setHgrow(chipSpeed, Priority.ALWAYS);
-        HBox.setHgrow(chipEta, Priority.ALWAYS);
-
-        telemetryRow.getChildren().addAll(chipElapsed, chipSpeed, chipEta);
+        telemetryRow.visibleProperty().bind(operationStarted);
+        telemetryRow.managedProperty().bind(telemetryRow.visibleProperty());
 
         box.getChildren().addAll(statusRow, currentFileLabel, progressBar, telemetryRow);
         return box;
-    }
-
-    private HBox createTelemetryChip(String label, Label valLabel, String iconSvg) {
-        HBox chip = new HBox(5);
-        chip.setAlignment(Pos.CENTER_LEFT);
-        chip.getStyleClass().add("telemetry-chip");
-
-        Label icon = new Label();
-        icon.setGraphic(UiIcons.createSvgIcon(iconSvg, 12, "currentColor"));
-
-        Label name = new Label(label + ":");
-        name.getStyleClass().add("telemetry-chip-label");
-        name.setStyle("-fx-font-size: 13px; -fx-font-weight: 600;");
-
-        valLabel.getStyleClass().add("telemetry-chip-value");
-        valLabel.setStyle("-fx-font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace; -fx-font-size: 13.5px; -fx-font-weight: 700;");
-
-        chip.getChildren().addAll(icon, name, valLabel);
-        return chip;
     }
 
     private VBox buildRestorationOptionsCard() {
         VBox card = new VBox(6);
         card.getStyleClass().add("inner-container");
         card.setStyle("-fx-background-radius: 8; -fx-border-radius: 8; -fx-border-width: 1; -fx-padding: 10 12 10 12;");
-
-        // Header
-        HBox titleRow = new HBox(8);
-        titleRow.setAlignment(Pos.CENTER_LEFT);
-        Label title = new Label("Restore options");
-        title.setStyle("-fx-font-size: 14px; -fx-font-weight: 700; -fx-letter-spacing: 0.5px;");
-        title.getStyleClass().add("card-title");
-        titleRow.getChildren().addAll(UiIcons.createSvgIcon(UiIcons.SETTINGS, 13, "currentColor"), title);
 
         // Group 1: Output & Structure
         Label outputGroupLabel = new Label("Output & Structure");
@@ -668,7 +581,6 @@ public class TakeoutRestoreView extends VBox {
         shutdownAfterCheck.setStyle("-fx-font-size: 14.5px; -fx-cursor: hand;");
 
         card.getChildren().addAll(
-                titleRow,
                 outputGroupLabel,
                 organizeMonthCheck,
                 splitVolumesCheck,
@@ -681,97 +593,32 @@ public class TakeoutRestoreView extends VBox {
         return card;
     }
 
-    private VBox buildDedicatedStorageCard() {
-        VBox card = new VBox(8);
-        card.getStyleClass().add("inner-container");
-        card.setStyle("-fx-background-radius: 8; -fx-border-radius: 8; -fx-border-width: 1; -fx-padding: 10 12 10 12;");
-
-        HBox storeHeaderRow = new HBox(8);
-        storeHeaderRow.setAlignment(Pos.CENTER_LEFT);
-
-        Node icon = UiIcons.createSvgIcon(UiIcons.HARD_DRIVE, 13, "currentColor");
-        Label storeTitle = new Label("STORAGE");
-        storeTitle.setStyle("-fx-font-size: 14px; -fx-font-weight: 700; -fx-letter-spacing: 0.5px;");
-        storeTitle.getStyleClass().add("card-title");
-
-        storeHeaderRow.getChildren().addAll(icon, storeTitle);
-
-        // Two small cards side-by-side: [ done ] and [ required ]
-        HBox dualCardsRow = new HBox(8);
-        dualCardsRow.setAlignment(Pos.CENTER);
-
-        VBox doneCard = createStorageSubCard(storageDoneValue, storageDoneLabel);
-        VBox reqCard = createStorageSubCard(storageReqValue, storageReqLabel);
-        storageDoneValue.setTooltip(new Tooltip("Restored data / Total source archive data"));
-        storageReqValue.setTooltip(new Tooltip("Remaining required disk space / Available free space on destination"));
-
-        dualCardsRow.getChildren().addAll(doneCard, reqCard);
-        card.getChildren().addAll(storeHeaderRow, dualCardsRow);
-        return card;
-    }
-
-    private VBox createStorageSubCard(Label valueLabel, Label tagLabel) {
-        VBox card = new VBox(3);
-        card.getStyleClass().add("sub-card");
-        card.setAlignment(Pos.CENTER);
-        card.setStyle("-fx-background-radius: 6; -fx-border-radius: 6; -fx-border-width: 1; -fx-padding: 10 6 10 6;");
-        HBox.setHgrow(card, Priority.ALWAYS);
-
-        valueLabel.setStyle("-fx-font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace; -fx-font-size: 15px; -fx-font-weight: 700; -fx-text-alignment: center;");
-        valueLabel.getStyleClass().add("text-primary");
-        valueLabel.setAlignment(Pos.CENTER);
-
-        tagLabel.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 600; -fx-opacity: 0.85; -fx-text-alignment: center;");
-        tagLabel.getStyleClass().add("text-muted");
-        tagLabel.setAlignment(Pos.CENTER);
-
-        card.getChildren().addAll(valueLabel, tagLabel);
-        return card;
-    }
-
     private void updateStorageDisplay() {
-        String doneLeft = formatStorageGb(restoredBytes);
-        String doneRight = sourceSizeBytes > 0 ? formatStorageGb(sourceSizeBytes) : "--";
-        storageDoneValue.setText(doneLeft + " / " + doneRight);
+        storageNote.setVisible(selectedOutput != null);
+        if (selectedOutput == null) return;
 
-        long freeBytes = 0;
-        if (selectedOutput != null) {
-            try {
-                freeBytes = selectedOutput.getUsableSpace();
-            } catch (Exception ignored) {}
+        long freeBytes;
+        try {
+            freeBytes = selectedOutput.getUsableSpace();
+        } catch (SecurityException error) {
+            storageNote.setText("Free space could not be checked. Verify the output location before restoring.");
+            return;
         }
-
-        // Dynamic remaining required space: counts down as files are written
-        long remainingBytes = Math.max(0, sourceSizeBytes - restoredBytes);
-        String reqLeft = sourceSizeBytes > 0 ? formatStorageGb(remainingBytes) : "--";
-        String reqRight = freeBytes > 0 ? formatStorageGb(freeBytes) : "--";
-        storageReqValue.setText(reqLeft + " / " + reqRight);
-
-        if (restoredBytes > 0 && remainingBytes > 0) {
-            storageReqLabel.setText("remaining required");
-        } else if (remainingBytes == 0 && sourceSizeBytes > 0) {
-            storageReqLabel.setText("all written");
+        String available = freeBytes > 0
+                ? formatStorageSize(freeBytes) + " free in the output location"
+                : "No free space reported for the output location";
+        if (sourceSizeBytes == 0) {
+            storageNote.setText(available);
+        } else if (freeBytes < sourceSizeBytes) {
+            storageNote.setText(available + ". Source media is " + formatStorageSize(sourceSizeBytes) + ". Check available space before restoring.");
         } else {
-            storageReqLabel.setText("required");
-        }
-
-        if (remainingBytes > 0 && freeBytes > 0) {
-            if (freeBytes < remainingBytes) {
-                // Warning: destination disk does not have enough free space for the remaining files
-                storageReqValue.setStyle("-fx-font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace; -fx-font-size: 15px; -fx-font-weight: 700; -fx-text-fill: #EF4444; -fx-text-alignment: center;");
-            } else {
-                // Healthy: available free space safely accommodates the remaining files
-                storageReqValue.setStyle("-fx-font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace; -fx-font-size: 15px; -fx-font-weight: 700; -fx-text-fill: #10B981; -fx-text-alignment: center;");
-            }
-        } else if (remainingBytes == 0 && sourceSizeBytes > 0) {
-            storageReqValue.setStyle("-fx-font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace; -fx-font-size: 15px; -fx-font-weight: 700; -fx-text-fill: #10B981; -fx-text-alignment: center;");
-        } else {
-            storageReqValue.setStyle("-fx-font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace; -fx-font-size: 15px; -fx-font-weight: 700; -fx-text-alignment: center;");
+            storageNote.setText(available + ". Source media is " + formatStorageSize(sourceSizeBytes) + ".");
         }
     }
 
-    private String formatStorageGb(long bytes) {
-        if (bytes <= 0) return "0 GB";
+    private String formatStorageSize(long bytes) {
+        if (bytes <= 0) return "0 MB";
+        if (bytes < 1024L * 1024) return String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0);
         double gb = bytes / (1024.0 * 1024.0 * 1024.0);
         if (gb >= 1.0) {
             return String.format(java.util.Locale.US, "%.1f GB", gb);
@@ -783,6 +630,37 @@ public class TakeoutRestoreView extends VBox {
 
     public void appendLog(String level, String message) {
         logPanel.appendLog(level, message);
+    }
+
+    private void saveSampleArchive() {
+        var chooser = new DirectoryChooser();
+        chooser.setTitle("Choose where to save the sample ZIP");
+        File folder = chooser.showDialog(stage);
+        if (folder == null) return;
+
+        try {
+            Path sample = copySampleArchive(folder.toPath());
+            showAlert("Sample ZIP saved", "Extract " + sample.getFileName()
+                    + " and choose the extracted folder as your Takeout source. Use a separate folder for restored copies.");
+        } catch (FileAlreadyExistsException existing) {
+            showErrorAlert("Sample ZIP already exists", "Choose a different folder or use the sample ZIP already there.");
+        } catch (IOException failure) {
+            showErrorAlert("Could not save the sample ZIP", "Check that you can write to the chosen folder, then try again.");
+        }
+    }
+
+    private static Path copySampleArchive(Path folder) throws IOException {
+        try (var archive = TakeoutRestoreView.class.getResourceAsStream("/samples/" + SAMPLE_ARCHIVE)) {
+            if (archive == null) throw new IOException("Bundled sample archive unavailable");
+            Path target = folder.resolve(SAMPLE_ARCHIVE);
+            Path pending = Files.createTempFile(folder, ".takeout-sample-", ".tmp");
+            try {
+                Files.copy(archive, pending, StandardCopyOption.REPLACE_EXISTING);
+                return Files.move(pending, target);
+            } finally {
+                Files.deleteIfExists(pending);
+            }
+        }
     }
 
     private void chooseSourceFolder() {
@@ -804,6 +682,7 @@ public class TakeoutRestoreView extends VBox {
 
         sourceMetaLabel.setText("Scanning archive...");
         updateButtonStates();
+        updateStorageDisplay();
         new Thread(() -> {
             try {
                 if (file.isDirectory()) {
@@ -834,10 +713,10 @@ public class TakeoutRestoreView extends VBox {
     private void clearSource() {
         selectedSource = null;
         sourceSizeBytes = 0;
-        sourcePathLabel.setText("Select or drop an extracted Takeout folder");
+        sourcePathLabel.setText(EMPTY_SOURCE);
         sourcePathLabel.setStyle("-fx-font-size: 14.5px;");
         sourcePathLabel.getStyleClass().add("text-secondary");
-        sourceMetaLabel.setText("Extract ZIP files before selecting a folder");
+        sourceMetaLabel.setText(SOURCE_HINT);
         btnSourceClear.setVisible(false);
         updateButtonStates();
         updateStorageDisplay();
@@ -857,7 +736,6 @@ public class TakeoutRestoreView extends VBox {
         outputPathLabel.setText(file.getAbsolutePath());
         outputPathLabel.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 600;");
         outputPathLabel.getStyleClass().add("text-primary");
-        outputMetaLabel.setText("Destination selected");
         btnDestClear.setVisible(true);
         updateButtonStates();
         updateStorageDisplay();
@@ -865,10 +743,9 @@ public class TakeoutRestoreView extends VBox {
 
     private void clearDestination() {
         selectedOutput = null;
-        outputPathLabel.setText("Choose a folder for restored copies");
+        outputPathLabel.setText(EMPTY_OUTPUT);
         outputPathLabel.setStyle("-fx-font-size: 14.5px;");
         outputPathLabel.getStyleClass().add("text-secondary");
-        outputMetaLabel.setText("");
         btnDestClear.setVisible(false);
         updateButtonStates();
         updateStorageDisplay();
@@ -883,7 +760,7 @@ public class TakeoutRestoreView extends VBox {
             showAlert("Source Folder Required", "Select the extracted Google Takeout folder to scan.");
             return;
         }
-        executeScanArchive();
+        executeScanArchive(false);
     }
 
     private void handleStart() {
@@ -900,18 +777,22 @@ public class TakeoutRestoreView extends VBox {
             return;
         }
 
-        try {
-            var sourcePath = selectedSource.getCanonicalFile().toPath();
-            var outputPath = selectedOutput.getCanonicalFile().toPath();
-            if (outputPath.startsWith(sourcePath)) {
-                showAlert("Destination Conflict", "Choose an output folder outside the source archive or folder.");
-                return;
-            }
-        } catch (java.io.IOException e) {
-            showAlert("Cannot Check Folders", "Could not check the selected paths. Please select them again and check that they are accessible.");
-            return;
-        }
+        if (hasSafeDestination()) executeScanArchive(true);
+    }
 
+    private boolean hasSafeDestination() {
+        try {
+            FileOperationService.requireSeparateDirectories(selectedSource,
+                    FileOperationService.resolveRestoreDirectory(selectedSource, selectedOutput));
+            return true;
+        } catch (java.io.IOException e) {
+            showAlert("Cannot use these folders", e.getMessage());
+            return false;
+        }
+    }
+
+    private void continueRestorationAfterReview() {
+        if (!hasSafeDestination()) return;
         boolean signedIn = userService != null && userService.isSignedIn();
         if (!signedIn && GuestQuotaStore.isExhausted()) {
             FxTrustSignInDialog trustDialog = new FxTrustSignInDialog(stage, userService, () -> {
@@ -936,21 +817,22 @@ public class TakeoutRestoreView extends VBox {
         executeLiveRestoration();
     }
 
-    private void executeScanArchive() {
+    private void executeScanArchive(boolean reviewBeforeRestore) {
+        File source = selectedSource;
+        File output = selectedOutput;
         isRunning = true;
         isPaused = false;
-        kpiScanned.setText("0");
-        kpiRestored.setText("0");
-        kpiNeedsReview.setText("0");
-        kpiFailed.setText("0");
+        updateOutcomeCounts(0, 0, 0, 0);
+        progressBar.setProgress(ProgressIndicator.INDETERMINATE_PROGRESS);
+        filesRatioLabel.setText("");
         startTimeMs = System.currentTimeMillis();
         updateButtonStates();
 
-        appendLog("INFO", "Starting scan for " + selectedSource.getName());
-        operationStateLabel.setText("Scanning archive & matching metadata...");
-        currentFileLabel.setText("Inspecting files and JSON sidecars without writing to disk");
+        appendLog("INFO", "Starting scan for " + source.getName());
+        operationStateLabel.setText("Checking photos and videos…");
+        currentFileLabel.setText("Looking for matching JSON files. The scan does not write output.");
 
-        TakeoutScanTask scanTask = new TakeoutScanTask(selectedSource, new TakeoutScanTask.ScanListener() {
+        TakeoutScanTask scanTask = new TakeoutScanTask(source, new TakeoutScanTask.ScanListener() {
             @Override
             public void onProgress(int current, int total, int matched, int unmatched, File currentFile) {
                 Platform.runLater(() -> {
@@ -958,22 +840,35 @@ public class TakeoutRestoreView extends VBox {
                     progressBar.setProgress(pct / 100.0);
                     filesRatioLabel.setText(String.format("%,d / %,d files (%d%%)", current, total, pct));
                     currentFileLabel.setText("Scanning: " + currentFile.getName());
-                    kpiScanned.setText(String.valueOf(current));
-                    kpiNeedsReview.setText(String.valueOf(unmatched));
+                    updateOutcomeCounts(current, 0, unmatched, 0);
                 });
             }
 
             @Override
             public void onComplete(int total, int matched, int unmatched) {
                 Platform.runLater(() -> {
+                    if (activeScanTask == null || activeScanTask.isCancelled()) return;
                     operationStateLabel.setText("Scan Complete");
                     currentFileLabel.setText(String.format("Scanned %,d files: %,d matched, %,d require review.", total, matched, unmatched));
-                    appendLog("SUCCESS", String.format("Scan finished: %,d files evaluated, %,d sidecars matched.", total, matched));
-                    showAlert("Scan Completed", String.format("Scan finished.\n\n• Files Scanned: %,d\n• Metadata Matchable: %,d\n• Needs Review: %,d", total, matched, unmatched));
+                    progressBar.setProgress(1);
+                    filesRatioLabel.setText(String.format("%,d / %,d files", total, total));
+                    updateOutcomeCounts(total, 0, unmatched, 0);
+                    appendLog("INFO", String.format("Scan finished: %,d files evaluated, %,d sidecars matched.", total, matched));
                     isRunning = false;
                     isPaused = false;
                     activeScanTask = null;
                     updateButtonStates();
+                    if (reviewBeforeRestore) {
+                        if (!source.equals(selectedSource) || !output.equals(selectedOutput)) {
+                            showAlert("Folders changed", "Choose Start Restoration again to review the selected folders.");
+                        } else {
+                            showPreRestoreReview(source, output, total, matched, unmatched);
+                        }
+                    } else {
+                        showAlert("Scan complete", String.format(
+                                "Photos and videos: %,d\nWith matching JSON: %,d\nWithout matching JSON: %,d",
+                                total, matched, unmatched));
+                    }
                 });
             }
 
@@ -982,6 +877,8 @@ public class TakeoutRestoreView extends VBox {
                 Platform.runLater(() -> {
                     appendLog("ERROR", "Scan failed: " + t.getMessage());
                     operationStateLabel.setText("Scan encountered an error.");
+                    progressBar.setProgress(0);
+                    currentFileLabel.setText("Check the source folder and scan again.");
                     isRunning = false;
                     isPaused = false;
                     activeScanTask = null;
@@ -1006,15 +903,37 @@ public class TakeoutRestoreView extends VBox {
         TaskManager.getInstance().submitTask(scanTask);
     }
 
+    private void showPreRestoreReview(File source, File output, int total, int matched, int unmatched) {
+        if (total == 0) {
+            showAlert("No photos or videos found", "Choose a Takeout folder that contains supported media files.");
+            return;
+        }
+        Alert review = new Alert(Alert.AlertType.CONFIRMATION);
+        review.initOwner(stage);
+        review.setTitle("Review restore");
+        review.setHeaderText("Review before writing copies");
+        if (stage.getScene() != null) {
+            review.getDialogPane().getStylesheets().setAll(stage.getScene().getStylesheets());
+        }
+        File results = FileOperationService.resolveRestoreDirectory(source, output);
+        review.setContentText(String.format(
+                "Photos and videos: %,d\nWith matching JSON: %,d\nWithout matching JSON: %,d\n\n"
+                        + "Save copies to\n%s\n\nA match means a JSON file was found. Its contents are checked during restoration.",
+                total, matched, unmatched, results.getAbsolutePath()));
+        ButtonType back = new ButtonType("Go back", ButtonBar.ButtonData.CANCEL_CLOSE);
+        ButtonType start = new ButtonType("Write restored copies", ButtonBar.ButtonData.OK_DONE);
+        review.getButtonTypes().setAll(back, start);
+        ((Button) review.getDialogPane().lookupButton(back)).setDefaultButton(true);
+        ((Button) review.getDialogPane().lookupButton(start)).setDefaultButton(false);
+        if (review.showAndWait().filter(start::equals).isPresent()) continueRestorationAfterReview();
+    }
+
     private void executeLiveRestoration() {
         isRunning = true;
         isPaused = false;
         guestQuotaBlocked = false;
-        kpiScanned.setText("0");
-        kpiRestored.setText("0");
-        kpiNeedsReview.setText("0");
-        kpiFailed.setText("0");
-        updateRestoredBytes(0);
+        updateOutcomeCounts(0, 0, 0, 0);
+        updateProcessedBytes(0);
         startTimeMs = System.currentTimeMillis();
         startTelemetryTimeline();
         updateButtonStates();
@@ -1029,6 +948,7 @@ public class TakeoutRestoreView extends VBox {
         operationStateLabel.setText("Initializing restoration engine...");
         currentFileLabel.setText("Extracting archive & parsing sidecars...");
 
+        File resultFolder = FileOperationService.resolveRestoreDirectory(selectedSource, selectedOutput);
         TakeoutRestoreTask restoreTask = restoreTasks.createRestoreTask(selectedSource, selectedOutput,
                 shutdownRequested, zipOutput, estimateDatesCheck.isSelected(), organizeMonthCheck.isSelected());
 
@@ -1042,11 +962,11 @@ public class TakeoutRestoreView extends VBox {
                     boolean needsReview = Integer.parseInt(kpiNeedsReview.getText().trim()) > 0
                             || Integer.parseInt(kpiFailed.getText().trim()) > 0;
                     long bytes = restoreTask.getBytesProcessed() > 0 ? restoreTask.getBytesProcessed() : (extractionService != null ? extractionService.getProcessedBytes() : 0L);
-                    if (bytes > 0) updateRestoredBytes(bytes);
-                    restoreTasks.recordCompletion(restored, bytes, needsReview);
-                    operationStateLabel.setText(needsReview ? "Restoration Finished — Review Needed" : "Restoration Complete");
+                    if (bytes > 0) updateProcessedBytes(bytes);
+                    restoreTasks.recordCompletion(restored, bytes, needsReview, restoreTask);
+                    operationStateLabel.setText(needsReview ? "Restore finished with issues" : "Restore complete");
                     currentFileLabel.setText("Check the output and report before moving your originals.");
-                    showRestoreCompletionPopup(shutdownRequested, needsReview);
+                    showRestoreCompletionPopup(resultFolder, shutdownRequested, needsReview);
                     isRunning = false;
                     isPaused = false;
                     activeRestoreTask = null;
@@ -1174,9 +1094,13 @@ public class TakeoutRestoreView extends VBox {
     }
 
     private void handleOpenOutput() {
-        if (selectedOutput != null && selectedOutput.exists()) {
+        openFolder(selectedOutput);
+    }
+
+    private void openFolder(File folder) {
+        if (folder != null && folder.isDirectory()) {
             try {
-                Desktop.getDesktop().open(selectedOutput);
+                Desktop.getDesktop().open(folder);
             } catch (Exception ex) {
                 showAlert("Cannot Open Folder", "Could not open folder: " + ex.getMessage());
             }
@@ -1186,21 +1110,18 @@ public class TakeoutRestoreView extends VBox {
     }
 
     private void updateButtonStates() {
+        if (isRunning) operationStarted.set(true);
         btnStart.setDisable(isRunning || selectedSource == null || selectedOutput == null);
-        btnScan.setDisable(isRunning);
+        btnScan.setDisable(isRunning || selectedSource == null);
+        btnOpenOutput.setDisable(selectedOutput == null);
+        btnPause.setVisible(isRunning);
+        btnCancel.setVisible(isRunning);
         btnPause.setDisable(!isRunning);
         btnCancel.setDisable(!isRunning);
         btnPause.setText(isPaused ? "Resume" : "Pause");
         btnPause.setGraphic(UiIcons.createSvgIcon(isPaused ? UiIcons.PLAY : UiIcons.PAUSE, 12, "currentColor"));
         btnCancel.setGraphic(UiIcons.createSvgIcon(UiIcons.STOP, 11, "currentColor"));
 
-        if (!isRunning) {
-            statusPulseDot.setFill(Color.web("#22C55E"));
-        } else if (isPaused) {
-            statusPulseDot.setFill(Color.web("#F59E0B"));
-        } else {
-            statusPulseDot.setFill(Color.web("#A78BFA"));
-        }
     }
 
     private void setupExtractionListeners() {
@@ -1235,7 +1156,7 @@ public class TakeoutRestoreView extends VBox {
                     } else if (currentAction != null) {
                         operationStateLabel.setText(currentAction);
                     }
-                    updateRestoredBytes(processedBytes);
+                    updateProcessedBytes(processedBytes);
                 });
             }
 
@@ -1269,36 +1190,17 @@ public class TakeoutRestoreView extends VBox {
                         operationStateLabel.setText("Finalizing restoration...");
                         currentFileLabel.setText(String.format("Processed %,d of %,d media files.", processed, total));
                     }
-                    updateRestoredBytes(processedBytes);
+                    updateProcessedBytes(processedBytes);
                 });
             }
 
             @Override
             public void onStats(int scanned, int total, int restored, int unmatched, int errors) {
                 Platform.runLater(() -> {
-                    kpiScanned.setText(String.valueOf(scanned > 0 ? scanned : total));
-                    kpiRestored.setText(String.valueOf(restored));
-                    kpiNeedsReview.setText(String.valueOf(unmatched));
-                    kpiFailed.setText(String.valueOf(errors));
-
-                    if (restored > 0) {
-                        kpiRestored.getStyleClass().setAll("kpi-value", "kpi-value-green");
-                    } else {
-                        kpiRestored.getStyleClass().setAll("kpi-value", "text-primary");
-                    }
-                    if (unmatched > 0) {
-                        kpiNeedsReview.getStyleClass().setAll("kpi-value", "kpi-value-amber");
-                    } else {
-                        kpiNeedsReview.getStyleClass().setAll("kpi-value", "text-primary");
-                    }
-                    if (errors > 0) {
-                        kpiFailed.getStyleClass().setAll("kpi-value", "kpi-value-red");
-                    } else {
-                        kpiFailed.getStyleClass().setAll("kpi-value", "text-primary");
-                    }
+                    updateOutcomeCounts(scanned > 0 ? scanned : total, restored, unmatched, errors);
                     long curBytes = extractionService != null ? extractionService.getProcessedBytes() : 0L;
                     if (curBytes > 0) {
-                        updateRestoredBytes(curBytes);
+                        updateProcessedBytes(curBytes);
                     }
                 });
             }
@@ -1330,28 +1232,68 @@ public class TakeoutRestoreView extends VBox {
         });
     }
 
-    private void showRestoreCompletionPopup(boolean shutdownRequested, boolean needsReview) {
+    private void updateOutcomeCounts(int scanned, int restored, int needsReview, int failed) {
+        updateOutcomeMetric(kpiScanned, scanned, "text-primary");
+        updateOutcomeMetric(kpiRestored, restored, "kpi-value-green");
+        updateOutcomeMetric(kpiNeedsReview, needsReview, "kpi-value-amber");
+        updateOutcomeMetric(kpiFailed, failed, "kpi-value-red");
+    }
+
+    private void updateOutcomeMetric(Label label, int count, String colorClass) {
+        label.setText(String.valueOf(count));
+        label.getStyleClass().setAll("kpi-value", count > 0 ? colorClass : "text-primary");
+    }
+
+    private void showRestoreCompletionPopup(File resultFolder, boolean shutdownRequested, boolean needsReview) {
         Alert alert = new Alert(Alert.AlertType.INFORMATION);
         alert.initOwner(stage);
         alert.setTitle("Restoration Finished");
-        alert.setHeaderText(needsReview ? "Restoration Finished — Review Needed" : "Google Takeout Restoration Complete");
+        alert.setHeaderText(needsReview ? "Some files need review" : "Restore complete");
+        if (stage.getScene() != null) {
+            alert.getDialogPane().getStylesheets().setAll(stage.getScene().getStylesheets());
+        }
         String shutdownNote = shutdownRequested
                 ? "\n\nSystem shutdown will be requested. Timing depends on your operating system."
                 : "";
+        String nextStep = needsReview
+                ? "Review activity before importing your restored copies."
+                : "Check a few restored copies in your photo app before importing the rest.";
         alert.setContentText(String.format(
-                "Restoration finished. Check the output and keep your original export.\n\n"
-                        + "• Files Scanned: %s\n"
-                        + "• Metadata Restored: %s\n"
-                        + "• Needs Review: %s\n"
-                        + "• Failed: %s\n\n"
-                        + "Destination:\n%s%s",
+                "%s Keep your original export.\n\n"
+                        + "Scanned: %s\n"
+                        + "Restored: %s\n"
+                        + "Needs review: %s\n"
+                        + "Failed: %s\n\n"
+                        + "Results folder\n%s%s",
+                nextStep,
                 kpiScanned.getText(),
                 kpiRestored.getText(),
                 kpiNeedsReview.getText(),
                 kpiFailed.getText(),
-                selectedOutput != null ? selectedOutput.getAbsolutePath() : "",
+                resultFolder.getAbsolutePath(),
                 shutdownNote
         ));
+        ButtonType openResults = new ButtonType("Open results folder", ButtonBar.ButtonData.OTHER);
+        ButtonType reviewActivity = new ButtonType("Review activity", ButtonBar.ButtonData.OTHER);
+        alert.getButtonTypes().setAll(openResults, ButtonType.CLOSE);
+        if (needsReview) alert.getButtonTypes().add(1, reviewActivity);
+        alert.setOnHidden(event -> {
+            if (openResults.equals(alert.getResult())) openFolder(resultFolder);
+            if (reviewActivity.equals(alert.getResult())) {
+                logPanel.showIssues();
+                activityPane.setExpanded(true);
+                activityPane.requestFocus();
+                Platform.runLater(() -> {
+                    workspaceScroll.layout();
+                    double scrollableHeight = workspaceScroll.getContent().getLayoutBounds().getHeight()
+                            - workspaceScroll.getViewportBounds().getHeight();
+                    if (scrollableHeight > 0) {
+                        double activityTop = activityPane.getParent().getLayoutY() + activityPane.getLayoutY();
+                        workspaceScroll.setVvalue(Math.min(1, activityTop / scrollableHeight));
+                    }
+                });
+            }
+        });
         alert.show();
     }
 

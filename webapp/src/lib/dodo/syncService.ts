@@ -2,11 +2,27 @@ import { REGIONS_CONFIG, PLANS_CONFIG } from './constants';
 import { fetchDodoProducts, createDodoProduct, patchDodoProductPrice } from './client';
 import { mapDodoProductsToTiers } from './mapper';
 import { fetchUsdExchangeRates } from '../api/exchangeRates';
-import type { SyncResultItem, RegionCode, PlanCode } from './types';
+import type { DodoPriceConfig, SyncResultItem, RegionCode } from './types';
 
 export interface SyncServiceResponse {
   success: boolean;
   [key: string]: any;
+}
+
+async function syncProductPrice(host: string, key: string, existingId: string | undefined, name: string, amount: number, currency: string, config: DodoPriceConfig) {
+  try {
+    if (existingId) {
+      const { statusCode } = await patchDodoProductPrice(host, key, existingId, amount, currency, config);
+      if (statusCode >= 200 && statusCode < 300) return { productId: existingId, action: 'PATCH', response: null };
+      if (statusCode !== 404) return { productId: existingId, action: 'NONE', response: `Dodo returned HTTP ${statusCode}.` };
+    }
+    const { statusCode, productId } = await createDodoProduct(host, key, name, amount, currency, config);
+    if (statusCode >= 200 && statusCode < 300 && productId) return { productId, action: 'CREATE', response: null };
+    const response = statusCode >= 200 && statusCode < 300 ? 'Dodo did not return a product ID.' : `Dodo returned HTTP ${statusCode}.`;
+    return { productId: existingId, action: 'NONE', response };
+  } catch {
+    return { productId: existingId, action: 'NONE', response: 'Could not sync the price with Dodo.' };
+  }
 }
 
 /**
@@ -81,36 +97,18 @@ export async function provisionAllRegions(
       const dodoCfg = isObj ? rawVal : {};
       const existingId = updatedProductIds[rCode]?.[planCode];
 
-      let isSuccess = false;
-      let finalId = existingId;
-      let method = 'NONE';
-
-      if (existingId) {
-        const patchRes = await patchDodoProductPrice(dodoHost, dodoApiKey, existingId, amountMinor, targetCurrency, dodoCfg);
-        if (patchRes.statusCode < 300) {
-          isSuccess = true;
-          method = 'PATCH';
-        }
-      }
-
-      if (!isSuccess) {
-        const planDef = PLANS_CONFIG.find(p => p.key === planCode);
-        const prodName = `TakeoutFix ${planDef ? planDef.name : planCode} — ${rDef.name}`;
-        const createRes = await createDodoProduct(dodoHost, dodoApiKey, prodName, amountMinor, targetCurrency, dodoCfg);
-        if (createRes.statusCode < 300 && createRes.productId) {
-          isSuccess = true;
-          finalId = createRes.productId;
-          updatedProductIds[rCode][planCode] = createRes.productId;
-          method = 'CREATE';
-        }
-      }
+      const planName = PLANS_CONFIG.find(plan => plan.key === planCode)?.name ?? planCode;
+      const name = `TakeoutFix ${planName} — ${rDef.name}`;
+      const { productId, action, response } = await syncProductPrice(dodoHost, dodoApiKey, existingId, name, amountMinor, targetCurrency, dodoCfg);
+      if (action === 'CREATE' && productId) updatedProductIds[rCode][planCode] = productId;
 
       results.push({
         regionCode: rCode,
         planCode,
-        productId: finalId,
-        status: isSuccess ? 'SUCCESS' : 'FAILED',
-        method
+        productId,
+        status: action === 'NONE' ? 'FAILED' : 'SUCCESS',
+        method: action,
+        response
       });
     }
   }
@@ -167,50 +165,24 @@ export async function syncSingleRegionPrices(
       const dodoCfg = isObj ? priceVal : {};
       const existingId = effectiveProductIds[planCode];
 
-      let isSuccess = false;
-      let apiResp: any = null;
-      let finalId = existingId;
-      let actionTaken = 'NONE';
-
-      if (existingId) {
-        apiResp = await patchDodoProductPrice(dodoHost, dodoApiKey, existingId, amountMinor, currencyCode, dodoCfg);
-        if (apiResp.statusCode < 300) {
-          isSuccess = true;
-          actionTaken = 'PATCH';
-        }
-      }
-
-      // Auto-create product in Dodo if missing or patch 404
-      if (!isSuccess) {
-        const regConfig = REGIONS_CONFIG[regionCode as RegionCode];
-        const planDef = PLANS_CONFIG.find(p => p.key === planCode);
-        const regionName = regConfig ? regConfig.name : regionCode.toUpperCase();
-        const planName = planDef ? planDef.name : planCode;
-        const prodName = `TakeoutFix ${planName} — ${regionName}`;
-
-        const createResp = await createDodoProduct(dodoHost, dodoApiKey, prodName, amountMinor, currencyCode, dodoCfg);
-        if (createResp.statusCode < 300 && createResp.productId) {
-          isSuccess = true;
-          finalId = createResp.productId;
-          updatedProductIds[planCode] = createResp.productId;
-          actionTaken = 'CREATE';
-        } else {
-          apiResp = createResp;
-        }
-      }
+      const regionName = REGIONS_CONFIG[regionCode as RegionCode]?.name ?? regionCode.toUpperCase();
+      const planName = PLANS_CONFIG.find(plan => plan.key === planCode)?.name ?? planCode;
+      const name = `TakeoutFix ${planName} — ${regionName}`;
+      const { productId, action, response } = await syncProductPrice(dodoHost, dodoApiKey, existingId, name, amountMinor, currencyCode, dodoCfg);
+      if (action === 'CREATE' && productId) updatedProductIds[planCode] = productId;
 
       results.push({
         planCode,
-        productId: finalId,
+        productId,
         currency: currencyCode,
         amountMinor,
         envMode,
-        actionTaken,
-        status: isSuccess ? 'SUCCESS' : 'FAILED',
-        response: isSuccess ? null : (apiResp?.body || 'Unknown error')
+        actionTaken: action,
+        status: action === 'NONE' ? 'FAILED' : 'SUCCESS',
+        response
       });
-    } catch (err: any) {
-      results.push({ planCode, status: 'FAILED', error: err.message });
+    } catch {
+      results.push({ planCode, status: 'FAILED', error: 'Could not sync the price with Dodo.' });
     }
   }
 

@@ -1,108 +1,33 @@
 export const prerender = false;
 import type { APIRoute } from 'astro';
+import { hasCrossOriginHeader, jsonResponse as json, readJsonObject } from '../../lib/api/apiResponse';
 import { env } from 'cloudflare:workers';
+import { getGoogleAuthToken } from '../../lib/api/googleServiceAccount';
 import { isValidInviteId, readInviteIdentity } from '../../lib/api/inviteIdentity';
+import { inviteRateLimitResponse } from '../../lib/api/clientRateLimit';
 
-type JsonRecord = Record<string, unknown>;
-
-function json(status: number, data: JsonRecord): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*'
-    }
-  });
-}
-
-// Generate Google OAuth2 Token using Service Account Private Key
-async function getGoogleAuthToken(serviceAccount: any): Promise<string> {
-  const iat = Math.floor(Date.now() / 1000);
-  const exp = iat + 3600;
-  
-  const header = { alg: "RS256", typ: "JWT" };
-  const payload = {
-    iss: serviceAccount.client_email,
-    sub: serviceAccount.client_email,
-    aud: "https://oauth2.googleapis.com/token",
-    scope: "https://www.googleapis.com/auth/datastore",
-    iat,
-    exp
-  };
-
-  const base64UrlEncode = (str: string) =>
-    btoa(str).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
-
-  const unsignedToken = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(JSON.stringify(payload))}`;
-
-  const pemHeader = "-----BEGIN PRIVATE KEY-----";
-  const pemFooter = "-----END PRIVATE KEY-----";
-  const pemContents = serviceAccount.private_key
-    .replaceAll(String.raw`\n`, "\n")
-    .replaceAll(pemHeader, "")
-    .replaceAll(pemFooter, "")
-    .replaceAll(/\s/g, "");
-  
-  const binaryKey = atob(pemContents);
-  const keyBuffer = new Uint8Array(binaryKey.length);
-  for (let i = 0; i < binaryKey.length; i++) {
-    keyBuffer[i] = binaryKey.codePointAt(i) ?? 0;
-  }
-
-  const key = await crypto.subtle.importKey(
-    "pkcs8",
-    keyBuffer,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-
-  const encoder = new TextEncoder();
-  const signature = await crypto.subtle.sign(
-    "RSASSA-PKCS1-v1_5",
-    key,
-    encoder.encode(unsignedToken)
-  );
-
-  const signedToken = `${unsignedToken}.${btoa(String.fromCodePoint(...new Uint8Array(signature)))
-    .replaceAll("=", "")
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")}`;
-
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${signedToken}`
-  });
-  
-  if (!res.ok) {
-    throw new Error(`Google Auth exchange failed: ${await res.text()}`);
-  }
-
-  const data: any = await res.json();
-  return data.access_token;
-}
-
-export const OPTIONS: APIRoute = async () => {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-    }
-  });
-};
-
-export const POST: APIRoute = async ({ request, locals }) => {
+export const POST: APIRoute = async ({ request }) => {
+  if (hasCrossOriginHeader(request)) return json(403, { error: 'Cross-origin requests are not supported.' });
   try {
     const authHeader = request.headers.get('authorization') || '';
     if (!authHeader.startsWith('Bearer ')) {
       return json(401, { error: 'Missing or invalid authorization header.' });
     }
 
+    if (import.meta.env.PROD) {
+      const limited = await inviteRateLimitResponse(request, env.INVITE_RATE_LIMIT);
+      if (limited) return limited;
+    }
+
     const idToken = authHeader.split('Bearer ')[1];
-    const { inviteId } = await request.json();
+    let inviteId: unknown;
+    try {
+      ({ inviteId } = await readJsonObject(request, 8 * 1024));
+    } catch (error) {
+      return error instanceof RangeError
+        ? json(413, { error: 'Request body too large' })
+        : json(400, { error: 'Invalid JSON body' });
+    }
 
     if (!isValidInviteId(inviteId)) {
       return json(400, { error: 'Invalid invitation ID.' });
@@ -128,9 +53,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
       'Content-Type': 'application/json'
     };
 
-    const inviteRes = await fetch(inviteUrl, { headers: userHeaders });
+    const inviteRes = await fetch(inviteUrl, { headers: userHeaders, redirect: 'manual', signal: AbortSignal.timeout(8000) });
     if (!inviteRes.ok) {
-      return json(inviteRes.status, { error: 'Access denied or invitation not found.' });
+      return json(inviteRes.status >= 300 && inviteRes.status < 400 ? 502 : inviteRes.status, { error: 'Access denied or invitation not found.' });
     }
 
     const inviteDoc = await inviteRes.json();
@@ -167,6 +92,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
     };
     const updateInviteRes = await fetch(updateInviteUrl, {
       method: 'PATCH',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(8000),
       headers: adminHeaders,
       body: JSON.stringify(updateInviteBody)
     });

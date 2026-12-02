@@ -904,7 +904,7 @@
     -fx-border-width: 1;
     -fx-border-radius: 6;
     -fx-background-radius: 6;
-    -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.5), 10, 0, 0, 4);
+    -fx-effect: dropshadow(three-pass-box, rgba(0, 0, 0, 0.24), 6, 0, 0, 2);
 }
 .date-picker-popup .month-year-pane {
     -fx-background-color: #2B2D30;
@@ -925,25 +925,8 @@
     -fx-text-fill: #1E1F22;
 }
 
-/* Modern Telemetry Chips */
-.telemetry-chip {
-    -fx-background-color: #1E1F22;
-    -fx-border-color: #393B40;
-    -fx-border-radius: 4;
-    -fx-background-radius: 4;
-    -fx-border-width: 1;
-    -fx-padding: 4 8 4 8;
-}
-.telemetry-chip-label {
-    -fx-font-size: 11px;
-    -fx-font-weight: bold;
-    -fx-text-fill: #868A91;
-}
-.telemetry-chip-value {
-    -fx-font-family: 'Cascadia Code', 'JetBrains Mono', 'Consolas', monospace;
-    -fx-font-size: 12px;
-    -fx-font-weight: bold;
-    -fx-text-fill: #DFE1E5;
+.restore-telemetry .kpi-value {
+    -fx-font-size: 14px;
 }
 
 /* Preset Action Buttons */

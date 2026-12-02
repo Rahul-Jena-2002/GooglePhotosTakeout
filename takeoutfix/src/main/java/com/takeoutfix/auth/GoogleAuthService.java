@@ -72,6 +72,14 @@ public class GoogleAuthService {
     }
 
     public CompletableFuture<AuthSession> authenticate(boolean saveSession) {
+        return authenticate(saveSession, false);
+    }
+
+    public CompletableFuture<AuthSession> authenticateOnWebsite() {
+        return authenticate(false, true);
+    }
+
+    private CompletableFuture<AuthSession> authenticate(boolean saveSession, boolean viaWebsite) {
         CompletableFuture<AuthSession> resultFuture = new CompletableFuture<>();
 
         // Generate Anti-CSRF State Parameter & PKCE Verifier
@@ -95,7 +103,7 @@ public class GoogleAuthService {
             }
 
             String redirectUri = "http://127.0.0.1:" + port + "/auth/callback";
-            String clientId = FirebaseConfig.getGoogleClientId();
+            String clientId = viaWebsite ? null : FirebaseConfig.getGoogleClientId();
 
             String authUrl;
             if (clientId != null && !clientId.isBlank()) {
@@ -111,7 +119,7 @@ public class GoogleAuthService {
                         + "&access_type=offline"
                         + "&prompt=consent";
             } else {
-                // Fallback to webapp bridge
+                // The website can complete authenticator challenges before returning a Firebase session.
                 String baseUrl = resolveBaseAuthUrl();
                 authUrl = baseUrl + "?port=" + port
                         + "&desktop_port=" + port
@@ -184,7 +192,7 @@ public class GoogleAuthService {
     }
 
     static String resolveBaseAuthUrl() {
-        return "https://takeoutfix.pages.dev/login";
+        return AuthCallbackServer.WEB_ORIGIN + "/login";
     }
 
     // ── PKCE and State Utilities (RFC 7636 & RFC 6749) ───────────────────────

@@ -1,31 +1,14 @@
-/* --- Premium Docked Navbar & Solid Buttons (Apple Style) --- */
-
 .nav-header {
-  background-color: #0b0b0c;
-  border-bottom: 1px solid #1f1f22;
+  background-color: hsl(var(--background));
+  border-bottom: 1px solid hsl(var(--border));
 }
 
 #mobile-menu {
-  background-color: #0b0b0c !important;
-  border-top: 1px solid #1f1f22 !important;
+  background-color: hsl(var(--background));
+  border-top: 1px solid hsl(var(--border));
 }
 
-html.light .nav-header {
-  background-color: #FFFFFF !important;
-  border-bottom: 1px solid #E5E5E7 !important;
-}
-
-html.light #mobile-menu {
-  background-color: #FFFFFF !important;
-  border-top: 1px solid #E5E5E7 !important;
-}
-
-html.dark #mobile-menu {
-  background-color: #0b0b0c !important;
-  border-top: 1px solid #1f1f22 !important;
-}
-
-/* Active Nav Link — Purple Highlight (#8170CC) in both themes */
+/* The light theme needs a deeper violet for contrast. */
 .nav-link.active,
 .mobile-nav-link.active,
 #desktop-dashboard-link.active,
@@ -38,16 +21,15 @@ html.dark #mobile-menu {
   font-weight: 700 !important;
 }
 
-html.light .nav-link.active,
-html.light .mobile-nav-link.active,
-html.light #desktop-dashboard-link.active,
-html.light #desktop-tool-link.active,
-html.light #desktop-admin-link.active,
-html.light #mobile-dashboard-link.active,
-html.light #mobile-tool-link.active,
-html.light #mobile-admin-link.active {
-  color: #8170CC !important;
-  font-weight: 700 !important;
+html:not(.dark) .nav-link.active,
+html:not(.dark) .mobile-nav-link.active,
+html:not(.dark) #desktop-dashboard-link.active,
+html:not(.dark) #desktop-tool-link.active,
+html:not(.dark) #desktop-admin-link.active,
+html:not(.dark) #mobile-dashboard-link.active,
+html:not(.dark) #mobile-tool-link.active,
+html:not(.dark) #mobile-admin-link.active {
+  color: #5e49a6 !important;
 }
 
 .btn-solid-dark {

@@ -12,7 +12,7 @@ export interface KeyEntry {
   sensitive: boolean
 }
 
-export const CATEGORIES = ["Cloud Functions", "Payments", "AI / APIs", "Email / Alerts", "SEO", "Frontend (Build-time)"]
+export const CATEGORIES = ["Cloud Functions", "Payments", "Email / Alerts", "SEO", "Frontend (Build-time)"]
 
 export const KEY_DEFINITIONS: Omit<KeyEntry, "value">[] = [
   // ── Cloud Functions ──────────────────────────────────────────────────
@@ -75,20 +75,6 @@ export const KEY_DEFINITIONS: Omit<KeyEntry, "value">[] = [
     sensitive: true,
     link: "https://dashboard.dodopayments.com/",
     linkLabel: "Dodo Dashboard",
-  },
-
-  // ── AI / APIs ─────────────────────────────────────────────────────────
-  {
-    id: "gemini_api_key",
-    label: "Gemini API Key (Admin AI)",
-    description: "Google Gemini API key used by the Admin Support page to AI-draft and polish ticket replies. Fetched at runtime from Firestore — never bundled into the frontend build.",
-    firestorePath: "settings/system",
-    firestoreField: "gemini_api_key",
-    placeholder: "AIzaSy_xxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-    category: "AI / APIs",
-    sensitive: true,
-    link: "https://aistudio.google.com/app/apikey",
-    linkLabel: "Google AI Studio",
   },
 
   // ── Email / Alerts ────────────────────────────────────────────────────

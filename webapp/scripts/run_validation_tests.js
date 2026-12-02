@@ -2,10 +2,11 @@ import crypto from 'crypto';
 
 const LOCAL_SERVER = 'http://localhost:3000';
 const ASTRO_SERVER = 'http://localhost:4321';
-const GATEWAY_API_KEY = 'local-gateway-secret-123';
+const GATEWAY_API_KEY = process.env.GATEWAY_API_KEY;
 const WEBHOOK_SECRET = 'dGVzdC1zZWNyZXQtMTIzNDU2Nzg5MA=='; // "test-secret-1234567890" in base64
 
 async function runTests() {
+  if (!GATEWAY_API_KEY) throw new Error('Set GATEWAY_API_KEY to the key configured on the local gateway.');
   console.log("Starting Empirical Validation Tests...\n");
   let passed = 0;
   let failed = 0;
@@ -52,7 +53,7 @@ async function runTests() {
     assert(false, `Direct POST incorrect key error: ${err.message}`);
   }
 
-  // Case C: Correct API Key
+  // Case C: Correct API key without a staff session
   try {
     const res = await fetch(`${LOCAL_SERVER}/sync-dodo-prices`, {
       method: 'POST',
@@ -63,13 +64,13 @@ async function runTests() {
       body: JSON.stringify({ regionCode: 'in', prices: { pro: 799 }, currency: 'INR' })
     });
     const body = await res.json();
-    assert(res.status === 200 && body.success === true, "Direct POST with correct key returns 200 OK");
+    assert(res.status === 401 && body.error === 'A staff sign-in is required.', "Direct POST with only the correct key returns 401");
   } catch (err) {
     assert(false, `Direct POST correct key error: ${err.message}`);
   }
 
-  // 2. Astro API Route proxy /api/sync-dodo-prices
-  console.log("\n--- Test 2: Astro API Route proxy ---");
+  // 2. The browser endpoint requires a staff session as well as the gateway key.
+  console.log("\n--- Test 2: Astro payment sync authorization ---");
   try {
     const res = await fetch(`${ASTRO_SERVER}/api/sync-dodo-prices`, {
       method: 'POST',
@@ -79,14 +80,9 @@ async function runTests() {
       },
       body: JSON.stringify({ regionCode: 'in', prices: { pro: 799 }, currency: 'INR' })
     });
-    const bodyText = await res.text();
-    let body = {};
-    try {
-      body = JSON.parse(bodyText);
-    } catch (_) {}
-    assert(res.status === 200 && body.success === true, `Astro API route proxies and returns 200 OK (Status: ${res.status}, Body: ${bodyText})`);
+    assert(res.status === 401, `Astro rejects a gateway key without a staff session (Status: ${res.status})`);
   } catch (err) {
-    assert(false, `Astro proxy error: ${err.message}`);
+    assert(false, `Astro payment sync error: ${err.message}`);
   }
 
   // 3. Webhook /dodo-webhook signature verification

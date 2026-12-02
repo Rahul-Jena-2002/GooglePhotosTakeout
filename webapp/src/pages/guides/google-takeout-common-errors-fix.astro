@@ -1,7 +1,6 @@
 ---
 export const prerender = true;
 import Layout from "../../layouts/Layout.astro";
-import Icon from "../../components/ui/Icon.astro";
 
 const articleSchema = {
   "@context": "https://schema.org",
@@ -29,73 +28,69 @@ const articleSchema = {
 >
   <script type="application/ld+json" set:html={JSON.stringify(articleSchema)} />
 
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 mt-12 font-sans text-zinc-300">
+  <div class="mx-auto w-full max-w-6xl px-4 pb-16 pt-12 sm:px-6 lg:px-8">
     
     <!-- Breadcrumb & Header -->
-    <div class="mb-12">
-      <nav class="flex items-center gap-2 text-xs text-zinc-500 font-mono mb-4">
-        <a href="/" class="hover:text-zinc-300 transition-colors">Home</a>
-        <span>/</span>
-        <a href="/guides" class="hover:text-zinc-300 transition-colors">Guides</a>
-        <span>/</span>
-        <span class="text-zinc-400">Takeout photo help</span>
+    <header class="mb-8 border-b border-border pb-6">
+      <nav aria-label="Breadcrumb" class="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <a href="/" class="underline underline-offset-4">Home</a>
+        <span aria-hidden="true">/</span>
+        <a href="/guides" class="underline underline-offset-4">Guides</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">Takeout photo help</span>
       </nav>
 
-      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-500 dark:text-amber-400 text-xs font-semibold uppercase tracking-wider mb-4 font-mono">
-        <Icon name="alert-triangle" class="w-3.5 h-3.5" />
-        Photo help guide
-      </div>
-
-      <h1 class="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight text-zinc-900 dark:text-white mb-6 leading-tight max-w-4xl">
+      <h1 class="max-w-4xl text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
         Why Google Takeout Photos Show the Wrong Date
       </h1>
 
-      <div class="flex flex-wrap items-center gap-4 text-xs text-zinc-500 font-mono pb-6 border-b border-zinc-200 dark:border-zinc-800">
+      <div class="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
         <span>By <strong>Rahul Jena</strong></span>
-        <span>&bull;</span>
+        <span aria-hidden="true">&bull;</span>
         <span>Published September 2026 · Updated November 2026</span>
-        <span>&bull;</span>
+        <span aria-hidden="true">&bull;</span>
         <span>About 5 min read</span>
       </div>
-    </div>
+    </header>
 
-    <!-- 2-Column Responsive Layout -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-10">
-      
-      <!-- Main Content (lg:col-span-8) -->
-      <article class="lg:col-span-8 space-y-10 text-base leading-relaxed font-normal">
-        
-        <!-- Executive Summary Box -->
-        <div class="bg-amber-500/5 border border-amber-500/20 rounded-2xl p-6 sm:p-8">
-          <h2 class="text-lg font-bold text-zinc-900 dark:text-white mb-2 flex items-center gap-2">
-            <Icon name="info" class="w-5 h-5 text-amber-500" />
-            Overview of Edge Cases
-          </h2>
-          <p class="text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
-            If a photo appears under the wrong day after a Takeout download, first check whether the download includes a separate details file for it. Use these steps to investigate one photo before changing a whole collection.
-          </p>
-        </div>
+    <div class="grid min-w-0 gap-8 lg:grid-cols-[15rem_minmax(0,1fr)]">
+      <nav aria-label="On this page" class="self-start border-b border-border pb-4 text-sm text-muted-foreground lg:sticky lg:top-24 lg:border-b-0 lg:border-r lg:pr-4">
+        <p class="mb-2 font-semibold text-foreground">On this page</p>
+        <a href="#problem-1" class="block rounded px-1 py-2 underline underline-offset-4">1. File names don't match</a>
+        <a href="#problem-2" class="block rounded px-1 py-2 underline underline-offset-4">2. Numbered copies</a>
+        <a href="#problem-3" class="block rounded px-1 py-2 underline underline-offset-4">3. A photo has no location</a>
+        <a href="#problem-4" class="block rounded px-1 py-2 underline underline-offset-4">4. The photo time looks wrong</a>
+        <a href="#problem-5" class="block rounded px-1 py-2 underline underline-offset-4">5. A Live Photo appears as two files</a>
+      </nav>
 
+      <article class="min-w-0 max-w-prose space-y-9 break-words leading-relaxed text-muted-foreground">
+        <p>If a photo appears under the wrong day after a Takeout download, first check whether the download includes a separate details file for it. Use these steps to investigate one photo before changing a whole collection.</p>
 
-        <section id="problem-1" class="space-y-4">
-          <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
+        <section id="problem-1" class="scroll-mt-28 space-y-4">
+          <h2 class="text-2xl font-bold text-foreground">
             Problem 1: A photo and its extra details file have different names
           </h2>
           <p class="text-zinc-600 dark:text-zinc-300">
             A photo and its extra details file may have slightly different names, especially if the photo was edited or copied. Compare files in the same folder before deciding that a file is missing.
           </p>
-          <div class="bg-zinc-950 border border-zinc-800 rounded-xl p-5 font-mono text-xs text-zinc-300 space-y-2">
-            <div class="text-rose-400"># Example media file:</div>
-            <div>2024_08_15_Summer_Holiday_Family_Reunion_Barbecue_At_The_Lake.jpg</div>
-            <div class="text-amber-400 mt-2"># Another copy may have a changed name:</div>
-            <div>2024_08_15_Summer_Holiday_Family_Reunion_Ba.jpg</div>
-            <div class="text-indigo-400 mt-2"># Sidecar name to inspect:</div>
-            <div>2024_08_15_Summer_Holiday_Family_Reunion_Barbecue_At_The_Lake.jpg.json</div>
-          </div>
+          <dl class="divide-y divide-border rounded-md border border-border bg-muted px-4 text-sm">
+            <div class="py-3">
+              <dt class="font-medium text-foreground">Example media file</dt>
+              <dd class="mt-1 break-all"><code>2024_08_15_Summer_Holiday_Family_Reunion_Barbecue_At_The_Lake.jpg</code></dd>
+            </div>
+            <div class="py-3">
+              <dt class="font-medium text-foreground">Another copy may have a changed name</dt>
+              <dd class="mt-1 break-all"><code>2024_08_15_Summer_Holiday_Family_Reunion_Ba.jpg</code></dd>
+            </div>
+            <div class="py-3">
+              <dt class="font-medium text-foreground">Sidecar name to inspect</dt>
+              <dd class="mt-1 break-all"><code>2024_08_15_Summer_Holiday_Family_Reunion_Barbecue_At_The_Lake.jpg.json</code></dd>
+            </div>
+          </dl>
           <p class="text-zinc-600 dark:text-zinc-300">
             If the names are hard to match, check the other files in that folder and use the tool's match report. Do not guess based only on part of a file name.
           </p>
-          <div class="bg-zinc-100 dark:bg-zinc-900/60 border border-zinc-200 dark:border-white/10 rounded-xl p-5 text-sm text-zinc-700 dark:text-zinc-300">
+          <div class="rounded-md border border-border bg-muted p-4 text-sm">
             <strong class="text-zinc-900 dark:text-white block mb-1">How to fix it:</strong>
             Make a copy of the relevant folder and process a small sample first. Review unmatched or ambiguous files in the tool output; do not overwrite the source export until you have checked the results.
           </div>
@@ -104,18 +99,18 @@ const articleSchema = {
           </p>
         </section>
 
-        <section id="problem-2" class="space-y-4">
-          <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
+        <section id="problem-2" class="scroll-mt-28 space-y-4">
+          <h2 class="text-2xl font-bold text-foreground">
             Problem 2: Parenthesis Placement in Duplicates and Copies
           </h2>
           <p class="text-zinc-600 dark:text-zinc-300">
             When multiple photos share identical names, or when you export copies, Takeout appends numeric counters. However, the placement of the number in the JSON file is inconsistent:
           </p>
           <ul class="list-disc pl-6 space-y-2 text-sm text-zinc-600 dark:text-zinc-300">
-            <li>Media file: <code class="font-mono text-xs text-indigo-400 bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded">IMG_1024(1).jpg</code></li>
-            <li>Sidecar Pattern A: <code class="font-mono text-xs text-indigo-400 bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded">IMG_1024(1).jpg.json</code></li>
-            <li>Sidecar Pattern B: <code class="font-mono text-xs text-indigo-400 bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded">IMG_1024.jpg(1).json</code></li>
-            <li>Sidecar Pattern C: <code class="font-mono text-xs text-indigo-400 bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded">IMG_1024.json(1)</code></li>
+            <li>Media file: <code class="font-mono text-xs text-foreground bg-muted px-1 py-0.5 rounded">IMG_1024(1).jpg</code></li>
+            <li>Sidecar Pattern A: <code class="font-mono text-xs text-foreground bg-muted px-1 py-0.5 rounded">IMG_1024(1).jpg.json</code></li>
+            <li>Sidecar Pattern B: <code class="font-mono text-xs text-foreground bg-muted px-1 py-0.5 rounded">IMG_1024.jpg(1).json</code></li>
+            <li>Sidecar Pattern C: <code class="font-mono text-xs text-foreground bg-muted px-1 py-0.5 rounded">IMG_1024.json(1)</code></li>
           </ul>
           <p class="text-zinc-600 dark:text-zinc-300">
             When several files share a title, compare the full folder path and timestamps rather than choosing the first similarly named sidecar. Process a small sample and inspect the resulting metadata before scaling up.
@@ -123,14 +118,14 @@ const articleSchema = {
         </section>
 
 
-        <section id="problem-3" class="space-y-4">
-          <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
+        <section id="problem-3" class="scroll-mt-28 space-y-4">
+          <h2 class="text-2xl font-bold text-foreground">
             Problem 3: A photo has no location
           </h2>
           <p class="text-zinc-600 dark:text-zinc-300">
             Some photos may not include a location in your download. If you are comfortable opening the extra .json details file, you can check whether it contains a location; otherwise, try another copy of the photo.
           </p>
-          <div class="bg-zinc-950 border border-zinc-800 rounded-xl p-5 font-mono text-xs text-zinc-300">
+          <div class="overflow-x-auto rounded-md border border-border bg-muted p-4 text-sm text-foreground">
 <pre>{`"geoData": {
   "latitude": 0.0,
   "longitude": 0.0,
@@ -140,14 +135,14 @@ const articleSchema = {
           <p class="text-zinc-600 dark:text-zinc-300">
             TakeoutFix can only restore a location when one is present in the photo or its extra details file. It cannot work out a location that was never saved.
           </p>
-          <div class="bg-zinc-100 dark:bg-zinc-900/60 border border-zinc-200 dark:border-white/10 rounded-xl p-5 text-sm text-zinc-700 dark:text-zinc-300">
+          <div class="rounded-md border border-border bg-muted p-4 text-sm">
             <strong class="text-zinc-900 dark:text-white block mb-1">Solution:</strong>
             Check another copy of the photo or its original backup if the location matters. A different download may not include the missing location either.
           </div>
         </section>
 
-        <section id="problem-4" class="space-y-4">
-          <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
+        <section id="problem-4" class="scroll-mt-28 space-y-4">
+          <h2 class="text-2xl font-bold text-foreground">
             Problem 4: The photo time looks a few hours off
           </h2>
           <p class="text-zinc-600 dark:text-zinc-300">
@@ -158,8 +153,8 @@ const articleSchema = {
           </p>
         </section>
 
-        <section id="problem-5" class="space-y-4">
-          <h2 class="text-2xl sm:text-3xl font-bold text-zinc-900 dark:text-white">
+        <section id="problem-5" class="scroll-mt-28 space-y-4">
+          <h2 class="text-2xl font-bold text-foreground">
             Problem 5: A Live Photo appears as two files
           </h2>
           <p class="text-zinc-600 dark:text-zinc-300">
@@ -171,58 +166,15 @@ const articleSchema = {
         </section>
 
 
-        <!-- Action Footer -->
-        <section class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 text-center shadow-sm">
-          <h3 class="text-2xl font-bold text-zinc-900 dark:text-white mb-3">Need help with your Takeout photos?</h3>
-          <p class="text-sm text-zinc-600 dark:text-zinc-400 max-w-xl mx-auto mb-6">
-            No single workflow can resolve every export variation. Keep the original archive, test a small copy, and use the tool's report to identify files that need manual review.
-          </p>
-          <div class="flex flex-wrap gap-4 justify-center">
-            <a href="/tool" class="px-6 py-3 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 hover:opacity-90 font-semibold text-sm transition-opacity shadow-sm">
-              Launch TakeoutFixer &rarr;
-            </a>
-            <a href="/guides" class="px-6 py-3 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-900 dark:text-white font-semibold text-sm border border-zinc-200 dark:border-zinc-700 transition-colors shadow-sm">
-              Return to Guides Hub
-            </a>
+        <section class="space-y-3 border-t border-border pt-6">
+          <h2 class="text-2xl font-bold text-foreground">Try a sample restore</h2>
+          <p>Keep the original archive, test a small copy, and use the tool's report to identify files that need manual review.</p>
+          <div class="flex flex-wrap gap-x-5 gap-y-2">
+            <a href="/restore-data#before-after" class="font-medium text-foreground underline underline-offset-4">Follow the sample walkthrough</a>
+            <a href="/tool" class="text-foreground underline underline-offset-4">Open the restore tool</a>
           </div>
         </section>
-
       </article>
-
-      <!-- Sticky Table of Contents & Quick Action Sidebar (lg:col-span-4) -->
-      <aside class="lg:col-span-4 space-y-6">
-        <div class="sticky top-28 space-y-6">
-          
-          <div class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 shadow-sm">
-            <h3 class="text-sm font-bold uppercase tracking-wider text-zinc-900 dark:text-white mb-4 flex items-center gap-2">
-              <Icon name="book-open" class="w-4 h-4 text-zinc-900 dark:text-white" />
-              Table of Contents
-            </h3>
-            <nav class="space-y-2 text-sm text-zinc-600 dark:text-zinc-400">
-              <a href="#problem-1" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">1. File names don't match</a>
-              <a href="#problem-2" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">2. Numbered copies</a>
-              <a href="#problem-3" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">3. A photo has no location</a>
-              <a href="#problem-4" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">4. The photo time looks wrong</a>
-              <a href="#problem-5" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">5. A Live Photo appears as two files</a>
-            </nav>
-          </div>
-
-          <div class="bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-2xl p-6 shadow-md">
-            <h4 class="font-bold text-base mb-2">Try the restore tool</h4>
-            <p class="text-xs leading-relaxed text-zinc-300 dark:text-zinc-600 mb-4">
-              Restore available photo details in your browser. Keep your original files and check the results afterward.
-            </p>
-            <a 
-              href="/tool" 
-              class="inline-flex items-center gap-2 text-xs font-semibold px-4 py-2.5 rounded-xl bg-white/10 dark:bg-zinc-100 hover:bg-white/20 dark:hover:bg-zinc-200 transition-colors"
-            >
-              Start Free Restoration &rarr;
-            </a>
-          </div>
-
-        </div>
-      </aside>
-
     </div>
   </div>
 </Layout>

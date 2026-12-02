@@ -1,11 +1,13 @@
 import { useState, useEffect } from "react"
+import { readDodoCataloguePrice } from "../../../functions/lib/dodoCataloguePrice.mjs"
+import { useSearchParams } from "react-router-dom"
 import { doc, getDoc, setDoc, onSnapshot, collection, addDoc, getDocs, deleteDoc, updateDoc, serverTimestamp, Timestamp } from "firebase/firestore"
 import { db } from "../../firebase"
 import { useAuth } from "../../contexts/AuthContext"
 import { isEmulatorDevelopment, isVerifiedSuperAdmin } from "../../lib/adminAuth"
 import { useToastStore } from "../../store/useToastStore"
 import {
-  Shield, Lock, Save, RefreshCw, Check, Info, Settings,
+  Shield, Save, RefreshCw, Check, Info, Settings,
   Tag, Gift, Plus, DollarSign, ChevronRight, X,
   ToggleLeft, ToggleRight, Link2, Copy
 } from "lucide-react"
@@ -17,9 +19,10 @@ import { PaymentCredentialFields } from "../../components/admin/payment/PaymentC
 import { PaymentHeader } from "../../components/admin/payment/PaymentHeader"
 import { PaymentMekBanner } from "../../components/admin/payment/PaymentMekBanner"
 import { PaymentNavTabs } from "../../components/admin/payment/PaymentNavTabs"
+import { PaymentPreview } from "../../components/admin/payment/PaymentPreview"
 import { WebhookModal } from "../../components/admin/payment/WebhookModal"
 import { getApiUrl } from "../../lib/api/apiUrl"
-import { apiClient } from "../../lib/api/apiClient"
+import { saveImportedDodoCatalogue } from "../../lib/dodo/importCatalogue"
 
 // --- Config Types & Constants ---
 const DODO_REGIONS = [
@@ -79,21 +82,34 @@ export default function AdminPaymentGateway() {
   const hasAccess = isDev || isSuperAdmin || role === "ADMIN"
 
   const [isLight, setIsLight] = useState(false)
-  const [activeTab, setActiveTab] = useState<string>("providers")
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [gatewayTab, setGatewayTab] = useState("providers")
+  const activeTab = searchParams.get("tab") === "preview" ? "preview" : gatewayTab
+  const setActiveTab = (tab: string) => {
+    setGatewayTab(tab)
+    const params = new URLSearchParams(searchParams)
+    if (tab === "preview") params.set("tab", "preview")
+    else params.delete("tab")
+    setSearchParams(params, { replace: true })
+  }
 
   // --- Active gateway selection state ---
   const [activeGateway, setActiveGateway] = useState<string>("dodo")
   const [originalActiveGateway, setOriginalActiveGateway] = useState<string>("dodo")
   const [savingGateway, setSavingGateway] = useState(false)
 
-  const paymentCredentials = usePaymentCredentials()
-  const { mek, mekInput, setMekInput, credentials, decryptedValues, gatewayApiKey, cloudFunctionUrl, setCloudFunctionUrl, handleMekSubmit, handleMekClear } = paymentCredentials
+  const accountId = isDev ? "emulator" : hasAccess && !authLoading ? user?.uid ?? null : null
+  const paymentCredentials = usePaymentCredentials(accountId)
+  const { mekKey, mekInput, setMekInput, credentials, decryptedValues, gatewayApiKey, cloudFunctionUrl, setCloudFunctionUrl, handleMekSubmit, handleMekClear } = paymentCredentials
 
   // --- Product Maps State ---
   const [dodoProducts, setDodoProducts] = useState<Record<string, Record<string, string>>>({})
+  const [mappingStatus, setMappingStatus] = useState<"loading" | "confirmed" | "error">("loading")
 
   // --- Regional Pricing state ---
   const [pricingTiers, setPricingTiers] = useState<Record<string, any>>({})
+  const [priceStatus, setPriceStatus] = useState<"loading" | "confirmed" | "error">("loading")
+  const [pricingRetry, setPricingRetry] = useState(0)
   const [selectedConfigTier, setSelectedConfigTier] = useState("in")
   const [currencyCode, setCurrencyCode] = useState("USD")
   const [currencySymbol, setCurrencySymbol] = useState("$")
@@ -161,27 +177,19 @@ export default function AdminPaymentGateway() {
     return () => observer.disconnect()
   }, [])
 
-  // --- Real-time Listeners (Pricing, Campaigns, Coupons) ---
+  // Pricing and mappings can reconnect without interrupting the campaign and coupon lists.
   useEffect(() => {
-    // 1. Pricing Tiers
-    const unsubPricing = onSnapshot(collection(db, "pricing_tiers"), (snap) => {
+    let firstPricingSnapshot = true
+    const unsubPricing = onSnapshot(collection(db, "pricing_tiers"), { includeMetadataChanges: true }, (snap) => {
       const tiers: Record<string, any> = {}
       snap.docs.forEach(d => tiers[d.id] = d.data())
-      setPricingTiers(tiers)
-    })
+      if (firstPricingSnapshot || snap.docChanges().length > 0) setPricingTiers(tiers)
+      firstPricingSnapshot = false
+      setPriceStatus(snap.metadata.fromCache || snap.metadata.hasPendingWrites ? "loading" : "confirmed")
+    }, () => setPriceStatus("error"))
 
-    // 2. Campaigns
-    const unsubCampaigns = onSnapshot(collection(db, "campaigns"), (snap) => {
-      setCampaigns(snap.docs.map(d => ({ id: d.id, ...d.data() })))
-    })
-
-    // 3. Coupons
-    const unsubCoupons = onSnapshot(collection(db, "coupons"), (snap) => {
-      setCoupons(snap.docs.map(d => ({ id: d.id, ...d.data() })))
-    })
-
-    // 4. Global Settings (active gateway + maps)
-    const unsubGlobal = onSnapshot(doc(db, "settings", "global"), (snap) => {
+    const unsubGlobal = onSnapshot(doc(db, "settings", "global"), { includeMetadataChanges: true }, (snap) => {
+      setMappingStatus(snap.metadata.fromCache || snap.metadata.hasPendingWrites ? "loading" : "confirmed")
       if (snap.exists()) {
         const data = snap.data()
         if (data.active_gateway) {
@@ -194,14 +202,28 @@ export default function AdminPaymentGateway() {
           ? (data.dodo_products_test || {})
           : (data.dodo_products_live || data.dodo_products || {})
         setDodoProducts(productsMap)
+      } else {
+        setDodoProducts({})
+        setDodoTestMode(false)
       }
-    })
+    }, () => setMappingStatus("error"))
 
     return () => {
       unsubPricing()
+      unsubGlobal()
+    }
+  }, [pricingRetry])
+
+  useEffect(() => {
+    const unsubCampaigns = onSnapshot(collection(db, "campaigns"), snap => {
+      setCampaigns(snap.docs.map(d => ({ id: d.id, ...d.data() })))
+    })
+    const unsubCoupons = onSnapshot(collection(db, "coupons"), snap => {
+      setCoupons(snap.docs.map(d => ({ id: d.id, ...d.data() })))
+    })
+    return () => {
       unsubCampaigns()
       unsubCoupons()
-      unsubGlobal()
     }
   }, [])
 
@@ -364,45 +386,35 @@ export default function AdminPaymentGateway() {
     mappedPrices: Record<string, Record<string, any>>;
   } | null>(null)
 
+  const readDodoCatalog = async () => {
+    const mode = dodoTestMode ? 'test' : 'live'
+    const keyField = dodoTestMode ? 'dodo_test_api_key' : 'dodo_api_key'
+    const dodoApiKey = decryptedValues[keyField] || credentials[keyField]
+    if (!dodoApiKey || !gatewayApiKey) {
+      throw new Error(`Configure or unlock the gateway and Dodo ${mode} keys under Gateway Credentials first.`)
+    }
+    const idToken = user ? await user.getIdToken() : ''
+    const response = await fetch('/api/sync-dodo-prices', {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': gatewayApiKey,
+        'Authorization': `Bearer ${idToken}`
+      },
+      body: JSON.stringify({ action: 'fetch_products', dodoApiKey, testMode: dodoTestMode })
+    })
+    if (!response.ok) throw new Error(`Could not read Dodo prices (HTTP ${response.status}). Check the gateway credentials and try again.`)
+    const data = await response.json().catch(() => null)
+    if (!data?.success) throw new Error("Could not read Dodo prices.")
+    if (data.envMode !== mode) throw new Error("Dodo returned a different environment. Check the selected credentials.")
+    return data
+  }
+
   const handleFetchProductsFromDodo = async () => {
     setFetchingFromDodo(true)
-    let cfUrl = ''
     try {
-      cfUrl = resolveSyncUrl('sync-dodo-prices', cloudFunctionUrl)
-      const dodoKeyToSend = dodoTestMode
-        ? (decryptedValues['dodo_test_api_key'] || credentials['dodo_test_api_key'])
-        : (decryptedValues['dodo_api_key'] || credentials['dodo_api_key'] || decryptedValues['dodo_test_api_key']);
-
-      if (!dodoKeyToSend) {
-        useToastStore.getState().addToast(`Please configure and save your Dodo API Key (${dodoTestMode ? 'Test' : 'Live'}) first.`, 'error')
-        setFetchingFromDodo(false)
-        return
-      }
-
-      const idToken = user ? await user.getIdToken() : ''
-      const resp = await fetch(cfUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': gatewayApiKey,
-          'Authorization': `Bearer ${idToken}`
-        },
-        body: JSON.stringify({
-          action: 'fetch_products',
-          dodoApiKey: dodoKeyToSend,
-          testMode: dodoTestMode
-        })
-      })
-
-      const text = await resp.text()
-      let data: any = {}
-      try { data = text ? JSON.parse(text) : {} } catch (_) {
-        throw new Error(`Server returned invalid response: ${text.substring(0, 150)}`)
-      }
-
-      if (!resp.ok || !data.success) {
-        throw new Error(data.error || `Failed with status ${resp.status}`)
-      }
+      const data = await readDodoCatalog()
 
       if (data.count === 0) {
         useToastStore.getState().addToast('Connected to Dodo Payments, but no products were found in your account. You can use "Auto-Provision All" to create them.', 'info')
@@ -425,8 +437,6 @@ export default function AdminPaymentGateway() {
         }
       }
 
-      setDodoProducts(mergedMap)
-
       // Save to settings/global in Firestore
       const productField = dodoTestMode ? "dodo_products_test" : "dodo_products_live"
       const updatePayload: any = { [productField]: mergedMap }
@@ -436,26 +446,8 @@ export default function AdminPaymentGateway() {
         updatePayload[fullField] = data.mappedProductsFull
         if (!dodoTestMode) updatePayload.dodo_products_full = data.mappedProductsFull
       }
-      await setDoc(doc(db, "settings", "global"), updatePayload, { merge: true })
-
-      // Also update pricing_tiers if mappedPrices was returned
-      if (data.mappedPrices) {
-        for (const [rCode, pPrices] of Object.entries(data.mappedPrices as Record<string, any>)) {
-          const docId = REGION_DOC_IDS[rCode]
-          if (!docId) continue
-          const updateTier: any = {}
-          if (pPrices.recovery_pass?.amount) updateTier['recovery_pass.current'] = pPrices.recovery_pass.amount
-          if (pPrices.pro?.amount) updateTier['pro_lifetime.current'] = pPrices.pro.amount
-          if (pPrices.super?.amount) updateTier['super_lifetime.current'] = pPrices.super.amount
-          if (pPrices.recovery_pass?.currency) updateTier['currency_code'] = pPrices.recovery_pass.currency
-
-          if (Object.keys(updateTier).length > 0) {
-            try {
-              await setDoc(doc(db, "pricing_tiers", docId), updateTier, { merge: true })
-            } catch (_) {}
-          }
-        }
-      }
+      await saveImportedDodoCatalogue(db, dodoTestMode, updatePayload, data.mappedPrices)
+      setDodoProducts(mergedMap)
 
       setFetchedCatalogData({
         open: true,
@@ -466,7 +458,7 @@ export default function AdminPaymentGateway() {
         mappedPrices: data.mappedPrices || {}
       })
 
-      useToastStore.getState().addToast(`✅ Successfully fetched & synced ${matchedCount} tier products from Dodo (${data.envMode.toUpperCase()} mode)!`, 'success')
+      useToastStore.getState().addToast(`Synced ${matchedCount} Dodo tier products (${data.envMode.toUpperCase()} mode).`, 'success')
 
     } catch (err: any) {
       useToastStore.getState().addToast(`Failed to sync from Dodo: ${err.message}`, 'error')
@@ -542,7 +534,7 @@ export default function AdminPaymentGateway() {
 
       const createdCount = (data.results || []).filter((r: any) => r.method === 'CREATE').length
       const patchedCount = (data.results || []).filter((r: any) => r.method === 'PATCH').length
-      useToastStore.getState().addToast(`🚀 Dodo Sync Complete: ${createdCount} created, ${patchedCount} updated!`, 'success')
+      useToastStore.getState().addToast(`Dodo sync finished. ${createdCount} created, ${patchedCount} updated.`, 'success')
 
     } catch (err: any) {
       useToastStore.getState().addToast(`Provisioning failed: ${err.message}`, 'error')
@@ -630,9 +622,9 @@ export default function AdminPaymentGateway() {
         if (allOk) {
           const createdCount = data.results.filter((r: any) => r.actionTaken === 'CREATED').length
           if (createdCount > 0) {
-            useToastStore.getState().addToast(`✅ Synced to Dodo for ${regionCode} (${createdCount} products auto-created!)`, 'success')
+            useToastStore.getState().addToast(`Synced ${regionCode} to Dodo and created ${createdCount} products.`, 'success')
           } else {
-            useToastStore.getState().addToast(`✅ All prices synced to Dodo for ${regionCode}!`, 'success')
+            useToastStore.getState().addToast(`Synced all ${regionCode} prices to Dodo.`, 'success')
           }
         } else {
           const detail = failedPlans.map((f: any) => {
@@ -925,7 +917,7 @@ export default function AdminPaymentGateway() {
 
       const resp = await fetch(cfUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        headers: { 'Content-Type': 'application/json', 'x-api-key': gatewayApiKey, Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({ regionCode, prices, currency, dodoApiKey: dodoKeyToSend || undefined })
       })
       if (!resp.ok) {
@@ -1147,11 +1139,13 @@ export default function AdminPaymentGateway() {
         return { regionCode, planCode, productId }
       }).filter(t => t.productId)
 
+      const idToken = user ? await user.getIdToken() : ''
       const resp = await fetch(cfUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-api-key': gatewayApiKey
+          'x-api-key': gatewayApiKey,
+          Authorization: `Bearer ${idToken}`
         },
         body: JSON.stringify({ coupon: couponData, targets: mappedTargets })
       })
@@ -1232,20 +1226,38 @@ export default function AdminPaymentGateway() {
       <PaymentHeader originalActiveGateway={originalActiveGateway} />
 
       {/* ── MEK Input Banner ── */}
-      <PaymentMekBanner
-        mek={mek}
+      {activeTab !== "preview" && <PaymentMekBanner
+        unlocked={mekKey !== null}
         mekInput={mekInput}
         onMekInputChange={setMekInput}
         onMekInputKeyDown={(e) => e.key === "Enter" && handleMekSubmit()}
         onSubmit={handleMekSubmit}
         onClear={handleMekClear}
-      />
+      />}
 
       {/* ── Navigation Tabs ── */}
       <PaymentNavTabs activeTab={activeTab} onSelectTab={setActiveTab} />
 
       {/* ── TAB CONTENT ── */}
       <div className="space-y-6">
+        {activeTab === "preview" && (
+          <PaymentPreview key={dodoTestMode ? "test" : "live"} pricingTiers={pricingTiers} productIds={dodoProducts} testMode={dodoTestMode}
+            ready={priceStatus === "confirmed" && mappingStatus === "confirmed"}
+            sourceError={priceStatus === "error" || mappingStatus === "error"}
+            retrySource={() => {
+              setPriceStatus("loading")
+              setMappingStatus("loading")
+              setPricingRetry(previous => previous + 1)
+            }}
+            loadCatalog={async () => {
+              const data = await readDodoCatalog()
+              if (data.envMode !== "test" && data.envMode !== "live") throw new Error("Dodo did not identify the catalogue environment.")
+              const products = data.products ?? (data.count === 0 ? [] : null)
+              if (!Array.isArray(products)) throw new Error("Dodo returned an incomplete product catalogue.")
+              return { products, mode: data.envMode }
+            }}
+          />
+        )}
 
         {/* 1. PROVIDERS & CREDENTIALS TAB */}
         {activeTab === "providers" && (
@@ -1343,7 +1355,7 @@ export default function AdminPaymentGateway() {
                         disabled={fetchingFromDodo || provisioningAll}
                         className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs h-8 px-3 rounded-lg flex items-center gap-1.5"
                       >
-                        {fetchingFromDodo ? <><RefreshCw className="w-3 h-3 animate-spin" /> Fetching from Dodo...</> : <>🔄 Fetch & Sync from Dodo</>}
+                        {fetchingFromDodo ? <><RefreshCw className="w-3 h-3 animate-spin" /> Fetching from Dodo...</> : 'Fetch and sync from Dodo'}
                       </Button>
                       <Button
                         type="button"
@@ -1351,7 +1363,7 @@ export default function AdminPaymentGateway() {
                         disabled={fetchingFromDodo || provisioningAll}
                         className="bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-200 text-xs h-8 px-3 rounded-lg border border-zinc-700 flex items-center gap-1.5"
                       >
-                        {provisioningAll ? <><RefreshCw className="w-3 h-3 animate-spin" /> Provisioning 8 Regions...</> : <>🚀 Auto-Provision All 8 Regions</>}
+                        {provisioningAll ? <><RefreshCw className="w-3 h-3 animate-spin" /> Provisioning 8 regions...</> : 'Auto-provision all 8 regions'}
                       </Button>
                     </div>
                   </div>
@@ -1398,7 +1410,7 @@ export default function AdminPaymentGateway() {
                   <span className="flex items-center gap-2">
                     <Link2 className="w-4.5 h-4.5 text-indigo-400" /> Setup & View Webhook URLs
                   </span>
-                  <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:translate-x-0.5 transition-transform" />
+                  <ChevronRight className="w-4 h-4 text-zinc-600" />
                 </button>
               </div>
             </div>
@@ -1650,7 +1662,7 @@ export default function AdminPaymentGateway() {
                     disabled={fetchingFromDodo || provisioningAll || syncingPrices}
                     className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white px-3 h-9 text-xs font-semibold rounded-lg flex items-center gap-1.5"
                   >
-                    {fetchingFromDodo ? <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Fetching...</> : <>📥 Fetch from Dodo</>}
+                    {fetchingFromDodo ? <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Fetching...</> : 'Fetch from Dodo'}
                   </Button>
                   <Button
                     type="button"
@@ -1658,7 +1670,7 @@ export default function AdminPaymentGateway() {
                     disabled={fetchingFromDodo || provisioningAll || syncingPrices}
                     className="bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-200 border border-zinc-700 px-3 h-9 text-xs font-semibold rounded-lg flex items-center gap-1.5"
                   >
-                    {provisioningAll ? <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Provisioning...</> : <>🚀 Auto-Provision (8 Regions)</>}
+                    {provisioningAll ? <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Provisioning...</> : 'Auto-provision 8 regions'}
                   </Button>
                   <Button
                     type="button"
@@ -1666,7 +1678,7 @@ export default function AdminPaymentGateway() {
                     disabled={syncingPrices || savingPricing || fetchingFromDodo}
                     className="bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white px-4 h-9 text-xs font-semibold rounded-lg flex items-center gap-1.5"
                   >
-                    {syncingPrices ? <><span className="animate-spin inline-block w-3 h-3 border-2 border-white/30 border-t-white rounded-full"></span> Syncing...</> : <>🔄 Sync Prices → Dodo</>}
+                    {syncingPrices ? <><span className="animate-spin inline-block w-3 h-3 border-2 border-white/30 border-t-white rounded-full"></span> Syncing...</> : 'Sync prices to Dodo'}
                   </Button>
                   <Button 
                     type="button"
@@ -2205,8 +2217,8 @@ export default function AdminPaymentGateway() {
 
       {/* Dodo Fetched Products Catalog Modal */}
       {fetchedCatalogData && fetchedCatalogData.open && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-md overflow-hidden animate-in fade-in zoom-in-95 duration-200">
             {/* Modal Header */}
             <div className="p-5 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/40">
               <div className="flex items-center gap-2.5">
@@ -2243,14 +2255,10 @@ export default function AdminPaymentGateway() {
                 fetchedCatalogData.products.map((prod: any, idx: number) => {
                   const pId = prod.product_id || prod.id || '';
                   const name = prod.name || 'Untitled Product';
-                  let priceDisplay = '';
-                  if (prod.price && typeof prod.price === 'object') {
-                    const amt = (prod.price.price || prod.price.amount || 0) / 100;
-                    const curr = prod.price.currency || 'USD';
-                    priceDisplay = `${curr} ${amt.toFixed(2)}`;
-                  } else if (typeof prod.price === 'number') {
-                    priceDisplay = `${prod.currency || 'USD'} ${(prod.price / 100).toFixed(2)}`;
-                  }
+                  const price = readDodoCataloguePrice(prod);
+                  const priceDisplay = price
+                    ? new Intl.NumberFormat(undefined, { style: "currency", currency: price.currency, currencyDisplay: "code" }).format(price.amount)
+                    : "Price unavailable";
 
                   // Find which region and tier this product ID was mapped to
                   let mappedLocation = '';

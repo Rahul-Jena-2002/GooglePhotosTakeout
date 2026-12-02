@@ -27,7 +27,7 @@ public class ProfileDashboardDialog extends Stage {
         initOwner(owner);
         initModality(Modality.APPLICATION_MODAL);
         initStyle(StageStyle.UTILITY);
-        setTitle("TakeoutFix — Personal Account & Dashboard");
+        setTitle("TakeoutFix account");
         setResizable(false);
 
         VBox root = new VBox(14);
@@ -48,19 +48,26 @@ public class ProfileDashboardDialog extends Stage {
         avatarLabel.setAlignment(Pos.CENTER);
         avatarLabel.setPrefSize(48, 48);
         avatarLabel.setMinSize(48, 48);
-        avatarLabel.setStyle("-fx-background-color: #6366f1; -fx-text-fill: white; -fx-font-size: 18px; -fx-font-weight: 800; -fx-background-radius: 24;");
+        avatarLabel.setStyle("-fx-background-color: -color-accent-subtle; -fx-text-fill: -color-fg-default; -fx-font-size: 18px; -fx-font-weight: 800; -fx-background-radius: 24;");
 
         VBox userDetails = new VBox(2);
         Label nameLbl = new Label(name);
         nameLbl.setStyle("-fx-font-size: 15px; -fx-font-weight: 800;");
 
         Label emailLbl = new Label(email);
-        emailLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: #71717a;");
+        emailLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-fg-muted;");
 
-        Label tierBadge = new Label(signedIn ? "FREE ACCOUNT" : "GUEST MODE");
-        tierBadge.setStyle(signedIn
-                ? "-fx-font-size: 10px; -fx-font-weight: 700; -fx-text-fill: #10b981; -fx-background-color: rgba(16, 185, 129, 0.12); -fx-padding: 2 6 2 6; -fx-background-radius: 4;"
-                : "-fx-font-size: 10px; -fx-font-weight: 700; -fx-text-fill: #f59e0b; -fx-background-color: rgba(245, 158, 11, 0.12); -fx-padding: 2 6 2 6; -fx-background-radius: 4;");
+        String planLabelText = "GUEST MODE";
+        if (signedIn) {
+            if (!userService.isPaymentsEnabled() || userService.isFreeUnlimited()) {
+                planLabelText = userService.isSuper() ? "SUPER PLAN" : "UNLIMITED ACCESS";
+            } else {
+                String plan = userService.getCurrentPlan().toUpperCase().replace("_", " ");
+                planLabelText = plan + " PLAN";
+            }
+        }
+        Label tierBadge = new Label(planLabelText);
+        tierBadge.setStyle("-fx-font-size: 10px; -fx-font-weight: 700; -fx-text-fill: -color-fg-muted; -fx-background-color: -color-bg-default; -fx-padding: 2 6 2 6; -fx-background-radius: 4;");
 
         userDetails.getChildren().addAll(nameLbl, emailLbl, tierBadge);
         userRow.getChildren().addAll(avatarLabel, userDetails);
@@ -70,7 +77,7 @@ public class ProfileDashboardDialog extends Stage {
 
         // 2. Lifetime Operations Stats (2x2 Grid)
         Label opsTitle = new Label("LOCAL RESTORATION HISTORY");
-        opsTitle.setStyle("-fx-font-size: 10px; -fx-font-weight: 800; -fx-text-fill: #71717a;");
+        opsTitle.setStyle("-fx-font-size: 10px; -fx-font-weight: 800; -fx-text-fill: -color-fg-muted;");
 
         GridPane statsGrid = new GridPane();
         statsGrid.setHgap(10);
@@ -81,15 +88,10 @@ public class ProfileDashboardDialog extends Stage {
         double mb = bytes / (1024.0 * 1024.0);
         String storageStr = (mb > 1024.0) ? String.format("%.2f GB", mb / 1024.0) : String.format("%.1f MB", mb);
 
-        VBox card1 = createStatTile("DATA PROCESSED", storageStr, "#3b82f6");
-        VBox card2 = createStatTile("FILES RECORDED", String.valueOf(files), "#10b981");
-        VBox card3 = createStatTile("MEDIA", "Processed locally", "#8b5cf6");
-        VBox card4 = createStatTile("ACCOUNT", signedIn ? "Signed in" : "Guest", "#10b981");
-
-        statsGrid.add(card1, 0, 0);
-        statsGrid.add(card2, 1, 0);
-        statsGrid.add(card3, 0, 1);
-        statsGrid.add(card4, 1, 1);
+        statsGrid.add(createStatTile("DATA PROCESSED", storageStr), 0, 0);
+        statsGrid.add(createStatTile("FILES RECORDED", String.valueOf(files)), 1, 0);
+        statsGrid.add(createStatTile("MEDIA", "Processed locally"), 0, 1);
+        statsGrid.add(createStatTile("ACCOUNT", signedIn ? "Signed in" : "Guest"), 1, 1);
 
         ColumnConstraints col1 = new ColumnConstraints();
         col1.setPercentWidth(50);
@@ -101,10 +103,10 @@ public class ProfileDashboardDialog extends Stage {
 
         // 3. Host System Summary
         Label sysTitle = new Label("SYSTEM INFORMATION");
-        sysTitle.setStyle("-fx-font-size: 10px; -fx-font-weight: 800; -fx-text-fill: #71717a;");
+        sysTitle.setStyle("-fx-font-size: 10px; -fx-font-weight: 800; -fx-text-fill: -color-fg-muted;");
 
         VBox sysBox = new VBox(4);
-        sysBox.setStyle("-fx-background-color: rgba(113, 113, 122, 0.06); -fx-padding: 8 10 8 10; -fx-background-radius: 6;");
+        sysBox.setStyle("-fx-background-color: -color-bg-default; -fx-padding: 8 10 8 10; -fx-background-radius: 6;");
 
         int cores = Runtime.getRuntime().availableProcessors();
 
@@ -146,14 +148,13 @@ public class ProfileDashboardDialog extends Stage {
                 btnSync.setDisable(true);
                 btnSync.setText("Refreshing...");
                 userService.triggerCloudSync(success -> Platform.runLater(() -> {
-                    btnSync.setText(Boolean.TRUE.equals(success) ? "Account refreshed" : "Refresh failed — retry");
+                    btnSync.setText(Boolean.TRUE.equals(success) ? "Account refreshed" : "Retry account refresh");
                     btnSync.setDisable(false);
                 }));
             });
 
             Button btnSignOut = new Button("Sign Out");
             btnSignOut.getStyleClass().add("btn-danger");
-            btnSignOut.setStyle("-fx-text-fill: #ef4444; -fx-font-weight: 700;");
             btnSignOut.setOnAction(e -> {
                 close();
                 if (onSignOut != null) onSignOut.run();
@@ -162,7 +163,7 @@ public class ProfileDashboardDialog extends Stage {
             btnRow.getChildren().addAll(btnSync, btnSignOut);
         } else {
             Label guestHint = new Label("Sign in to enable account sync.");
-            guestHint.setStyle("-fx-font-size: 10px; -fx-text-fill: #71717a;");
+            guestHint.setStyle("-fx-font-size: 10px; -fx-text-fill: -color-fg-muted;");
             HBox.setHgrow(guestHint, Priority.ALWAYS);
             btnRow.getChildren().add(guestHint);
         }
@@ -184,12 +185,12 @@ public class ProfileDashboardDialog extends Stage {
         setScene(scene);
     }
 
-    private VBox createStatTile(String title, String val, String accentColor) {
+    private VBox createStatTile(String title, String val) {
         VBox tile = new VBox(2);
-        tile.setStyle("-fx-background-color: rgba(113, 113, 122, 0.06); -fx-padding: 8 10 8 10; -fx-background-radius: 6; -fx-border-left-color: " + accentColor + "; -fx-border-left-width: 3px;");
+        tile.setStyle("-fx-background-color: -color-bg-default; -fx-padding: 8 10 8 10; -fx-background-radius: 6;");
 
         Label t = new Label(title);
-        t.setStyle("-fx-font-size: 9px; -fx-font-weight: 800; -fx-text-fill: #71717a;");
+        t.setStyle("-fx-font-size: 9px; -fx-font-weight: 800; -fx-text-fill: -color-fg-muted;");
 
         Label v = new Label(val);
         v.setStyle("-fx-font-size: 13px; -fx-font-weight: 800;");

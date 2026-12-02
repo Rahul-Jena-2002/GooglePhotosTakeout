@@ -1,20 +1,12 @@
-/* --- Light Mode Color Overrides (Premium Apple-style Monochrome) --- */
+/* Light-mode compatibility overrides */
 html.light, html.light body {
-  background-color: #FFFFFF !important;
+  background-color: hsl(var(--background)) !important;
   color: #1d1d1f !important;
-  --background: 0 0% 100%;
   --foreground: 220 14% 12%;
   --card: 0 0% 100%;
   --card-foreground: 220 14% 12%;
   --border: 220 13% 90%;
   --input: 220 13% 90%;
-}
-
-html.light body::before {
-  background: 
-    radial-gradient(ellipse at 50% 35%, rgba(0, 0, 0, 0.02) 0%, rgba(0, 0, 0, 0.005) 45%, transparent 70%),
-    radial-gradient(circle at 15% 50%, rgba(0, 0, 0, 0.01), transparent 25%),
-    radial-gradient(circle at 85% 30%, rgba(0, 0, 0, 0.01), transparent 25%) !important;
 }
 
 /* Light mode container backgrounds */
@@ -207,9 +199,7 @@ html.light tr.hover\:bg-zinc-800\/40:hover {
 
 /* Clean solid cards for light mode */
 html.light .glass-capsule,
-html.light .glass-card,
-html.light .compare-card,
-html.light .review-card {
+html.light .glass-card {
   background-color: #FFFFFF !important;
   background-image: none !important;
   border: 1px solid #D2D2D7 !important;
@@ -219,16 +209,8 @@ html.light .review-card {
 }
 
 html.light .glass-capsule::before,
-html.light .glass-card::before,
-html.light .compare-card::before,
-html.light .review-card::before {
+html.light .glass-card::before {
   display: none !important;
-}
-
-html.light nav {
-  background-color: rgba(255, 255, 255, 0.92) !important;
-  border-color: #D2D2D7 !important;
-  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 1) !important;
 }
 
 html.light nav .text-white\/70 {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { doc, getDoc, onSnapshot } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, where } from "firebase/firestore";
 import { db } from "../firebase";
 
 export interface FeatureItem {
@@ -125,9 +125,6 @@ export const DEFAULT_FEATURES_CONFIG: FeaturesConfig = {
   ]
 };
 
-// Re-export static pricing data from standalone module to avoid duplicating definitions.
-// Astro pages should import directly from '../lib/planPrices' to avoid pulling Firebase into the build graph.
-import type { PlanPrices } from '../lib/planPrices';
 export function useSiteConfig() {
   // Nested region → plan → productId map
   const REGIONS = ['in', 't1', 't2', 't3', 't4', 'eu', 'jp', 'cn'];
@@ -347,10 +344,54 @@ export function useSiteConfig() {
         setFoundingCount(newFounding);
       }
 
-      // 3. pricing_tiers, campaigns, discounts — defaults kept empty as site is 100% free
-      setPricingTiers({});
-      setCampaigns(null);
-      setActiveCampaignDiscounts({});
+      // 3. pricing_tiers, active campaign, and campaign discounts
+      const newPricingTiers: Record<string, any> = {};
+      try {
+        const tiersSnap = await getDocs(collection(db, "pricing_tiers"));
+        tiersSnap.forEach(d => { newPricingTiers[d.id] = d.data(); });
+      } catch (e) {
+        console.warn("Failed to load pricing_tiers:", e);
+      }
+      setPricingTiers(newPricingTiers);
+
+      let newCampaign: any = null;
+      const newCampaignDiscounts: Record<string, { discountType: string; discountValue: number }> = {};
+      try {
+        const campSnap = await getDocs(query(
+          collection(db, "campaigns"),
+          where("isEnabled", "==", true),
+          where("status", "==", "ACTIVE"),
+          limit(1)
+        ));
+        if (!campSnap.empty) {
+          const campDoc = campSnap.docs[0];
+          const campData = campDoc.data();
+          const now = Date.now();
+          const startsAt = campData.startsAt?.toMillis ? campData.startsAt.toMillis() : (campData.startsAt || 0);
+          const endsAt = campData.endsAt?.toMillis ? campData.endsAt.toMillis() : (campData.endsAt || 0);
+          const expType = campData.expirationType || "TIME_ONLY";
+          const timeOk = expType === "PURCHASE_LIMIT_ONLY" || ((!startsAt || now >= startsAt) && (!endsAt || now <= endsAt));
+          const capOk = (expType !== "PURCHASE_LIMIT_ONLY" && expType !== "BOTH")
+            || campData.maxPurchaseLimit == null
+            || (campData.currentPurchaseCount ?? 0) < campData.maxPurchaseLimit;
+          if (timeOk && capOk) {
+            newCampaign = { id: campDoc.id, ...campData };
+            const discSnap = await getDocs(collection(db, "campaigns", campDoc.id, "discounts"));
+            discSnap.forEach(d => {
+              const dd = d.data();
+              const key = dd.planCode || d.id;
+              newCampaignDiscounts[key] = {
+                discountType: dd.discountType || "PERCENTAGE",
+                discountValue: Number(dd.discountValue || 0)
+              };
+            });
+          }
+        }
+      } catch (e) {
+        console.warn("Failed to load active campaign:", e);
+      }
+      setCampaigns(newCampaign);
+      setActiveCampaignDiscounts(newCampaignDiscounts);
 
       // Cache snapshot into sessionStorage
       if (typeof window !== 'undefined') {
@@ -365,9 +406,9 @@ export function useSiteConfig() {
               refundPolicy: newRefund,
               comparisonRows: newComparison,
               foundingCount: newFounding,
-              pricingTiers: {},
-              campaigns: null,
-              activeCampaignDiscounts: {}
+              pricingTiers: newPricingTiers,
+              campaigns: newCampaign,
+              activeCampaignDiscounts: newCampaignDiscounts
             },
             timestamp: Date.now()
           }));

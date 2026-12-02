@@ -1,6 +1,12 @@
 package com.takeoutfix.auth;
 
 import com.github.javakeyring.Keyring;
+import com.github.javakeyring.KeyringStorageType;
+import com.github.javakeyring.PasswordAccessException;
+import com.sun.jna.Platform;
+import com.sun.jna.platform.win32.Crypt32Util;
+import com.sun.jna.platform.win32.WinCrypt;
+import com.sun.jna.platform.win32.WinError;
 import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +23,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
-import java.security.SecureRandom;
 import org.springframework.stereotype.Component;
 
 import java.util.Base64;
@@ -29,7 +34,7 @@ import java.util.Base64;
  * - Public metadata (~/.takeoutfix/session.json): Non-sensitive account descriptors (uid, email, displayName, plan).
  * - Ephemeral ID token & Long-Lived Refresh Token:
  *     * Primary: Native OS Credential Facility via Keyring (Windows Credential Manager, macOS Keychain, Linux Secret Service)
- *     * Fallback: AES-256-GCM vault (.credentials.enc) using a locally derived, predictable key
+ *     * Fallback: Windows DPAPI. On other platforms an unavailable keyring leaves tokens in memory.
  *     * Plaintext tokens are NEVER stored in session.json.
  */
 @Component
@@ -42,7 +47,6 @@ public class CredentialStore {
     }
 
     private static final Logger log = LoggerFactory.getLogger(CredentialStore.class);
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final File configDir;
     private final File sessionMetadataFile;
@@ -52,9 +56,9 @@ public class CredentialStore {
     private static final String KEY_EMAIL = "email";
     private static final String KEY_REFRESH_TOKEN = "refreshToken";
     private static final String KEY_ID_TOKEN = "idToken";
+    private static final String DPAPI_PREFIX = "dpapi-v1:";
 
     private static final int GCM_TAG_LENGTH = 128;
-    private static final int GCM_IV_LENGTH = 12;
     private static final int PBKDF2_ITERATIONS = 65_536;
     private static final int KEY_LENGTH = 256;
 
@@ -90,6 +94,7 @@ public class CredentialStore {
             }
 
             JSONObject meta = new JSONObject(metaContent);
+            if (StorageTier.NONE.name().equals(meta.optString("tokenStorage"))) return null;
             String uid = meta.optString("uid", meta.optString("localId", ""));
             String email = meta.optString(KEY_EMAIL, "");
             if (email.isBlank()) {
@@ -125,7 +130,7 @@ public class CredentialStore {
 
             return new AuthSession(uid, email, displayName, photoUrl, idToken != null ? idToken : "", refreshToken, plan, expiresAt);
         } catch (Exception e) {
-            log.error("[CredentialStore] Failed to load session", e);
+            log.error("[CredentialStore] Failed to load session: {}", e.getClass().getSimpleName());
         }
         return null;
     }
@@ -159,16 +164,16 @@ public class CredentialStore {
             meta.put("tokenStorage", storageTier.name());
 
             writeAtomically(sessionMetadataFile.toPath(), meta.toString(2));
-            if (storageTier == StorageTier.OS_KEYRING) {
+            if (storageTier != StorageTier.ENCRYPTED_VAULT_FALLBACK) {
                 try {
                     Files.deleteIfExists(encryptedCredentialsFile.toPath());
                 } catch (Exception e) {
-                    log.warn("[CredentialStore] Could not remove legacy credential backup: {}", e.getMessage());
+                    log.warn("[CredentialStore] Could not remove legacy credential backup: {}", e.getClass().getSimpleName());
                 }
             }
 
         } catch (Exception e) {
-            log.error("[CredentialStore] Failed to save credentials", e);
+            log.error("[CredentialStore] Failed to save credentials: {}", e.getClass().getSimpleName());
             throw new IllegalStateException("Could not save sign-in information on this device.", e);
         }
     }
@@ -194,18 +199,26 @@ public class CredentialStore {
                 }
             } catch (Exception e) {
                 cleared = false;
-                log.warn("[CredentialStore] Failed reading session metadata during clear(): {}", e.getMessage());
+                log.warn("[CredentialStore] Failed to read session metadata during sign-out: {}", e.getClass().getSimpleName());
             }
         }
 
         // 2. Delete from OS Keyring (Isolated try-catch, explicit logging, non-aborting)
         if (accountEmail != null && !accountEmail.isBlank()) {
             try (Keyring keyring = Keyring.create()) {
-                keyring.deletePassword(SERVICE_NAME, accountEmail);
-                log.info("[CredentialStore] Cleared credentials from OS Keyring for {}", accountEmail);
+                try {
+                    keyring.deletePassword(SERVICE_NAME, accountEmail);
+                } catch (PasswordAccessException error) {
+                    // java-keyring reports CredDelete's Windows error code in the exception message.
+                    if (keyring.getKeyringStorageType() != KeyringStorageType.WINDOWS_CREDENTIAL_STORE
+                            || !("Error code " + WinError.ERROR_NOT_FOUND).equals(error.getMessage())) {
+                        throw error;
+                    }
+                }
+                log.info("[CredentialStore] No credentials remain in the OS keyring for this account.");
             } catch (Exception e) {
                 cleared = false;
-                log.error("[CredentialStore] Failed to remove credentials from OS Keyring for {}: {}", accountEmail, e.getMessage(), e);
+                log.error("[CredentialStore] Failed to remove credentials from the OS keyring: {}", e.getClass().getSimpleName());
             }
         }
 
@@ -215,7 +228,7 @@ public class CredentialStore {
                 Files.deleteIfExists(encryptedCredentialsFile.toPath());
             } catch (Exception e) {
                 cleared = false;
-                log.error("[CredentialStore] Failed to delete encrypted credentials vault file: {}", e.getMessage(), e);
+                log.error("[CredentialStore] Failed to delete encrypted credentials vault file: {}", e.getClass().getSimpleName());
             }
         }
 
@@ -225,7 +238,7 @@ public class CredentialStore {
                 Files.deleteIfExists(sessionMetadataFile.toPath());
             } catch (Exception e) {
                 cleared = false;
-                log.error("[CredentialStore] Failed to delete session.json: {}", e.getMessage(), e);
+                log.error("[CredentialStore] Failed to delete session.json: {}", e.getClass().getSimpleName());
             }
         }
         return cleared;
@@ -242,7 +255,7 @@ public class CredentialStore {
             }
             JSONObject meta = new JSONObject(metaContent);
             String email = meta.optString(KEY_EMAIL, "");
-            if (email.isBlank()) {
+            if (email.isBlank() || StorageTier.NONE.name().equals(meta.optString("tokenStorage"))) {
                 return false;
             }
 
@@ -267,20 +280,14 @@ public class CredentialStore {
                 }
             }
         } catch (Exception e) {
-            log.warn("[CredentialStore] Could not read credential storage metadata: {}", e.getMessage());
+            log.warn("[CredentialStore] Could not read credential storage metadata: {}", e.getClass().getSimpleName());
         }
+        if (StorageTier.NONE.name().equals(declaredTier)) return StorageTier.NONE;
         if (StorageTier.ENCRYPTED_VAULT_FALLBACK.name().equals(declaredTier)) {
             return encryptedCredentialsFile.exists() ? StorageTier.ENCRYPTED_VAULT_FALLBACK : StorageTier.NONE;
         }
-        if (account != null && !account.isBlank() && isKeyringUsable()) {
-            try (Keyring keyring = Keyring.create()) {
-                String secret = keyring.getPassword(SERVICE_NAME, account);
-                if (secret != null && !secret.isBlank()) {
-                    return StorageTier.OS_KEYRING;
-                }
-            } catch (Exception ignored) {
-                markKeyringUnavailable(ignored);
-            }
+        if (account != null && !account.isBlank() && loadFromKeyring(account) != null) {
+            return StorageTier.OS_KEYRING;
         }
         if (!StorageTier.OS_KEYRING.name().equals(declaredTier) && encryptedCredentialsFile.exists()) {
             return StorageTier.ENCRYPTED_VAULT_FALLBACK;
@@ -288,23 +295,13 @@ public class CredentialStore {
         return StorageTier.NONE;
     }
 
-    private static final java.util.concurrent.atomic.AtomicBoolean KEYRING_AVAILABLE = new java.util.concurrent.atomic.AtomicBoolean(true);
     private static final java.util.concurrent.atomic.AtomicBoolean KEYRING_LOGGED = new java.util.concurrent.atomic.AtomicBoolean(false);
 
-    private static boolean isKeyringUsable() {
-        return KEYRING_AVAILABLE.get();
-    }
-
-    private static void markKeyringUnavailable(Throwable t) {
-        KEYRING_AVAILABLE.set(false);
+    private static void logKeyringSaveFailure(Exception error) {
         if (KEYRING_LOGGED.compareAndSet(false, true)) {
-            log.warn("[CredentialStore] OS keyring unavailable ({}); legacy fallback uses a predictable local key.",
-                    t != null ? t.getMessage() : "unsupported");
+            log.warn("[CredentialStore] Could not save to the OS keyring ({}).",
+                    error.getClass().getSimpleName());
         }
-    }
-
-    static void resetKeyringAvailability() {
-        KEYRING_AVAILABLE.set(true);
     }
 
     // ── OS Keyring & Authenticated AES-GCM Storage ───────────────────────────
@@ -320,22 +317,25 @@ public class CredentialStore {
         if (saveToKeyring(account, serialized)) {
             return StorageTier.OS_KEYRING;
         }
-        if (!saveEncryptedBackup(serialized)) throw new IOException("No credential store could save the session.");
+        if (!supportsWindowsBackup()) return StorageTier.NONE;
+        saveWindowsBackup(serialized);
         return StorageTier.ENCRYPTED_VAULT_FALLBACK;
     }
 
+    boolean supportsWindowsBackup() {
+        return Platform.isWindows();
+    }
+
     boolean saveToKeyring(String account, String serialized) {
-        if (isKeyringUsable()) {
-            try (Keyring keyring = Keyring.create()) {
-                keyring.setPassword(SERVICE_NAME, account, serialized);
-                boolean verified = serialized.equals(keyring.getPassword(SERVICE_NAME, account));
-                if (!verified) log.warn("[CredentialStore] OS keyring write could not be verified.");
-                return verified;
-            } catch (Exception t) {
-                markKeyringUnavailable(t);
-            }
+        try (Keyring keyring = Keyring.create()) {
+            keyring.setPassword(SERVICE_NAME, account, serialized);
+            boolean verified = serialized.equals(keyring.getPassword(SERVICE_NAME, account));
+            if (!verified) log.warn("[CredentialStore] OS keyring write could not be verified.");
+            return verified;
+        } catch (Exception error) {
+            logKeyringSaveFailure(error);
+            return false;
         }
-        return false;
     }
 
     private JSONObject loadTokensFromSecureStore(String account, String storageTier) {
@@ -346,15 +346,14 @@ public class CredentialStore {
     }
 
     JSONObject loadFromKeyring(String account) {
-        if (isKeyringUsable()) {
-            try (Keyring keyring = Keyring.create()) {
-                String secret = keyring.getPassword(SERVICE_NAME, account);
-                if (secret != null && !secret.isBlank()) {
-                    return new JSONObject(secret);
-                }
-            } catch (Exception t) {
-                markKeyringUnavailable(t);
+        try (Keyring keyring = Keyring.create()) {
+            String secret = keyring.getPassword(SERVICE_NAME, account);
+            if (secret != null && !secret.isBlank()) {
+                return new JSONObject(secret);
             }
+        } catch (Exception error) {
+            // The backend can report missing entries as errors. Keep the next keyring attempt available.
+            log.debug("[CredentialStore] Could not read from the OS keyring: {}", error.getClass().getSimpleName());
         }
 
         return null;
@@ -378,16 +377,10 @@ public class CredentialStore {
         return null;
     }
 
-    private boolean saveEncryptedBackup(String serialized) {
-        try {
-            String encrypted = encrypt(serialized);
-            writeAtomically(encryptedCredentialsFile.toPath(), encrypted);
-            restrictPosixPermissions();
-            return true;
-        } catch (Exception e) {
-            log.error("[CredentialStore] Failed to write encrypted credential backup", e);
-            return false;
-        }
+    private void saveWindowsBackup(String serialized) throws IOException {
+        byte[] protectedData = Crypt32Util.cryptProtectData(
+                serialized.getBytes(StandardCharsets.UTF_8), WinCrypt.CRYPTPROTECT_UI_FORBIDDEN);
+        writeAtomically(encryptedCredentialsFile.toPath(), DPAPI_PREFIX + Base64.getEncoder().encodeToString(protectedData));
     }
 
     static void writeAtomically(java.nio.file.Path destination, String contents) throws IOException {
@@ -408,34 +401,14 @@ public class CredentialStore {
         }
     }
 
-    private void restrictPosixPermissions() {
-        if (!System.getProperty("os.name", "").toLowerCase().contains("win")) {
-            try {
-                Files.setPosixFilePermissions(encryptedCredentialsFile.toPath(),
-                        java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
-            } catch (Exception ignored) {
-                // Posix permissions unsupported on current filesystem
-            }
-        }
-    }
-
-    // ── AES-256-GCM Encryption with Local OS/User Entropy Key ────────────────
-
-    private String encrypt(String plaintext) throws GeneralSecurityException {
-        byte[] iv = new byte[GCM_IV_LENGTH];
-        SECURE_RANDOM.nextBytes(iv);
-
-        SecretKey key = deriveKey();
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        GCMParameterSpec spec = new GCMParameterSpec(GCM_TAG_LENGTH, iv);
-        cipher.init(Cipher.ENCRYPT_MODE, key, spec);
-
-        byte[] cipherText = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
-        return Base64.getEncoder().encodeToString(iv) + ":" + Base64.getEncoder().encodeToString(cipherText);
-    }
-
     private String decrypt(String ciphertextBundle) {
         try {
+            if (ciphertextBundle.startsWith(DPAPI_PREFIX)) {
+                if (!Platform.isWindows()) return null;
+                byte[] data = Base64.getDecoder().decode(ciphertextBundle.substring(DPAPI_PREFIX.length()));
+                return new String(Crypt32Util.cryptUnprotectData(data, WinCrypt.CRYPTPROTECT_UI_FORBIDDEN),
+                        StandardCharsets.UTF_8);
+            }
             String[] parts = ciphertextBundle.split(":");
             if (parts.length != 2) return null;
 

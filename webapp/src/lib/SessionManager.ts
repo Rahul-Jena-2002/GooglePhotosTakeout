@@ -1,7 +1,10 @@
 import { indexedDbService } from './indexedDbService.ts';
-import { isAllowedMediaFile, sanitizeFilename, findMatchingJsonName, safeParseJson, extractTimestamp, extractCoordinates, MAX_RESTORE_SIDECAR_BYTES } from '../services/restoration/MetadataMatcher.ts';
+import { isAllowedMediaFile, sanitizeFilename } from '../services/restoration/MetadataMatcher.ts';
+import { parseMediaSidecar, MAX_RESTORE_SIDECAR_BYTES } from '../services/restoration/TakeoutSidecar.ts';
 import { findMatchingJsonNameForZip, normalizeZipPath } from '../services/restoration/ZipMetadataMatcher.ts';
 import { isSafeZipPath } from '../services/restoration/zipPathSafety.ts';
+
+const compareScanNames = new Intl.Collator(undefined, { sensitivity: 'base' }).compare;
 
 export interface ActiveSession {
   id: string;
@@ -58,21 +61,16 @@ export class SessionManager {
   }
 
   public async getActiveSession(): Promise<ActiveSession | null> {
-    try {
-      const sessions = await indexedDbService.getAll('sessions') as ActiveSession[];
-      const active = sessions.find(s => 
-        s.status === 'initializing' || 
-        s.status === 'scanning' || 
-        s.status === 'processing' || 
-        s.status === 'paused'
-      );
-      if (active) {
-        this.currentSession = active;
-        return active;
-      }
-    } catch (err) {
-      console.error("Failed to retrieve active session from IndexedDB:", err);
-      throw err;
+    const sessions = await indexedDbService.getAll('sessions') as ActiveSession[];
+    const active = sessions.find(s =>
+      s.status === 'initializing' ||
+      s.status === 'scanning' ||
+      s.status === 'processing' ||
+      s.status === 'paused'
+    );
+    if (active) {
+      this.currentSession = active;
+      return active;
     }
     return null;
   }
@@ -192,8 +190,8 @@ export class SessionManager {
       }
 
       // Canonical sorting for deterministic serial order
-      currentFiles.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-      subDirs.sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }));
+      currentFiles.sort((a, b) => compareScanNames(a.name, b.name));
+      subDirs.sort((a, b) => compareScanNames(a[0], b[0]));
 
       for (const fileHandle of currentFiles) {
         checkCancelled();
@@ -265,13 +263,19 @@ export class SessionManager {
 
     const { ZipReader, BlobReader, TextWriter } = await import('@zip.js/zip.js');
     checkCancelled();
-    const zipReader = new ZipReader(new BlobReader(file));
+    const zipReader = new ZipReader(new BlobReader(file), { checkSignature: true });
     try {
       const entries = await zipReader.getEntries();
       checkCancelled();
+      const scanYieldIntervalMs = 12;
+      let lastYieldAt = performance.now();
+      const yieldScan = () => new Promise<void>(resolve => setTimeout(() => {
+        lastYieldAt = performance.now();
+        resolve();
+      }, 0));
 
       // Canonical sorting of entries for deterministic serial ordering
-      entries.sort((a, b) => a.filename.localeCompare(b.filename, undefined, { sensitivity: 'base' }));
+      entries.sort((a, b) => compareScanNames(a.filename, b.filename));
 
       // Build a lookup: normalized path → entry (for both media and JSON files)
       // Normalize Windows backslashes → forward slashes at ingestion time
@@ -279,6 +283,7 @@ export class SessionManager {
       const dirToFilenames = new Map<string, Set<string>>();
 
       for (const entry of entries) {
+        if (performance.now() - lastYieldAt >= scanYieldIntervalMs) await yieldScan();
         checkCancelled();
         if (entry.directory) continue;
         const normalizedPath = normalizeZipPath(entry.filename).normalize('NFC');
@@ -301,8 +306,9 @@ export class SessionManager {
         set.add(filename);
       }
 
-      // Single-pass: match each media file to its JSON sidecar during scan
+      // Match each media entry against the directory index.
       for (const entry of entries) {
+        if (performance.now() - lastYieldAt >= scanYieldIntervalMs) await yieldScan();
         checkCancelled();
         if (entry.directory) continue;
         const normalizedPath = normalizeZipPath(entry.filename).normalize('NFC');
@@ -330,17 +336,9 @@ export class SessionManager {
             const jsonPath = dirPath ? `${dirPath}/${jsonName}` : jsonName;
             const jsonEntry = allEntryMap.get(jsonPath.normalize('NFC'));
             if (jsonEntry?.getData && jsonEntry.uncompressedSize <= MAX_RESTORE_SIDECAR_BYTES) {
-              const jsonText = await jsonEntry.getData(new TextWriter());
-              const parsed = safeParseJson(jsonText);
-              if (parsed) {
-                epochSec = extractTimestamp(parsed);
-                const coordinates = extractCoordinates(parsed);
-                lat = coordinates?.lat ?? null;
-                lng = coordinates?.lng ?? null;
-                if (typeof parsed.description === 'string') description = parsed.description;
-                if (Array.isArray(parsed.people)) {
-                  people = parsed.people.map((p: any) => typeof p === 'string' ? p : p?.name).filter((name: unknown): name is string => typeof name === 'string' && !!name.trim());
-                }
+              const metadata = parseMediaSidecar(await jsonEntry.getData(new TextWriter()));
+              if (metadata) {
+                ({ epochSec, lat, lng, description, people } = metadata);
               }
             }
           }
@@ -370,8 +368,7 @@ export class SessionManager {
         if (fileCount % batchSize === 0) {
           await flushBatch();
           onProgress(fileCount);
-          // GC yield: give the engine breathing room every batch
-          await new Promise(r => setTimeout(r, 0));
+          await yieldScan();
         }
       }
 
@@ -379,7 +376,7 @@ export class SessionManager {
       onProgress(fileCount);
       return { count: fileCount, totalBytes };
     } finally {
-      await zipReader.close().catch(error => console.warn('Could not close source ZIP after scan:', error));
+      await zipReader.close().catch(() => console.warn('Could not close source ZIP after scan.'));
     }
   }
 

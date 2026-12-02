@@ -12,9 +12,9 @@
     "lint": "eslint .",
     "test:service-worker": "node --test tests/service-worker.test.mjs",
     "test:build-output": "node --test tests/append-spa-rewrite.test.mjs tests/cloudflare-asset-limit.test.mjs tests/deploy-target.test.mjs tests/package-pages-preview.test.mjs tests/pages-forwarder.test.mjs tests/preview-access.test.mjs",
-    "test:security-helpers": "node --experimental-strip-types --test tests/crypto-compatibility.test.mjs tests/desktop-auth.test.mjs tests/escape-html.test.mjs tests/header-signout.test.mjs tests/context-signout.test.mjs tests/headers.test.mjs tests/invite-identity.test.mjs tests/local-server-safety.test.mjs tests/redirect-policy.test.mjs tests/render-avatar.test.mjs tests/safe-external-url.test.mjs tests/safe-redirect.test.mjs tests/upgrade-discount.test.mjs",
-    "test:api-headers": "node --experimental-strip-types --test tests/api-security-headers.test.mjs tests/affiliate-admin.test.mjs tests/affiliate-url.test.mjs tests/gateway-authorization.test.mjs tests/gateway-url.test.mjs tests/recaptcha.test.mjs tests/recaptcha-assessment.test.mjs tests/dodo-discounts.test.mjs tests/statistics-dates.test.mjs tests/browser-nav.test.mjs tests/asset-reload.test.mjs tests/admin-auth.test.mjs",
-    "test:restoration": "node --experimental-strip-types --test tests/exif-date-tags.test.mjs tests/wasm-loading.test.mjs tests/wasm-metadata-roundtrip.test.mjs tests/guest-quota.test.mjs tests/indexed-db-commit.test.mjs tests/output-file.test.mjs tests/pending-usage.test.mjs tests/cross-page-recovery.test.mjs tests/restore-lock.test.mjs tests/session-preservation.test.mjs tests/sidecar-matching.test.mjs tests/video-restoration.test.mjs tests/worker-pool.test.mjs tests/zip-path-safety.test.mjs"
+    "test:security-helpers": "node --experimental-strip-types --test tests/auth-errors.test.mjs tests/browser-error-report.test.mjs tests/crypto-compatibility.test.mjs tests/desktop-auth.test.mjs tests/escape-html.test.mjs tests/header-signout.test.mjs tests/context-signout.test.mjs tests/headers.test.mjs tests/invite-identity.test.mjs tests/local-server-safety.test.mjs tests/redirect-policy.test.mjs tests/render-avatar.test.mjs tests/safe-external-url.test.mjs tests/safe-redirect.test.mjs tests/upgrade-discount.test.mjs",
+    "test:api-headers": "node --experimental-strip-types --test tests/api-security-headers.test.mjs tests/feedback-api.test.mjs tests/affiliate-admin.test.mjs tests/affiliate-url.test.mjs tests/gateway-authorization.test.mjs tests/gateway-url.test.mjs tests/recaptcha.test.mjs tests/recaptcha-assessment.test.mjs tests/dodo-discounts.test.mjs tests/dodo-catalogue-import.test.mjs tests/statistics-dates.test.mjs tests/browser-nav.test.mjs tests/asset-reload.test.mjs tests/admin-auth.test.mjs",
+    "test:restoration": "node --experimental-strip-types --test tests/exif-date-tags.test.mjs tests/wasm-loading.test.mjs tests/wasm-metadata-roundtrip.test.mjs tests/guest-quota.test.mjs tests/indexed-db-commit.test.mjs tests/output-file.test.mjs tests/pending-usage.test.mjs tests/restore-reports.test.mjs tests/timestamp-helpers.test.mjs tests/cross-page-recovery.test.mjs tests/restore-lock.test.mjs tests/session-preservation.test.mjs tests/sidecar-matching.test.mjs tests/video-restoration.test.mjs tests/worker-pool.test.mjs tests/zip-path-safety.test.mjs"
   },
   "dependencies": {
     "@emailjs/browser": "^4.4.1",
@@ -71,11 +71,30 @@
     "wrangler": "^4.99.0"
   },
   "overrides": {
+    "@grpc/grpc-js": "^1.14.5",
     "vite": "^8.3.6",
     "uuid": "^11.1.1",
     "sharp": "^0.35.4",
     "esbuild": "^0.28.1",
-    "@opentelemetry/core": "^2.8.0"
+    "@opentelemetry/core": "^2.8.0",
+    "@vercel/cli-config": {
+      "zod": "^4.6.6"
+    },
+    "@sentry/bundler-plugins": {
+      "glob": "^14.0.3"
+    },
+    "firebase-tools": {
+      "glob": "^14.0.3"
+    },
+    "archiver-utils": {
+      "glob": "^14.0.3"
+    },
+    "exegesis": {
+      "glob": "^14.0.3"
+    },
+    "rimraf": {
+      "glob": "^14.0.3"
+    }
   },
   "allowScripts": {
     "esbuild@0.27.7": true,

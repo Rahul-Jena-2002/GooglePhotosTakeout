@@ -93,7 +93,7 @@ export default function AdminUsers() {
   const [pendingPlans, setPendingPlans] = useState<Record<string, string>>({})
   const [isSaving, setIsSaving] = useState(false)
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(5)
+  const pageSize = 5
 
   const { adminData } = useAuth()
   const role = adminData?.role || "ADMIN"
@@ -513,11 +513,11 @@ export default function AdminUsers() {
       {/* ─── USER DETAILS PANEL (SLIDE-OVER DRAWER) ─── */}
       {selectedUser && (
         <div 
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex justify-end"
+          className="fixed inset-0 bg-black/60 z-50 flex justify-end"
           onClick={() => setSelectedUser(null)}
         >
           <div 
-            className="w-full max-w-md bg-zinc-900 border-l border-zinc-800 h-full p-6 flex flex-col shadow-2xl relative"
+            className="w-full max-w-md bg-zinc-900 border-l border-zinc-800 h-full p-6 flex flex-col shadow-md relative"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-zinc-800 pb-4 mb-6">

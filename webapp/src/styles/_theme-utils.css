@@ -455,12 +455,10 @@ html.light .t-surface-banner-subtle {
 .t-card-modal {
   background-color: #09090b;
   border-color: #27272a;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
 }
 html.light .t-card-modal {
-  background-color: #ffffff;
+  background-color: #f8f8f9;
   border-color: #e5e7eb;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.1);
 }
 
 .t-banner-tint {

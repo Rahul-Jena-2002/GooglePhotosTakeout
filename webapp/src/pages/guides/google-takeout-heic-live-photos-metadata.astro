@@ -1,0 +1,98 @@
+---
+export const prerender = true;
+import Layout from "../../layouts/Layout.astro";
+
+const articleSchema = {
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  headline: "How Google Takeout Exports HEIC, Live Photos, and Motion Photos",
+  description: "Understand how Google Takeout splits Apple Live Photos, Android Motion Photos, and HEIC images into separate files and JSON sidecars, and how to keep pairs matched.",
+  author: { "@type": "Person", name: "Rahul Jena", url: "https://rahuljena.is-a.dev/" },
+  publisher: { "@type": "Organization", name: "TakeoutFix", url: "https://takeoutfix.pages.dev" },
+  datePublished: "2026-12-01",
+  dateModified: "2026-12-01",
+  mainEntityOfPage: "https://takeoutfix.pages.dev/guides/google-takeout-heic-live-photos-metadata"
+};
+---
+
+<Layout
+  title="Google Takeout HEIC, Live Photos & Motion Photos Guide | TakeoutFix"
+  description="Learn why Google Takeout splits Live Photos and HEIC exports into separate files and JSON sidecars, and how to restore dates and GPS without breaking video pairs."
+>
+  <script type="application/ld+json" set:html={JSON.stringify(articleSchema)} />
+
+  <article class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16 mt-12 space-y-10 leading-relaxed text-zinc-700 dark:text-zinc-300">
+    <header class="space-y-4 border-b border-zinc-200 pb-6 dark:border-zinc-800">
+      <a href="/guides" class="underline text-sm">Photo restoration guides</a>
+      <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">How Google Takeout exports HEIC, Live Photos, and Motion Photos</h1>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">
+        By <strong>Rahul Jena</strong> · Updated <time datetime="2026-12-01">December 1, 2026</time>
+      </p>
+      <p>Modern phones rarely store a single flat JPEG. iPhones shoot HEIC stills paired with short MOV clips for Live Photos, while Android devices embed MP4 motion clips inside JPEG containers. When Google Takeout exports those libraries, it often separates the still image, the companion video, and the metadata JSON into distinct files with slightly different naming rules.</p>
+    </header>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">Why Live Photos appear as separate .HEIC and .MP4 files</h2>
+      <p>In Google Photos, a Live Photo or Motion Photo behaves like one item in your timeline. Inside a Google Takeout archive, however, Google exports the still frame and the motion clip separately so standard file managers can open them:</p>
+      <ul class="list-disc pl-6 space-y-2">
+        <li><code>IMG_2041.HEIC</code> — the high-efficiency still image captured by the camera sensor.</li>
+        <li><code>IMG_2041.MP4</code> (or <code>.MOV</code>) — the 2-to-3 second video clip recorded around the shutter press.</li>
+        <li><code>IMG_2041.HEIC.json</code> (or <code>IMG_2041.HEIC.supplemental-metadata.json</code>) — the single metadata sidecar containing <code>photoTakenTime</code>, <code>geoData</code>, and album descriptions.</li>
+      </ul>
+      <p>Notice the subtle trap: Google Takeout frequently generates only <strong>one</strong> JSON sidecar for the still image, while the companion <code>IMG_2041.MP4</code> clip has no standalone <code>IMG_2041.MP4.json</code> file. If a restoration tool only checks exact <code>filename + .json</code> matches, every Live Photo video clip gets left behind with today's download timestamp.</p>
+    </section>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">How TakeoutFix handles shared base filenames and edited copies</h2>
+      <p>When a companion video shares the exact stem (<code>IMG_2041</code>) with a matched still image in the same album or year folder, the capture timestamp and GPS coordinates apply to both files. When Google Photos also exports an edited variant—such as <code>IMG_2041-edited.jpg</code>—Takeout rarely writes a separate JSON file for the edited copy either; it relies on the original <code>IMG_2041.jpg.json</code>.</p>
+      <div class="overflow-x-auto rounded-lg border border-zinc-200 dark:border-zinc-800">
+        <table class="w-full text-left text-sm">
+          <thead class="bg-zinc-100 dark:bg-zinc-900 text-foreground">
+            <tr>
+              <th class="px-4 py-3 font-semibold">Exported file</th>
+              <th class="px-4 py-3 font-semibold">Expected sidecar</th>
+              <th class="px-4 py-3 font-semibold">What to verify</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+            <tr>
+              <td class="px-4 py-3 font-mono text-xs">IMG_2041.HEIC</td>
+              <td class="px-4 py-3 font-mono text-xs">IMG_2041.HEIC.json</td>
+              <td class="px-4 py-3">EXIF DateTimeOriginal and GPSLatitude/GPSLongitude</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-mono text-xs">IMG_2041.MP4</td>
+              <td class="px-4 py-3 font-mono text-xs">IMG_2041.HEIC.json (stem match)</td>
+              <td class="px-4 py-3">QuickTime CreateDate and Keys:CreationDate in UTC</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-mono text-xs">IMG_2041-edited.jpg</td>
+              <td class="px-4 py-3 font-mono text-xs">IMG_2041.jpg.json (base stem)</td>
+              <td class="px-4 py-3">Edited image keeps edits while receiving capture date</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-mono text-xs">IMG_2041(1).jpg</td>
+              <td class="px-4 py-3 font-mono text-xs">IMG_2041.jpg(1).json</td>
+              <td class="px-4 py-3">Numbered suffix sits before <code>.json</code>, not before extension</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">Should you convert HEIC to JPEG before restoring?</h2>
+      <p>No—keep your original <code>.HEIC</code> files intact if your target library (such as Apple Photos, iCloud, Immich, or modern Windows/macOS) supports HEIC. Converting HEIC to JPEG before metadata restoration re-encodes the pixels, increases file size, and strips HDR/depth maps stored in Apple's HEIF container. TakeoutFix writes EXIF and XMP tags into HEIC containers directly without re-encoding image pixels.</p>
+      <p>If you need broad compatibility for older software, export a restored HEIC copy first, verify the dates and GPS coordinates using the <a href="/guides/verify-restored-photo-metadata" class="underline">verification checklist</a>, and only convert copies on demand.</p>
+    </section>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">Checklist before importing Live Photos into Apple Photos</h2>
+      <ol class="list-decimal pl-6 space-y-2">
+        <li>Keep <code>IMG_2041.HEIC</code> and <code>IMG_2041.MOV</code> (or <code>.MP4</code>) in the same folder after restoration.</li>
+        <li>Verify that both files share the same capture timestamp down to the second; Apple Photos uses matching timestamps and asset identifiers to re-pair Live Photos on import.</li>
+        <li>Test a 10-photo batch in a fresh album before importing your entire archive. Read our <a href="/guides/google-takeout-to-apple-photos-immich-synology" class="underline">target photo app import guide</a> for app-specific tips.</li>
+      </ol>
+    </section>
+  </article>
+</Layout>

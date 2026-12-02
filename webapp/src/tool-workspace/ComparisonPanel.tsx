@@ -5,7 +5,7 @@
  * and its Google Photos companion .json metadata sidecar.
  */
 import { useRef } from "react"
-import { Scale, CheckCircle2, XCircle, FileImage, FileJson, ArrowRight } from "lucide-react"
+import { Scale, CheckCircle2, FileImage, FileJson } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 
 interface ComparisonPanelProps {

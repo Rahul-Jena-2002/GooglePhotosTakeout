@@ -3,6 +3,47 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
+test('notification clicks reuse the matching tab and fall back to the restore tool for external destinations', async () => {
+  const origin = 'https://takeoutfix.pages.dev';
+  const listeners = new Map();
+  const navigations = [];
+  const notifications = [];
+  const self = {
+    location: { origin },
+    addEventListener(type, listener) { listeners.set(type, listener); },
+    registration: { showNotification: async (title, options) => notifications.push([title, options.data.url]) },
+    clients: {
+      matchAll: async () => ['/profile', '/support#tickets'].map(path => ({
+        url: origin + path,
+        focus: async () => navigations.push(['focus', origin + path]),
+      })),
+      openWindow: async url => navigations.push(['open', url]),
+    },
+  };
+  const script = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
+  runInNewContext(script, { self, URL });
+
+  async function dispatch(type, fields) {
+    let completion;
+    listeners.get(type)({ ...fields, waitUntil(promise) { completion = promise; } });
+    assert.ok(completion);
+    await completion;
+  }
+
+  await dispatch('push', { data: { json: () => ({ title: 'Support update', url: '/support#tickets' }) } });
+  await dispatch('push', { data: { json: () => { throw new SyntaxError('Unreadable notification'); } } });
+  assert.deepEqual(notifications, [['Support update', `${origin}/support#tickets`], ['TakeoutFix', `${origin}/tool`]]);
+
+  for (const url of ['/support#tickets', `${origin}/guides`, 'https://example.test/help']) {
+    await dispatch('notificationclick', { notification: { close() {}, data: { url } } });
+  }
+  assert.deepEqual(navigations, [
+    ['focus', `${origin}/support#tickets`],
+    ['open', `${origin}/guides`],
+    ['open', `${origin}/tool`],
+  ]);
+});
+
 test('unversioned public assets refresh while Astro assets use their cache', async () => {
   const listeners = new Map();
   const fetched = [];

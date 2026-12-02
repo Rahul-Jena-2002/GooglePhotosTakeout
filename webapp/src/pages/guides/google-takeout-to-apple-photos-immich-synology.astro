@@ -1,0 +1,83 @@
+---
+export const prerender = true;
+import Layout from "../../layouts/Layout.astro";
+
+const articleSchema = {
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  headline: "Importing Restored Google Takeout Libraries into Apple Photos, Immich, and Synology Photos",
+  description: "Compare how Apple Photos, Immich, and Synology Photos read EXIF dates, QuickTime video timestamps, GPS tags, and folder structures after Google Takeout restoration.",
+  author: { "@type": "Person", name: "Rahul Jena", url: "https://rahuljena.is-a.dev/" },
+  publisher: { "@type": "Organization", name: "TakeoutFix", url: "https://takeoutfix.pages.dev" },
+  datePublished: "2026-12-01",
+  dateModified: "2026-12-01",
+  mainEntityOfPage: "https://takeoutfix.pages.dev/guides/google-takeout-to-apple-photos-immich-synology"
+};
+---
+
+<Layout
+  title="Import Google Takeout to Apple Photos, Immich & Synology | TakeoutFix"
+  description="Practical guide to importing restored Google Takeout photos and videos into Apple Photos, Immich, and Synology Photos with accurate timelines and albums."
+>
+  <script type="application/ld+json" set:html={JSON.stringify(articleSchema)} />
+
+  <article class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16 mt-12 space-y-10 leading-relaxed text-zinc-700 dark:text-zinc-300">
+    <header class="space-y-4 border-b border-zinc-200 pb-6 dark:border-zinc-800">
+      <a href="/guides" class="underline text-sm">Photo restoration guides</a>
+      <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">Importing restored Google Takeout libraries into Apple Photos, Immich, and Synology Photos</h1>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">
+        By <strong>Rahul Jena</strong> · Updated <time datetime="2026-12-01">December 1, 2026</time>
+      </p>
+      <p>Restoring EXIF and QuickTime metadata is half the migration. Each destination photo manager reads embedded tags, album folders, and duplicate files differently. Importing without testing a small batch first can scatter screenshots, shift video hours, or flatten your carefully organized albums.</p>
+    </header>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">How each photo platform reads your restored files</h2>
+      <div class="overflow-x-auto rounded-lg border border-zinc-200 dark:border-zinc-800">
+        <table class="w-full text-left text-sm">
+          <thead class="bg-zinc-100 dark:bg-zinc-900 text-foreground">
+            <tr>
+              <th class="px-4 py-3 font-semibold">Platform</th>
+              <th class="px-4 py-3 font-semibold">Primary Date Tag Used</th>
+              <th class="px-4 py-3 font-semibold">Album / Keyword Handling</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+            <tr>
+              <td class="px-4 py-3 font-semibold text-foreground">Apple Photos (macOS / iCloud)</td>
+              <td class="px-4 py-3"><code>EXIF:DateTimeOriginal</code> for photos; <code>Keys:CreationDate</code> (with timezone offset) for MOV/MP4 videos</td>
+              <td class="px-4 py-3">Reads <code>IPTC:Keywords</code> and <code>XMP:Subject</code>; folder hierarchy is ignored unless imported folder-by-folder</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-semibold text-foreground">Immich (Self-hosted)</td>
+              <td class="px-4 py-3"><code>EXIF:DateTimeOriginal</code>, <code>XMP:CreateDate</code>, then <code>QuickTime:CreateDate</code></td>
+              <td class="px-4 py-3">Supports CLI/folder import with <code>--album</code> flags and reads XMP subjects/descriptions</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-semibold text-foreground">Synology Photos</td>
+              <td class="px-4 py-3"><code>EXIF:DateTimeOriginal</code> and file modification time fallback if tags are absent</td>
+              <td class="px-4 py-3">Maps NAS directory structure directly to Folder View; reads <code>IPTC:Keywords</code> as tags</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">1. Apple Photos &amp; iCloud Photos</h2>
+      <p>On macOS, drag-and-dropping an entire root Takeout folder into Photos dumps every year folder and album into one flat Recents stream. Instead, import your <strong>Year-based folders</strong> first (or use TakeoutFix's <code>Year/Month</code> organization option), then import custom named album folders one at a time while checking <strong>Keep Folder Organization</strong> in the macOS Photos import dialog if you want albums recreated automatically.</p>
+      <p>For videos, Apple Photos strongly prefers <code>Keys:CreationDate</code> with an explicit timezone (for example, <code>2021-07-14T18:30:00Z</code>) over legacy <code>QuickTime:CreateDate</code>. TakeoutFix writes both so iOS and macOS timelines match.</p>
+    </section>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">2. Immich</h2>
+      <p>Immich natively understands EXIF, XMP, and QuickTime tags, and its CLI tool (<code>immich upload --recursive --album</code>) can turn each Takeout album folder into an Immich album automatically. Because Google Takeout often includes duplicate copies of a photo—once inside <code>Photos from 2021/</code> and again inside <code>Vacation 2021/</code>—Immich's SHA-1 content deduplication prevents storing duplicate bytes while keeping the album association intact.</p>
+      <p>Before running a 50,000-file upload, run <code>immich upload --dry-run</code> on a 20-file restored sample and confirm the timeline dates and map pins in the Immich web UI.</p>
+    </section>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">3. Synology Photos &amp; NAS Storage</h2>
+      <p>Synology Photos relies heavily on folder layout for its Folder View and on embedded EXIF/XMP for Timeline View. Make sure you also set filesystem timestamps if you copy files over SMB, because un-tagged WhatsApp images or PNG screenshots without EXIF headers fall back to the file's modified date on disk. On Windows and macOS, you can use the <a href="/download" class="underline">TakeoutFix Desktop app</a> or the generated date-sync script to align OS file timestamps alongside EXIF tags.</p>
+    </section>
+  </article>
+</Layout>

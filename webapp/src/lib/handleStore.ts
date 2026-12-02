@@ -92,9 +92,9 @@ export async function saveHandles(
     else         await dbDelete('takeout');
     if (output)  await dbSet('output', output);
     else         await dbDelete('output');
-  } catch (err) {
+  } catch {
     // Non-fatal — user will just need to re-pick folders
-    console.warn('[HandleStore] Failed to persist handles:', err);
+    console.warn('[HandleStore] Failed to persist handles.');
   }
 }
 

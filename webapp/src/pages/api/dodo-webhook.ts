@@ -2,7 +2,9 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import nodeCrypto from 'node:crypto';
 import { env } from 'cloudflare:workers';
+import { getGoogleAuthToken } from '../../lib/api/googleServiceAccount';
 import { DodoPayments } from 'dodopayments';
+import { readTextBody } from '../../lib/api/apiResponse';
 
 // Decrypt sensitive keys stored in Firestore using AES-256-GCM
 function decryptFirestoreValue(val: string, mek: string): string {
@@ -26,79 +28,10 @@ function decryptFirestoreValue(val: string, mek: string): string {
     let decrypted = decipher.update(ciphertext, undefined, "utf8");
     decrypted += decipher.final("utf8");
     return decrypted;
-  } catch (err: any) {
-    console.error("❌ Failed to decrypt Firestore value:", err.message);
+  } catch {
+    console.error('[dodo-webhook] Webhook secret decryption failed.');
     return "";
   }
-}
-
-// Generate Google OAuth2 Token using Service Account Private Key in Cloudflare Workers
-async function getGoogleAuthToken(serviceAccount: any): Promise<string> {
-  const iat = Math.floor(Date.now() / 1000);
-  const exp = iat + 3600;
-  
-  const header = { alg: "RS256", typ: "JWT" };
-  const payload = {
-    iss: serviceAccount.client_email,
-    sub: serviceAccount.client_email,
-    aud: "https://oauth2.googleapis.com/token",
-    scope: "https://www.googleapis.com/auth/datastore",
-    iat,
-    exp
-  };
-
-  const base64UrlEncode = (str: string) =>
-    btoa(str).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-
-  const unsignedToken = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(JSON.stringify(payload))}`;
-
-  // Clean PEM key
-  const pemHeader = "-----BEGIN PRIVATE KEY-----";
-  const pemFooter = "-----END PRIVATE KEY-----";
-  const pemContents = serviceAccount.private_key
-    .replace(/\\n/g, "\n")
-    .replace(pemHeader, "")
-    .replace(pemFooter, "")
-    .replace(/\s/g, "");
-  
-  const binaryKey = atob(pemContents);
-  const keyBuffer = new Uint8Array(binaryKey.length);
-  for (let i = 0; i < binaryKey.length; i++) {
-    keyBuffer[i] = binaryKey.charCodeAt(i);
-  }
-
-  const key = await crypto.subtle.importKey(
-    "pkcs8",
-    keyBuffer,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-
-  const encoder = new TextEncoder();
-  const signature = await crypto.subtle.sign(
-    "RSASSA-PKCS1-v1_5",
-    key,
-    encoder.encode(unsignedToken)
-  );
-
-  const signedToken = `${unsignedToken}.${btoa(String.fromCharCode(...new Uint8Array(signature)))
-    .replace(/=/g, "")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")}`;
-
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${signedToken}`
-  });
-  
-  if (!res.ok) {
-    throw new Error(`Google Auth exchange failed: ${await res.text()}`);
-  }
-
-  const data: any = await res.json();
-  return data.access_token;
 }
 
 function verifyWithDodoSdk(rawBody: string, headers: Record<string, string>, secret: string): boolean {
@@ -106,8 +39,7 @@ function verifyWithDodoSdk(rawBody: string, headers: Record<string, string>, sec
     const client = new DodoPayments({ bearerToken: "dummy_key", webhookKey: secret });
     client.webhooks.unwrap(rawBody, { headers });
     return true;
-  } catch (error) {
-    console.error('Webhook signature verification failed:', error);
+  } catch {
     return false;
   }
 }
@@ -121,19 +53,37 @@ export const POST: APIRoute = async ({ request }) => {
   if (Object.values(webhookHeaders).some(value => !value.trim())) {
     return new Response("Missing webhook signature headers", { status: 401 });
   }
+  const deliveryTimestamp = webhookHeaders['webhook-timestamp'];
+  // Match the installed webhook verifier's five-minute delivery window.
+  if (!/^\d+$/.test(deliveryTimestamp) || Math.abs(Math.floor(Date.now() / 1000) - Number(deliveryTimestamp)) > 300) {
+    return new Response("Invalid webhook timestamp", { status: 401 });
+  }
   try {
-    const rawBody = await request.text();
+    let rawBody: string;
+    try {
+      rawBody = await readTextBody(request);
+    } catch (error) {
+      return error instanceof RangeError
+        ? new Response('Request body too large', { status: 413 })
+        : new Response('Could not read request body', { status: 400 });
+    }
 
     // Retrieve environment variables from Cloudflare context
     let dodoWebhookSecret = (env as any).DODO_WEBHOOK_KEY || import.meta.env.DODO_WEBHOOK_KEY;
+    if (dodoWebhookSecret === "dodo-webhook-secret-placeholder") dodoWebhookSecret = "";
     const serviceAccountStr = (env as any).FIREBASE_SERVICE_ACCOUNT || import.meta.env.FIREBASE_SERVICE_ACCOUNT;
     const encryptionKey = (env as any).ENCRYPTION_KEY || import.meta.env.ENCRYPTION_KEY || "";
     let signatureVerified = false;
-    if (dodoWebhookSecret && dodoWebhookSecret !== "dodo-webhook-secret-placeholder") {
+    if (dodoWebhookSecret) {
       if (!verifyWithDodoSdk(rawBody, webhookHeaders, dodoWebhookSecret)) {
         return new Response("Invalid signature", { status: 401 });
       }
       signatureVerified = true;
+    }
+
+    if (!signatureVerified && !encryptionKey) {
+      console.error('[dodo-webhook] Webhook secret is unconfigured.');
+      return new Response("Webhook secret unconfigured", { status: 500 });
     }
 
     if (!serviceAccountStr) {
@@ -149,47 +99,30 @@ export const POST: APIRoute = async ({ request }) => {
       "Content-Type": "application/json",
       "Authorization": `Bearer ${token}`
     };
-
-    // Fetch global config to determine dodo host and test mode
-    let dodoHost = "live.dodopayments.com";
-    let isTestMode = false;
-    let globalFields: any = null;
-    try {
-      const globalUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/settings/global`;
-      const globalRes = await fetch(globalUrl, { headers });
-      if (globalRes.ok) {
-        const globalData: any = await globalRes.json();
-        globalFields = globalData.fields;
-        dodoHost = globalData.fields?.dodo_host?.stringValue || "live.dodopayments.com";
-        isTestMode = globalData.fields?.dodo_test_mode?.booleanValue === true;
-      }
-    } catch (err: any) {
-      console.warn("Failed to fetch settings/global in webhook:", err.message);
-    }
-    const envMode = isTestMode ? "test" : "live";
+    const fetchFirestore = (url: string, options?: RequestInit) => fetch(url, {
+      ...options, headers, redirect: "manual", signal: AbortSignal.timeout(8000)
+    });
 
     // Backup: If webhook secret is not set in Cloudflare env, fetch and decrypt it from Firestore settings/secure
     if (!dodoWebhookSecret && encryptionKey) {
       try {
-        console.log("DODO_WEBHOOK_KEY not set in env. Attempting backup Firestore secure fetch...");
         const secureUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/settings/secure`;
-        const secureRes = await fetch(secureUrl, { headers });
+        const secureRes = await fetchFirestore(secureUrl);
         if (secureRes.ok) {
           const secureData: any = await secureRes.json();
           const encryptedSecret = secureData.fields?.dodo_webhook_key?.stringValue || "";
           if (encryptedSecret) {
             dodoWebhookSecret = decryptFirestoreValue(encryptedSecret, encryptionKey);
-            console.log("Successfully retrieved and decrypted Dodo Webhook Secret from Firestore!");
           }
         }
-      } catch (err: any) {
-        console.error("Backup webhook secret retrieval failed:", err.message);
+      } catch {
+        console.error('[dodo-webhook] Backup webhook secret could not be loaded.');
       }
     }
 
     // 1. Mandatory Signature Verification (Fail-Closed)
     if (!dodoWebhookSecret || dodoWebhookSecret === "dodo-webhook-secret-placeholder") {
-      console.error("❌ Dodo Webhook Secret is unconfigured. Rejecting unverified webhook event.");
+      console.error('[dodo-webhook] Webhook secret is unconfigured.');
       return new Response("Webhook secret unconfigured", { status: 500 });
     }
 
@@ -197,13 +130,31 @@ export const POST: APIRoute = async ({ request }) => {
       return new Response("Invalid signature", { status: 401 });
     }
 
+    const endpointEnvironment: unknown = env.DODO_WEBHOOK_ENVIRONMENT;
+    const verifiedPaymentEnvironment = signatureVerified && (endpointEnvironment === "live" || endpointEnvironment === "test")
+      ? endpointEnvironment : null;
+
+    // Use the checkout mode only to select the legacy product catalog.
+    let checkoutTestMode = false;
+    let globalFields: any = null;
+    try {
+      const globalUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/settings/global`;
+      const globalRes = await fetchFirestore(globalUrl);
+      if (globalRes.ok) {
+        const globalData: any = await globalRes.json();
+        globalFields = globalData.fields;
+        checkoutTestMode = globalData.fields?.dodo_test_mode?.booleanValue === true;
+      }
+    } catch {
+      console.warn('[dodo-webhook] Payment settings could not be loaded.');
+    }
+    const isTestMode = verifiedPaymentEnvironment ? verifiedPaymentEnvironment === "test" : checkoutTestMode;
+
     const payload = JSON.parse(rawBody);
     const { type, data } = payload;
     if (!type || !data) {
       return new Response("Missing type or data", { status: 400 });
     }
-
-    console.log(`Processing Dodo webhook event on Cloudflare: ${type}`);
 
     if (type === "payment.succeeded" || type === "payment.failed" || type === "payment.cancelled" || type === "payment.processing") {
       const userId = data.metadata?.userId || data.metadata?.userid || data.metadata?.metadata_userId;
@@ -213,6 +164,22 @@ export const POST: APIRoute = async ({ request }) => {
       if (typeof userId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(userId) ||
           !["recovery_pass", "pro", "super"].includes(plan)) {
         return new Response("Invalid payment metadata", { status: 400 });
+      }
+
+      const txId = data.payment_id;
+      if (typeof txId !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(txId)) {
+        return new Response("Invalid payment identifier", { status: 400 });
+      }
+      const documentRoot = `projects/${projectId}/databases/(default)/documents`;
+      const txName = `${documentRoot}/transactions/${txId}`;
+      const txRead = await fetchFirestore(`https://firestore.googleapis.com/v1/${txName}`);
+      if (!txRead.ok && txRead.status !== 404) return new Response("Transaction unavailable", { status: 503 });
+      const previous = txRead.ok ? await txRead.json() : null;
+      if (previous?.fields?.entitlementApplied?.booleanValue === true) {
+        if (previous.fields.uid?.stringValue !== userId || previous.fields.plan?.stringValue !== plan) {
+          return new Response("Conflicting payment record", { status: 409 });
+        }
+        return Response.json({ success: true });
       }
 
       if (type === "payment.succeeded") {
@@ -230,10 +197,9 @@ export const POST: APIRoute = async ({ request }) => {
       }
 
       const timestamp = Date.now();
-      const txId = data.payment_id || `TXN-DODO-${timestamp}`;
       const userEmail = data.customer?.email || "";
-      const amount = data.total_amount || 0;
-      const currency = data.currency || "USD";
+      const amount = Number.isSafeInteger(data.total_amount) && data.total_amount >= 0 ? data.total_amount : null;
+      const currency = typeof data.currency === "string" && /^[A-Z]{3}$/.test(data.currency) ? data.currency : null;
 
       // Map event type to transaction status
       let txStatus = "failed";
@@ -241,45 +207,89 @@ export const POST: APIRoute = async ({ request }) => {
       else if (type === "payment.cancelled") txStatus = "cancelled";
       else if (type === "payment.processing") txStatus = "processing";
 
-      // 1. Create Transaction Document
-      const txUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/transactions?documentId=${encodeURIComponent(txId)}`;
-      const txBody = {
+      const transaction = {
+        name: txName,
         fields: {
           txId: { stringValue: txId },
           uid: { stringValue: userId },
           email: { stringValue: userEmail },
           displayName: { stringValue: userEmail.split("@")[0] || "Dodo Customer" },
           plan: { stringValue: plan },
-          amount: { integerValue: String(amount) },
-          currency: { stringValue: currency },
-          displayAmount: { stringValue: `${currency === "INR" ? "₹" : "$"}${amount}` },
+          amount: amount === null ? { nullValue: null } : { integerValue: String(amount) },
+          currency: currency === null ? { nullValue: null } : { stringValue: currency },
           status: { stringValue: txStatus },
           timestamp: { integerValue: String(timestamp) },
           paymentMethod: { stringValue: "Dodo Payments" },
-          envMode: { stringValue: envMode }
+          verifiedPaymentEnvironment: verifiedPaymentEnvironment ? { stringValue: verifiedPaymentEnvironment } : { nullValue: null },
+          entitlementApplied: { booleanValue: type === "payment.succeeded" }
         }
       };
-      const txRes = await fetch(txUrl, { method: "POST", headers, body: JSON.stringify(txBody) });
-      if (!txRes.ok) console.warn("Failed to create transaction log:", await txRes.text());
+      if (previous && type !== "payment.succeeded") return Response.json({ success: true });
+      if (previous && typeof previous.updateTime !== "string") {
+        return new Response("Transaction version unavailable", { status: 503 });
+      }
+      const paymentWrite = {
+        update: transaction,
+        updateMask: { fieldPaths: Object.keys(transaction.fields) },
+        currentDocument: previous ? { updateTime: previous.updateTime } : { exists: false }
+      };
 
-      // ONLY fulfill plan upgrades if payment succeeded
+      let accountWrite;
       if (type === "payment.succeeded") {
-        // 2. Update User plan, reset quotas
-        const userUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/users/${encodeURIComponent(userId)}?updateMask.fieldPaths=plan&updateMask.fieldPaths=usedBytes&updateMask.fieldPaths=usedFiles&updateMask.fieldPaths=updatedAt`;
-        const userBody = {
-          fields: {
-            plan: { stringValue: plan },
-            usedBytes: { integerValue: "0" },
-            usedFiles: { integerValue: "0" },
-            updatedAt: { integerValue: String(timestamp) }
-          }
+        const userName = `${documentRoot}/users/${userId}`;
+        const fields: Record<string, { stringValue: string } | { integerValue: string } | { nullValue: null }> = {
+          plan: { stringValue: plan },
+          updatedAt: { integerValue: String(timestamp) },
+          expiresAt: { nullValue: null }
         };
-        const userRes = await fetch(userUrl, { method: "PATCH", headers, body: JSON.stringify(userBody) });
-        if (!userRes.ok) {
-          console.error("Failed to update user plan:", await userRes.text());
-          return new Response("Database update failed", { status: 500 });
+        let currentDocument;
+
+        // Always fetch current user to check for plan downgrade and to get updateTime
+        const userRead = await fetchFirestore(`https://firestore.googleapis.com/v1/${userName}`);
+        if (!userRead.ok && userRead.status !== 404) return new Response("Account unavailable", { status: 503 });
+        const user = userRead.ok ? await userRead.json() : null;
+        if (user && typeof user.updateTime !== "string") return new Response("Account version unavailable", { status: 503 });
+        currentDocument = user ? { updateTime: user.updateTime } : { exists: false };
+
+        // Plan downgrade prevention: never overwrite a higher-ranked plan with a lower one
+        const PLAN_RANK: Record<string, number> = { free: 0, recovery_pass: 1, pro: 2, super: 3 };
+        const existingPlan = user?.fields?.plan?.stringValue ?? "free";
+        if ((PLAN_RANK[existingPlan] ?? 0) > (PLAN_RANK[plan] ?? 0)) {
+          // Existing plan outranks incoming plan — record the transaction but skip plan field update
+          console.warn(`[dodo-webhook] Skipping plan downgrade: ${existingPlan} → ${plan} for uid=${userId}`);
+          delete (fields as any).plan;
         }
 
+        if (plan === "recovery_pass") {
+          const configuredHours = globalFields?.recoveryPassHours;
+          const hours = Number(configuredHours?.integerValue ?? configuredHours?.doubleValue);
+          const passHours = Number.isFinite(hours) && hours > 0 ? hours : 24;
+          const previousExpiry = Number(user?.fields?.expiresAt?.integerValue ?? user?.fields?.expiresAt?.doubleValue);
+          const baseTime = Number.isFinite(previousExpiry) ? Math.max(timestamp, previousExpiry) : timestamp;
+          fields.expiresAt = { integerValue: String(Math.round(baseTime + passHours * 60 * 60 * 1000)) };
+        } else {
+          fields.usedBytes = { integerValue: "0" };
+          fields.usedFiles = { integerValue: "0" };
+        }
+        accountWrite = {
+          update: { name: userName, fields },
+          updateMask: { fieldPaths: Object.keys(fields) },
+          currentDocument
+        };
+      }
+
+      const writes = accountWrite ? [paymentWrite, accountWrite] : [paymentWrite];
+      const commit = await fetchFirestore(`https://firestore.googleapis.com/v1/${documentRoot}:commit`, {
+        method: "POST",
+        body: JSON.stringify({ writes })
+      });
+      if (!commit.ok) {
+        console.warn("[dodo-webhook] Payment commit failed:", commit.status);
+        return new Response("Payment could not be recorded. Retry delivery.", { status: 503 });
+      }
+
+      // Record analytics only for a newly applied purchase.
+      if (type === "payment.succeeded") {
         // 3. Find active campaign → increment currentPurchaseCount → auto-expire if cap hit
         let activeCampaignId: string | null = null;
         try {
@@ -312,9 +322,8 @@ export const POST: APIRoute = async ({ request }) => {
             }
           };
 
-          const campRes = await fetch(runQueryUrl, {
+          const campRes = await fetchFirestore(runQueryUrl, {
             method: "POST",
-            headers,
             body: JSON.stringify(campaignQueryBody)
           });
 
@@ -338,21 +347,18 @@ export const POST: APIRoute = async ({ request }) => {
                 updateFields.status = { stringValue: "EXPIRED" };
                 updateFields.isEnabled = { booleanValue: false };
                 updateMask += "&updateMask.fieldPaths=status&updateMask.fieldPaths=isEnabled";
-                console.log(`Campaign ${activeCampaignId} auto-expired at limit ${maxLimit}`);
               }
               
               const updateUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/campaigns/${activeCampaignId}?${updateMask}`;
-              const updateRes = await fetch(updateUrl, {
+              const updateRes = await fetchFirestore(updateUrl, {
                 method: "PATCH",
-                headers,
                 body: JSON.stringify({ fields: updateFields })
               });
-              if (!updateRes.ok) console.warn("Failed to update campaign purchase count:", await updateRes.text());
-              else console.log(`Campaign ${activeCampaignId} purchase count incremented to ${currentCount}.`);
+              if (!updateRes.ok) console.warn('[dodo-webhook] Campaign counter update failed:', updateRes.status);
             }
           }
-        } catch (campErr: any) {
-          console.error("Campaign update error in webhook:", campErr.message);
+        } catch {
+          console.error('[dodo-webhook] Campaign update could not be completed.');
         }
 
         // 4. Find matching coupon → increment usedCount
@@ -376,9 +382,8 @@ export const POST: APIRoute = async ({ request }) => {
               }
             };
             
-            const coupRes = await fetch(runQueryUrl, {
+            const coupRes = await fetchFirestore(runQueryUrl, {
               method: "POST",
-              headers,
               body: JSON.stringify(couponQueryBody)
             });
             
@@ -400,17 +405,15 @@ export const POST: APIRoute = async ({ request }) => {
                   }
                 };
                 
-                const updateRes = await fetch(updateUrl, {
+                const updateRes = await fetchFirestore(updateUrl, {
                   method: "PATCH",
-                  headers,
                   body: JSON.stringify(updateBody)
                 });
-                if (!updateRes.ok) console.warn("Failed to update coupon usage:", await updateRes.text());
-                else console.log(`Coupon ${discountCode} usedCount incremented to ${currentUsed}.`);
+                if (!updateRes.ok) console.warn('[dodo-webhook] Coupon counter update failed:', updateRes.status);
               }
             }
-          } catch (coupErr: any) {
-            console.error("Coupon update error in webhook:", coupErr.message);
+          } catch {
+            console.error('[dodo-webhook] Coupon update could not be completed.');
           }
         }
 
@@ -426,8 +429,8 @@ export const POST: APIRoute = async ({ request }) => {
             userId: { stringValue: userId },
             plan: { stringValue: plan },
             regionCode: { stringValue: regionCode },
-            amount: { integerValue: String(amount) },
-            currency: { stringValue: currency },
+            amount: amount === null ? { nullValue: null } : { integerValue: String(amount) },
+            currency: currency === null ? { nullValue: null } : { stringValue: currency },
             purchasedAt: { integerValue: String(timestamp) },
             dodoPaymentId: { stringValue: txId }
           }
@@ -446,17 +449,17 @@ export const POST: APIRoute = async ({ request }) => {
           }
         };
 
-        const [logRes, activityRes] = await Promise.all([
-          fetch(logUrl, { method: "POST", headers, body: JSON.stringify(logBody) }),
-          fetch(activityUrl, { method: "POST", headers, body: JSON.stringify(activityBody) })
+        const [logRes, activityRes] = await Promise.allSettled([
+          fetchFirestore(logUrl, { method: "POST", body: JSON.stringify(logBody) }),
+          fetchFirestore(activityUrl, { method: "POST", body: JSON.stringify(activityBody) })
         ]);
 
-        if (!logRes.ok) console.warn("Failed to write purchase log:", await logRes.text());
-        if (!activityRes.ok) console.warn("Failed to write admin activity log:", await activityRes.text());
-
-        console.log(`Successfully completed payment webhook upgrade on Cloudflare for user ${userId} to plan ${plan}`);
-      } else {
-        console.log(`Logged non-success payment transaction status: ${txStatus} for user ${userId}`);
+        if (logRes.status === "rejected" || !logRes.value.ok) {
+          console.warn('[dodo-webhook] Purchase log write failed.');
+        }
+        if (activityRes.status === "rejected" || !activityRes.value.ok) {
+          console.warn('[dodo-webhook] Admin activity write failed.');
+        }
       }
     }
 
@@ -465,8 +468,8 @@ export const POST: APIRoute = async ({ request }) => {
       headers: { "Content-Type": "application/json" }
     });
 
-  } catch (err: any) {
-    console.error("Webhook processing error in Astro endpoint:", err);
+  } catch {
+    console.error('[dodo-webhook] Event processing could not be completed.');
     return new Response(JSON.stringify({ error: 'Webhook processing failed.' }), {
       status: 500,
       headers: { "Content-Type": "application/json" }

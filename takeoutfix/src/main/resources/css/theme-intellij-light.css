@@ -9,7 +9,7 @@
     -color-fg-muted: #6C707E;
     -color-fg-subtle: #6C707E;
     -color-bg-default: #F7F8FA;
-    -color-bg-subtle: #FFFFFF;
+    -color-bg-subtle: #FCFCFD;
     -color-border-default: #D1D4DA;
     -color-border-muted: #D1D4DA;
     -color-success-fg: #2E7D32;
@@ -126,7 +126,7 @@
 }
 
 .nav-button:hover {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-text-fill: #1F2328;
 }
 
@@ -150,7 +150,7 @@
     -fx-background-color: #6C707E;
 }
 .btn-primary .app-icon {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
 }
 .btn-secondary .app-icon {
     -fx-background-color: #1F2328;
@@ -176,7 +176,7 @@
 
 /* Trust Badge */
 .trust-badge {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 4;
     -fx-background-radius: 4;
@@ -210,20 +210,19 @@
     -fx-text-fill: #6C707E;
 }
 
-/* Surface Cards (12px radius, soft shadow) */
+/* Surface cards */
 .glass-card, .panel-card, .sub-card {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-background-radius: 12;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 12;
     -fx-border-width: 1;
     -fx-padding: 12 14 12 14;
-    -fx-effect: dropshadow(three-pass-box, rgba(0, 0, 0, 0.06), 16, 0, 0, 4);
 }
 
 /* Inner Well / Input Container */
 .inner-container {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-background-radius: 8;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 8;
@@ -233,14 +232,13 @@
 
 /* KPI Metric Cards — High-Contrast IntelliJ Readability */
 .kpi-card {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-background-radius: 12;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 12;
     -fx-border-width: 1;
     -fx-padding: 12 16 12 16;
     -fx-pref-height: 88px;
-    -fx-effect: dropshadow(three-pass-box, rgba(0, 0, 0, 0.06), 16, 0, 0, 4);
 }
 
 .kpi-card:hover {
@@ -437,7 +435,7 @@
 
 .btn-primary .app-icon,
 .toggle-button:selected .app-icon {
-    -fx-background-color: #FFFFFF !important;
+    -fx-background-color: -color-bg-subtle !important;
 }
 
 .btn-primary:hover {
@@ -528,7 +526,7 @@
 
 /* Form Controls (IntelliJ IDEA Standards: 30px Height, 4px Radius, 1px Border) */
 .text-field {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 4;
     -fx-background-radius: 4;
@@ -545,7 +543,7 @@
 }
 
 .text-area {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 4;
     -fx-background-radius: 4;
@@ -557,7 +555,7 @@
 }
 
 .text-area .content {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-background-radius: 4;
 }
 
@@ -567,7 +565,7 @@
 }
 
 .combo-box {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 4;
     -fx-background-radius: 4;
@@ -585,7 +583,7 @@
 }
 
 .combo-box-popup .list-view {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 4;
     -fx-background-radius: 4;
@@ -609,7 +607,7 @@
 }
 
 .check-box .box {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 3;
     -fx-background-radius: 3;
@@ -631,7 +629,7 @@
 }
 
 .check-box:selected .mark {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
 }
 
 /* Radio Button */
@@ -640,7 +638,7 @@
 }
 
 .radio-button .radio {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 10;
     -fx-background-radius: 10;
@@ -662,7 +660,7 @@
 
 /* Table View — High Legibility Enterprise Standard */
 .table-view {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-background-radius: 6;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 6;
@@ -688,7 +686,7 @@
 }
 
 .table-row-cell {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-width: 0 0 1 0;
 }
@@ -787,7 +785,7 @@
 
 /* Custom Tree View */
 .tree-view {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 6;
     -fx-background-radius: 6;
@@ -811,7 +809,7 @@
 
 /* List View */
 .list-view {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 6;
     -fx-background-radius: 6;
@@ -859,7 +857,7 @@
 
 /* Modern Minimalist Dashboard Styles */
 .dash-tool-card {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-background-radius: 6;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 6;
@@ -891,7 +889,7 @@
 }
 
 .activity-row {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 4;
     -fx-background-radius: 4;
@@ -920,7 +918,7 @@
     -fx-background-color: transparent;
 }
 .date-picker > .text-field {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-text-fill: #1F2328;
     -fx-border-color: #D1D4DA;
     -fx-border-radius: 4;
@@ -932,7 +930,7 @@
     -fx-border-width: 2;
 }
 .date-picker > .arrow-button {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-background-radius: 0 4 4 0;
     -fx-cursor: hand;
     -fx-padding: 0 8 0 8;
@@ -944,22 +942,22 @@
     -fx-background-color: #3574F0;
 }
 .date-picker-popup {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-border-color: #D1D4DA;
     -fx-border-width: 1;
     -fx-border-radius: 6;
     -fx-background-radius: 6;
-    -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.1), 10, 0, 0, 4);
+    -fx-effect: dropshadow(three-pass-box, rgba(0, 0, 0, 0.1), 6, 0, 0, 2);
 }
 .date-picker-popup .month-year-pane {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-padding: 6;
 }
 .date-picker-popup .spinner .button {
     -fx-background-color: #F7F8FA;
 }
 .date-picker-popup .day-cell {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-text-fill: #1F2328;
 }
 .date-picker-popup .day-cell:hover {
@@ -970,25 +968,8 @@
     -fx-text-fill: #FFFFFF;
 }
 
-/* Modern Telemetry Chips */
-.telemetry-chip {
-    -fx-background-color: #F7F8FA;
-    -fx-border-color: #D1D4DA;
-    -fx-border-radius: 4;
-    -fx-background-radius: 4;
-    -fx-border-width: 1;
-    -fx-padding: 4 8 4 8;
-}
-.telemetry-chip-label {
-    -fx-font-size: 11px;
-    -fx-font-weight: bold;
-    -fx-text-fill: #6C707E;
-}
-.telemetry-chip-value {
-    -fx-font-family: 'Cascadia Code', 'JetBrains Mono', 'Consolas', monospace;
-    -fx-font-size: 12px;
-    -fx-font-weight: bold;
-    -fx-text-fill: #1F2328;
+.restore-telemetry .kpi-value {
+    -fx-font-size: 14px;
 }
 
 /* Preset Action Buttons */
@@ -1006,7 +987,7 @@
     -fx-cursor: hand;
 }
 .option-preset-btn:hover {
-    -fx-background-color: #FFFFFF;
+    -fx-background-color: -color-bg-subtle;
     -fx-text-fill: #1F2328;
     -fx-border-color: #3574F0;
 }

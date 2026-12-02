@@ -59,7 +59,7 @@ export default {
         sm: "0.25rem",
       },
       fontFamily: {
-        sans: ["Inter", "sans-serif"],
+        sans: ["system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
       },
       keyframes: {
         "accordion-down": {

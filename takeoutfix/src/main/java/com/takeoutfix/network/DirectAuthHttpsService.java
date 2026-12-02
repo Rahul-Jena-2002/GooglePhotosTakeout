@@ -1,5 +1,6 @@
 package com.takeoutfix.network;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.net.URI;
@@ -18,6 +19,7 @@ import java.util.Map;
  * without requiring a browser redirect loop.
  */
 public class DirectAuthHttpsService {
+    public static final String PASSWORD_RESET_MESSAGE = "If an account exists for that email, you’ll receive a password reset link.";
 
     private static String getFirebaseApiKey() {
         return com.takeoutfix.auth.FirebaseConfig.getApiKey();
@@ -45,8 +47,51 @@ public class DirectAuthHttpsService {
 
     private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
-            .followRedirects(HttpClient.Redirect.NORMAL)
+            .followRedirects(HttpClient.Redirect.NEVER)
             .build();
+
+    private static JSONObject readAuthResponse(int status, String body) {
+        if (status >= 300 && status < 400) {
+            throw new IllegalArgumentException("Firebase authentication received an unexpected redirect (HTTP " + status + ")");
+        }
+        try {
+            return new JSONObject(body);
+        } catch (JSONException malformed) {
+            throw new IllegalArgumentException("The authentication service returned an unreadable response.");
+        }
+    }
+
+    private static String errorCode(JSONObject response) {
+        JSONObject error = response.optJSONObject("error");
+        if (error == null) return "";
+        String message = error.optString("message", "");
+        int separator = message.indexOf(':');
+        return (separator < 0 ? message : message.substring(0, separator)).trim();
+    }
+
+    static JSONObject readPasswordSession(int status, String body, boolean signup) {
+        JSONObject response = readAuthResponse(status, body);
+        if (status != 200) {
+            String message = switch (errorCode(response)) {
+                case "EMAIL_NOT_FOUND", "INVALID_LOGIN_CREDENTIALS", "INVALID_PASSWORD", "USER_DISABLED" ->
+                        "Invalid email or password. Please try again.";
+                case "TOO_MANY_ATTEMPTS_TRY_LATER" -> "Too many attempts. Wait a few minutes and try again.";
+                case "EMAIL_EXISTS" -> "Try signing in or requesting a password reset.";
+                case "WEAK_PASSWORD" -> "Choose a stronger password and try again.";
+                default -> signup ? "Could not create an account." : "Could not sign in.";
+            };
+            throw new IllegalArgumentException(message);
+        }
+        if (!response.isNull("mfaPendingCredential")) {
+            throw new IllegalArgumentException("This account requires a second factor. Choose Sign in on the website.");
+        }
+        for (String field : new String[]{"localId", "idToken", "refreshToken"}) {
+            if (!(response.opt(field) instanceof String value) || value.isBlank()) {
+                throw new IllegalArgumentException("The authentication service did not return a complete session.");
+            }
+        }
+        return response;
+    }
 
     /**
      * Authenticates with Email and Password directly via Firebase IdentityToolkit REST HTTPS API.
@@ -70,26 +115,7 @@ public class DirectAuthHttpsService {
                 .build();
 
         HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
-        JSONObject res = new JSONObject(response.body());
-
-        if (response.statusCode() != 200) {
-            String errorMsg = "Authentication failed.";
-            if (res.has("error") && res.getJSONObject("error").has("message")) {
-                String code = res.getJSONObject("error").getString("message");
-                if (code.contains("EMAIL_NOT_FOUND") || code.contains("INVALID_LOGIN_CREDENTIALS")) {
-                    errorMsg = "No account found or invalid credentials.";
-                } else if (code.contains("INVALID_PASSWORD")) {
-                    errorMsg = "Incorrect password. Please try again.";
-                } else if (code.contains("USER_DISABLED")) {
-                    errorMsg = "This user account has been disabled.";
-                } else if (code.contains("TOO_MANY_ATTEMPTS_TRY_LATER")) {
-                    errorMsg = "Too many failed attempts. Please try again later.";
-                } else {
-                    errorMsg = code;
-                }
-            }
-            throw new IllegalArgumentException(errorMsg);
-        }
+        JSONObject res = readPasswordSession(response.statusCode(), response.body(), false);
 
         Map<String, Object> profile = new HashMap<>();
         String idToken = res.optString("idToken", "");
@@ -150,20 +176,7 @@ public class DirectAuthHttpsService {
                 .build();
 
         HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
-        JSONObject res = new JSONObject(response.body());
-
-        if (response.statusCode() != 200) {
-            String errorMsg = "Sign up failed.";
-            if (res.has("error") && res.getJSONObject("error").has("message")) {
-                String code = res.getJSONObject("error").getString("message");
-                if (code.contains("EMAIL_EXISTS")) {
-                    errorMsg = "An account with this email already exists.";
-                } else {
-                    errorMsg = code;
-                }
-            }
-            throw new IllegalArgumentException(errorMsg);
-        }
+        JSONObject res = readPasswordSession(response.statusCode(), response.body(), true);
 
         Map<String, Object> profile = new HashMap<>();
         String idToken = res.optString("idToken", "");
@@ -204,12 +217,11 @@ public class DirectAuthHttpsService {
 
         HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) {
-            JSONObject res = new JSONObject(response.body());
-            String errorMsg = "Failed to send password reset email.";
-            if (res.has("error") && res.getJSONObject("error").has("message")) {
-                errorMsg = res.getJSONObject("error").getString("message");
-            }
-            throw new IllegalArgumentException(errorMsg);
+            String code = errorCode(readAuthResponse(response.statusCode(), response.body()));
+            if ("EMAIL_NOT_FOUND".equals(code)) return;
+            throw new IllegalArgumentException("TOO_MANY_ATTEMPTS_TRY_LATER".equals(code)
+                    ? "Too many attempts. Wait a few minutes and try again."
+                    : "Could not request a password reset. Please try again.");
         }
     }
 
@@ -266,12 +278,12 @@ public class DirectAuthHttpsService {
         HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
 
         if (response.statusCode() == 200) {
-            JSONObject res = new JSONObject(response.body());
-            if (res.has("users")) {
-                JSONObject u = res.getJSONArray("users").getJSONObject(0);
+            var users = readAuthResponse(response.statusCode(), response.body()).optJSONArray("users");
+            JSONObject u = users == null ? null : users.optJSONObject(0);
+            if (u != null && u.opt("localId") instanceof String uid && !uid.isBlank()) {
                 Map<String, Object> map = new HashMap<>();
-                map.put("uid", u.optString("localId", ""));
-                map.put("googleId", u.optString("localId", ""));
+                map.put("uid", uid);
+                map.put("googleId", uid);
                 map.put("email", u.optString("email", ""));
                 map.put("displayName", u.optString("displayName", u.optString("email", "User")));
                 map.put("name", u.optString("displayName", u.optString("email", "User")));
@@ -281,7 +293,7 @@ public class DirectAuthHttpsService {
             }
         }
 
-        throw new IllegalStateException("HTTPS Token verification failed: " + response.body());
+        throw new IllegalStateException("Firebase could not verify this sign-in token.");
     }
 
     /**

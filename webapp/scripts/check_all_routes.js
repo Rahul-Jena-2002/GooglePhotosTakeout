@@ -130,6 +130,11 @@ let match;
 while ((match = locRegex.exec(sitemapContent)) !== null) {
   urls.push(match[1]);
 }
+if (!urls.length || new Set(urls).size !== urls.length) {
+  console.error('The sitemap must contain at least one URL and have no duplicates.');
+  process.exit(1);
+}
+const sitemapCount = urls.length;
 console.log(`Found ${urls.length} URLs in sitemap.`);
 
 // Map URLs to local base
@@ -156,6 +161,10 @@ const adminPaths = [
   '/admin/plan-thresholds',
   '/admin/tier-features',
   '/admin/payments',
+  '/admin/catalog',
+  '/admin/products',
+  '/admin/product-catalogue',
+  '/admin/monetization',
   '/admin/dev'
 ];
 
@@ -169,7 +178,7 @@ console.log(`Added ${adminPaths.length} admin paths to audit. Total URLs to chec
 const failures = [];
 
 // Helper to check response and validate HTML structure
-async function pingUrl(localUrl, originalUrl) {
+async function pingUrl(localUrl, canonicalUrl) {
   try {
     const response = await fetch(localUrl, { redirect: 'manual' });
     
@@ -234,6 +243,34 @@ async function pingUrl(localUrl, originalUrl) {
       };
     }
 
+    const head = cleanedBody.slice(idxHeadOpen, idxHeadClose);
+    const readAttribute = (tag, name) => {
+      const attribute = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'));
+      return attribute?.[1] ?? attribute?.[2] ?? attribute?.[3] ?? '';
+    };
+    const metaTags = [...head.matchAll(/<meta\b[^>]*>/gi)];
+    const blocksIndexing = directive => /(?:^|[\s,:])(?:noindex|none)(?=$|[\s,])/i.test(directive);
+
+    if (canonicalUrl) {
+      const canonicals = [...head.matchAll(/<link\b[^>]*>/gi)]
+        .filter(([tag]) => readAttribute(tag, 'rel').toLowerCase() === 'canonical')
+        .map(([tag]) => readAttribute(tag, 'href'));
+      if (canonicals.length !== 1 || canonicals[0] !== canonicalUrl) {
+        return { success: false, reason: `Expected exactly one canonical link to ${canonicalUrl}` };
+      }
+
+      const robotDirectives = metaTags
+        .filter(([tag]) => ['robots', 'googlebot', 'bingbot'].includes(readAttribute(tag, 'name').toLowerCase()))
+        .map(([tag]) => readAttribute(tag, 'content'));
+      robotDirectives.push(response.headers.get('x-robots-tag') ?? '');
+      if (robotDirectives.some(blocksIndexing)) {
+        return { success: false, reason: 'Sitemap page has a noindex directive' };
+      }
+    } else if (!metaTags.some(([tag]) => readAttribute(tag, 'name').toLowerCase() === 'robots'
+      && blocksIndexing(readAttribute(tag, 'content')))) {
+      return { success: false, reason: 'Admin page is missing its noindex robots meta tag' };
+    }
+
     return { success: true };
   } catch (err) {
     return { success: false, reason: `Fetch error: ${err.message || err}` };
@@ -265,7 +302,7 @@ async function runWithConcurrency(tasks, limit) {
 const tasks = localUrls.map((localUrl, index) => {
   const originalUrl = urls[index];
   return async () => {
-    const result = await pingUrl(localUrl, originalUrl);
+    const result = await pingUrl(localUrl, index < sitemapCount ? originalUrl : undefined);
     if (!result.success) {
       console.error(`❌ FAILED: ${localUrl} - ${result.reason}`);
       failures.push({ url: localUrl, originalUrl, reason: result.reason });
@@ -302,7 +339,7 @@ try {
   const res = await fetch(`${baseUrl}/restore-data.html`, { redirect: 'manual' });
   if (res.status === 301) {
     const location = res.headers.get('location');
-    if (location && (location === '/restore-data' || location.endsWith('/restore-data'))) {
+    if (location && new URL(location, baseUrl).href === `${baseUrl}/restore-data`) {
       console.log('✅ /restore-data.html redirects (301) to /restore-data');
     } else {
       console.error(`❌ /restore-data.html redirected to wrong location: ${location}`);

@@ -37,8 +37,8 @@ export function ensureRecaptchaLoaded(): Promise<boolean> {
     s.async = true;
     s.defer = true;
     s.onload = () => { pendingLoad = null; resolve(true); };
-    s.onerror = (err) => {
-      console.warn("[reCAPTCHA Enterprise] Failed to load script:", err);
+    s.onerror = () => {
+      console.warn("[reCAPTCHA Enterprise] Failed to load script.");
       s.remove();
       pendingLoad = null;
       resolve(false);
@@ -65,8 +65,8 @@ export async function executeRecaptcha(action: string = "submit"): Promise<strin
           try {
             const token = await window.grecaptcha!.enterprise!.execute(RECAPTCHA_SITE_KEY, { action });
             resolve(token);
-          } catch (err) {
-            console.warn("[reCAPTCHA Enterprise] Execute error:", err);
+          } catch {
+            console.warn("[reCAPTCHA Enterprise] Could not create an assessment token.");
             resolve(null);
           }
         });
@@ -82,8 +82,8 @@ export async function executeRecaptcha(action: string = "submit"): Promise<strin
             try {
               const token = await window.grecaptcha!.enterprise!.execute(RECAPTCHA_SITE_KEY, { action });
               resolve(token);
-            } catch (err) {
-              console.warn("[reCAPTCHA Enterprise] Execute error:", err);
+            } catch {
+              console.warn("[reCAPTCHA Enterprise] Could not create an assessment token.");
               resolve(null);
             }
           });
@@ -94,15 +94,14 @@ export async function executeRecaptcha(action: string = "submit"): Promise<strin
 
     console.info("[reCAPTCHA Enterprise] Script not detected, continuing smoothly.");
     return null;
-  } catch (err) {
-    console.warn("[reCAPTCHA Enterprise] General error:", err);
+  } catch {
+    console.warn("[reCAPTCHA Enterprise] Could not initialize the assessment.");
     return null;
   }
 }
 
 /**
- * Executes reCAPTCHA on the client and submits the token to the backend assessment API.
- * This satisfies Google Cloud reCAPTCHA Enterprise requirement for backend token verification.
+ * Submits a client token to the assessment API.
  */
 export async function executeAndVerifyRecaptcha(action: string = "submit"): Promise<{ success: boolean; score?: number; token?: string | null }> {
   const token = await executeRecaptcha(action);
@@ -122,8 +121,8 @@ export async function executeAndVerifyRecaptcha(action: string = "submit"): Prom
       score: data.score,
       token
     };
-  } catch (err) {
-    console.warn("[reCAPTCHA Enterprise] Backend assessment request failed:", err);
+  } catch {
+    console.warn("[reCAPTCHA Enterprise] Backend assessment request failed.");
     return { success: false, token };
   }
 }

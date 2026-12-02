@@ -1,84 +1,81 @@
 ---
 export const prerender = true;
 import Layout from "../layouts/Layout.astro";
-import Icon from "../components/ui/Icon.astro";
 ---
 
 <Layout title="TakeoutFix | Privacy Policy" description="Learn what account and operational data TakeoutFix handles, how Google sign-in works, and how to delete your account.">
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 mt-12 font-sans">
-    
-    <!-- Hero Header -->
-    <div class="text-center mb-16 relative">
-      <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 text-xs font-semibold uppercase tracking-wider mb-6 font-mono">
-        <Icon name="shield" class="w-4 h-4 text-zinc-900 dark:text-zinc-100" />
-        Data Privacy &amp; Security
-      </div>
-      <h1 class="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-zinc-900 dark:text-white mb-4">Privacy Policy</h1>
-      <p class="text-lg md:text-xl text-zinc-600 dark:text-zinc-400 max-w-2xl mx-auto">The browser restore tool processes selected media on your device.</p>
-      <p class="text-xs text-zinc-500 mt-2">Last updated: October 14, 2026</p>
-      <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-3 max-w-xl mx-auto leading-relaxed">
+  <div class="mx-auto w-full max-w-6xl px-4 pb-16 pt-12 sm:px-6 lg:px-8">
+    <header class="mb-8 border-b border-zinc-200 pb-6 dark:border-zinc-800">
+      <h1 class="text-3xl font-bold tracking-tight text-zinc-900 sm:text-4xl dark:text-zinc-100">Privacy Policy</h1>
+      <p class="mt-3 text-zinc-600 dark:text-zinc-400">The browser restore tool processes selected media on your device.</p>
+      <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-400">Last updated <time datetime="2026-10-14">October 14, 2026</time></p>
+      <p class="mt-3 max-w-prose text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
         TakeoutFix is an independent software utility. Google Takeout™ and Google Photos™ are trademarks of Google LLC.
         TakeoutFix is not affiliated with, endorsed by, or sponsored by Google LLC.
       </p>
-    </div>
+    </header>
 
-    <!-- 2-Column Responsive Layout (Main Content + Sticky Sidebar) -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-10">
-      
-      <!-- Main Content (lg:col-span-8) -->
-      <div class="lg:col-span-8 space-y-12 leading-relaxed">
-        
-        <section id="guarantee" class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 relative overflow-hidden shadow-sm">
-          <div class="absolute top-0 left-0 w-1.5 h-full bg-zinc-900 dark:bg-white"></div>
-          <h2 class="text-2xl font-bold text-zinc-900 dark:text-white mb-3">How the browser tool handles your media</h2>
+    <div class="grid min-w-0 gap-8 lg:grid-cols-[15rem_minmax(0,1fr)]">
+      <nav aria-label="On this page" class="self-start border-b border-zinc-200 pb-5 dark:border-zinc-800 lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto lg:border-b-0 lg:border-r lg:pr-4">
+        <p class="mb-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100">On this page</p>
+        <ul class="space-y-1 text-sm text-zinc-600 dark:text-zinc-400">
+          <li><a href="#guarantee" class="block rounded px-1 py-2 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">How the browser tool handles your media</a></li>
+          <li><a href="#not-collected" class="block rounded px-1 py-2 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">Data processed on your device</a></li>
+          <li><a href="#collected" class="block rounded px-1 py-2 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">Information we may collect</a></li>
+          <li><a href="#coppa" class="block rounded px-1 py-2 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">Children's Privacy</a></li>
+          <li><a href="#local-processing" class="block rounded px-1 py-2 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">Local Processing</a></li>
+          <li><a href="#cookies" class="block rounded px-1 py-2 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">Cookies, Browser Storage &amp; Third-Party Services</a></li>
+          <li><a href="#account-deletion" class="block rounded px-1 py-2 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">Account deletion and data requests</a></li>
+          <li><a href="#google-data" class="block rounded px-1 py-2 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">Google user data</a></li>
+          <li><a href="#advertising" class="block rounded px-1 py-2 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">Google AdSense &amp; Advertising Cookies</a></li>
+          <li><a href="#contact" class="block rounded px-1 py-2 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">Contact</a></li>
+        </ul>
+        <a href="/terms" class="mt-4 inline-block text-sm font-medium underline underline-offset-4">Terms of Service</a>
+      </nav>
+
+      <article class="min-w-0 max-w-prose space-y-9 break-words leading-relaxed">
+        <section id="guarantee" class="scroll-mt-28 space-y-3">
+          <h2 class="text-2xl font-bold text-zinc-900 dark:text-zinc-100">How the browser tool handles your media</h2>
           <p class="text-base sm:text-lg text-zinc-700 dark:text-zinc-300">
             <strong class="text-zinc-900 dark:text-white">The browser restore tool processes selected media locally.</strong> It does not upload those photo or video files as part of restoration. Other features, including support and diagnostics, can send information to network services.
           </p>
         </section>
 
-        <section id="not-collected" class="space-y-4">
-          <h2 class="text-2xl font-bold text-zinc-900 dark:text-white mb-4">Data the browser restore tool does not upload</h2>
-          <p class="text-zinc-600 dark:text-zinc-400 text-sm">The restore tool handles these locally. Avoid including sensitive file details in a support request unless you choose to share them.</p>
-          <ul class="grid sm:grid-cols-2 gap-4">
-            {['Photos', 'Videos', 'EXIF metadata', 'GPS coordinates', 'File contents', 'Folder contents', 'Album contents', 'Personal media'].map(item => (
-              <li class="flex items-center gap-3 bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 rounded-xl p-4 text-sm font-semibold">
-                <Icon name="shield-alert" class="w-5 h-5 text-red-500 flex-shrink-0" />
-                {item}
-              </li>
-            ))}
-          </ul>
+        <section id="not-collected" class="scroll-mt-28 space-y-3">
+          <h2 class="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Data processed on your device</h2>
+          <p class="text-zinc-600 dark:text-zinc-400 text-sm">The browser and desktop restore tools read photos, videos, and their metadata on your device. Dates, GPS coordinates, and other supported metadata are written to restored copies locally. Local restore reports can include filenames and error details. If you attach a report to a support request, review it before sharing.</p>
         </section>
 
-        <section id="collected" class="space-y-4">
-          <h2 class="text-2xl font-bold text-zinc-900 dark:text-white mb-4">Information we may collect</h2>
+        <section id="collected" class="scroll-mt-28 space-y-3">
+          <h2 class="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Information we may collect</h2>
           <p class="text-zinc-600 dark:text-zinc-400 text-sm">Depending on the features you use, we or our service providers may process the following information:</p>
           <ul class="list-disc pl-6 space-y-2 text-zinc-600 dark:text-zinc-400 text-sm">
             <li><strong class="text-zinc-900 dark:text-white">Google sign-in information:</strong> When you choose Google sign-in, Firebase Authentication receives your Google account identifier, email address, name, and profile image (when provided). We use this information for authentication, your TakeoutFix profile, and account features. We do not request access to Google Drive, Google Photos, Gmail, or other Google user content.</li>
-            <li><strong class="text-zinc-900 dark:text-white">Profile and account records:</strong> Names and usernames you enter, account settings, plan status, restoration history, and account security/session records. For signed-in users, reported usage can include the number of files and bytes processed; pending counts may be stored on your device and sent when your account is online again.</li>
+            <li><strong class="text-zinc-900 dark:text-white">Profile and account records.</strong> This includes names and usernames you enter, settings, plan status, and sign-in session records.</li>
+            <li><strong class="text-zinc-900 dark:text-white">Signed-in restore usage.</strong> The browser and desktop apps can sync reported file counts and bytes processed. Pending usage can stay on your device until the same account comes back online. New browser history uses a generic export label and can include the run time, status, and counts. History saved by older browser versions may still contain the original archive or folder name.</li>
             <li><strong class="text-zinc-900 dark:text-white">Support Inquiries:</strong> Any information you voluntarily provide when contacting customer support.</li>
             <li><strong class="text-zinc-900 dark:text-white">Diagnostics and hosting logs:</strong> Error reports and standard request/security metadata (such as IP address, browser details, requested URL, and request time) may be processed by our diagnostic and hosting providers.</li>
             <li><strong class="text-zinc-900 dark:text-white">Billing records:</strong> If paid features are offered, purchase, transaction, and payment status information may be used to provide those features and receipts. Payment providers handle payment processing under their own privacy terms.</li>
             <li><strong class="text-zinc-900 dark:text-white">Advertising information:</strong> Ad providers may process browser/device details and ad impressions or interactions when ads are shown.</li>
-            <li><strong class="text-zinc-900 dark:text-white">Media content and names:</strong> The browser restore flow does not upload photo or video content. For signed-in users, a recovery history entry can include the selected archive or folder name and processing counts. Diagnostic reports may automatically include filenames or error details; support requests can include information you choose to share.</li>
           </ul>
         </section>
 
-        <section id="coppa" class="space-y-4">
-          <h2 class="text-2xl font-bold text-zinc-900 dark:text-white mb-4">Children's Privacy</h2>
+        <section id="coppa" class="scroll-mt-28 space-y-3">
+          <h2 class="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Children's Privacy</h2>
           <p class="text-zinc-600 dark:text-zinc-400 text-sm leading-relaxed">
             TakeoutFix is not directed to children under 13. If you believe a child has provided personal information through an account or support request, contact us so we can review and address the request.
           </p>
         </section>
 
-        <section id="local-processing" class="space-y-4">
-          <h2 class="text-2xl font-bold text-zinc-900 dark:text-white mb-4">Local Processing</h2>
+        <section id="local-processing" class="scroll-mt-28 space-y-3">
+          <h2 class="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Local Processing</h2>
           <p class="text-zinc-600 dark:text-zinc-400 text-sm leading-relaxed">
             The media processing tool runs in your browser using local file access and browser workers. Media file contents are processed on your device and are not uploaded by the restoration flow. Account, support, diagnostics, and advertising features use separate network services described below. If paid features are offered later, checkout would use a payment provider.
           </p>
         </section>
 
-        <section id="cookies" class="space-y-4">
-          <h2 class="text-2xl font-bold text-zinc-900 dark:text-white mb-4">Cookies, Browser Storage &amp; Third-Party Services</h2>
+        <section id="cookies" class="scroll-mt-28 space-y-3">
+          <h2 class="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Cookies, Browser Storage &amp; Third-Party Services</h2>
           <p class="text-zinc-600 dark:text-zinc-400 text-sm leading-relaxed mb-4">
             Cookies are small values stored by a website or its providers. Firebase Authentication may use cookies or browser storage to maintain your sign-in session. TakeoutFix also uses local storage and IndexedDB for preferences and local workspace or processing state; this browser storage stays on your device unless a feature explicitly sends account data to a service. Pending usage records can remain on the device after sign-out so the same account can retry syncing them. Clearing browser storage can sign you out or remove local workspace data. We do not sell or rent your personal data.
           </p>
@@ -86,7 +83,7 @@ import Icon from "../components/ui/Icon.astro";
             We integrate trusted third-party service providers to support our operations:
           </p>
           <ul class="list-disc pl-6 space-y-2 mb-4 text-zinc-600 dark:text-zinc-400 text-sm">
-            <li><strong class="text-zinc-900 dark:text-white">Firebase (Google LLC):</strong> Authentication, hosting, and operational database services.</li>
+            <li><strong class="text-zinc-900 dark:text-white">Firebase (Google LLC).</strong> Sign-in and application data services.</li>
             <li><strong class="text-zinc-900 dark:text-white">Sentry:</strong> Error reporting and diagnostic context used to identify application defects.</li>
             <li><strong class="text-zinc-900 dark:text-white">Cloudflare Pages:</strong> Hosting and content delivery; its infrastructure may process request and security logs.</li>
             <li><strong class="text-zinc-900 dark:text-white">Google AdSense and A-Ads:</strong> Advertising providers may use cookies or similar technologies and process ad impressions or interactions when their ads are shown. Their practices and available controls are described in their own privacy materials.</li>
@@ -95,18 +92,18 @@ import Icon from "../components/ui/Icon.astro";
           <p class="text-zinc-600 dark:text-zinc-400 text-sm leading-relaxed">The exact cookies, storage keys, and retention periods vary by provider, browser, and region. <a href="#cookies" data-open-consent-settings class="text-zinc-900 dark:text-white underline font-semibold">Open cookie choices</a> to reopen Google's consent message when it is available. You can manage browser storage in your browser settings and review Google's ad personalization choices in <a href="https://adssettings.google.com" target="_blank" rel="noopener noreferrer" class="text-zinc-900 dark:text-white underline font-semibold">Google Ads Settings</a>.</p>
         </section>
 
-        <section id="account-deletion" class="space-y-4">
-          <h2 class="text-2xl font-bold text-zinc-900 dark:text-white mb-4">Account deletion and data requests</h2>
+        <section id="account-deletion" class="scroll-mt-28 space-y-3">
+          <h2 class="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Account deletion and data requests</h2>
           <p class="text-zinc-600 dark:text-zinc-400 text-sm leading-relaxed">To request deletion, sign in and open <a href="/profile" class="text-zinc-900 dark:text-white underline font-semibold">Profile Settings</a>, then choose <strong class="text-zinc-900 dark:text-white">Delete my account</strong>. Some account records require support review before deletion; if the in-app process cannot complete, contact <a href="mailto:takeoutfix.support@gmail.com" class="text-zinc-900 dark:text-white underline font-semibold">takeoutfix.support@gmail.com</a>. Records held by payment or support providers may require a separate request or be retained where required by law. Removing TakeoutFix's connection in your Google Account settings does not itself delete your TakeoutFix account. Files and browser data stored only on your device remain under your control.</p>
         </section>
 
-        <section id="google-data" class="space-y-4">
-          <h2 class="text-2xl font-bold text-zinc-900 dark:text-white mb-4">Google user data</h2>
+        <section id="google-data" class="scroll-mt-28 space-y-3">
+          <h2 class="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Google user data</h2>
           <p class="text-zinc-600 dark:text-zinc-400 text-sm leading-relaxed">Google sign-in data is used only to authenticate you and provide TakeoutFix account features. We do not sell Google user data or transfer it to advertising networks or data brokers. Account data is handled by Firebase services over encrypted connections and is subject to Google's applicable privacy and security terms.</p>
         </section>
 
-        <section id="advertising" class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 shadow-sm">
-          <h2 class="text-2xl font-bold text-zinc-900 dark:text-white mb-4">Google AdSense &amp; Advertising Cookies</h2>
+        <section id="advertising" class="scroll-mt-28 space-y-3">
+          <h2 class="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Google AdSense &amp; Advertising Cookies</h2>
           <p class="mb-3 text-zinc-600 dark:text-zinc-400 text-sm leading-relaxed">
             If ads are enabled on this site, Google and its advertising partners may use cookies or similar technologies to serve, limit, and measure advertising. Availability and personalization depend on your location, consent choices, and browser settings.
           </p>
@@ -123,58 +120,13 @@ import Icon from "../components/ui/Icon.astro";
           </ul>
         </section>
 
-        <section id="contact" class="space-y-4">
-          <h2 class="text-2xl font-bold text-zinc-900 dark:text-white mb-4">Contact</h2>
+        <section id="contact" class="scroll-mt-28 space-y-3">
+          <h2 class="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Contact</h2>
           <p class="text-zinc-600 dark:text-zinc-400 text-sm leading-relaxed">
             If you have questions about this privacy policy, please contact us via our <a href="/contact" class="text-zinc-900 dark:text-white underline font-semibold">Contact Page</a> or directly via email at <a href="mailto:takeoutfix.support@gmail.com" class="text-zinc-900 dark:text-white underline font-semibold">takeoutfix.support@gmail.com</a>.
           </p>
         </section>
-
-      </div>
-
-      <!-- Sticky Quick-Navigation Sidebar (lg:col-span-4) -->
-      <div class="lg:col-span-4 space-y-6">
-        <div class="sticky top-28 space-y-6">
-          
-          <div class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 shadow-sm">
-            <h3 class="text-sm font-bold uppercase tracking-wider text-zinc-900 dark:text-white mb-4 flex items-center gap-2">
-              <Icon name="book-open" class="w-4 h-4 text-zinc-900 dark:text-white" />
-              On This Page
-            </h3>
-            <nav class="space-y-2 text-sm text-zinc-600 dark:text-zinc-400">
-              <a href="#guarantee" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">1. How the browser tool handles your media</a>
-              <a href="#not-collected" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">2. Local media processing</a>
-              <a href="#collected" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">3. Data We DO Collect</a>
-              <a href="#coppa" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">4. Children's Privacy (COPPA)</a>
-              <a href="#local-processing" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">5. Local Processing</a>
-              <a href="#cookies" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">6. Cookies &amp; Third Parties</a>
-              <a href="#advertising" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">7. Google AdSense &amp; Ads</a>
-              <a href="#account-deletion" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">8. Account Deletion</a>
-              <a href="#contact" class="block hover:text-zinc-900 dark:hover:text-white transition-colors py-1">9. Contact Desk</a>
-            </nav>
-          </div>
-
-          <!-- Privacy Guarantee Badge Card -->
-          <div class="bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-2xl p-6 shadow-md">
-            <div class="flex items-center gap-3 mb-3">
-              <Icon name="shield-check" class="w-6 h-6 text-emerald-400 dark:text-emerald-600" />
-              <h4 class="font-bold text-base">Local media processing</h4>
-            </div>
-            <p class="text-xs leading-relaxed text-zinc-300 dark:text-zinc-600 mb-4">
-              The browser restore flow processes selected media locally. Account, support, diagnostic and advertising features can use network services.
-            </p>
-            <a 
-              href="/tool" 
-              class="inline-flex items-center gap-2 text-xs font-semibold px-4 py-2 rounded-xl bg-white/10 dark:bg-zinc-100 hover:bg-white/20 dark:hover:bg-zinc-200 transition-colors"
-            >
-              Open restore tool &rarr;
-            </a>
-          </div>
-
-        </div>
-      </div>
-
+      </article>
     </div>
-
   </div>
 </Layout>

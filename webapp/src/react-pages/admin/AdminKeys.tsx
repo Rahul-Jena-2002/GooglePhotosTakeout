@@ -4,78 +4,37 @@ import { db } from "../../firebase"
 import { useAuth } from "../../contexts/AuthContext"
 import { isEmulatorDevelopment, isSuperAdminEmail } from "../../lib/adminAuth"
 import { useToastStore } from "../../store/useToastStore"
-import { encrypt, deriveKeyFromPassword } from "../../lib/crypto"
+import { encrypt } from "../../lib/crypto"
 import { Shield } from "lucide-react"
 import { type KeyEntry, KEY_DEFINITIONS } from "../../components/admin/keys/types"
 import { MekBanner } from "../../components/admin/keys/MekBanner"
+import { useMasterEncryptionKey } from "../../components/admin/keys/useMasterEncryptionKey"
 import { KeysHeader } from "../../components/admin/keys/KeysHeader"
 import { InfoBanner } from "../../components/admin/keys/InfoBanner"
 import { CategoryTabs } from "../../components/admin/keys/CategoryTabs"
 import { KeysByCategory } from "../../components/admin/keys/KeysByCategory"
 import { ConfigFilesSection } from "../../components/admin/keys/ConfigFilesSection"
+import AdminLoading from "../../components/admin/layout/AdminLoading"
 
 export default function AdminKeys() {
   const { user, adminData, loading: authLoading } = useAuth()
   const [entries, setEntries] = useState<KeyEntry[]>(
     KEY_DEFINITIONS.map(d => ({ ...d, value: "" }))
   )
-  const [loading, setLoading] = useState(true)
+  const [loadStatus, setLoadStatus] = useState<"loading" | "ready" | "failed">("loading")
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [saving, setSaving] = useState<string | null>(null)
   const [activeCategory, setActiveCategory] = useState<string>("All")
-  const [mek, setMek] = useState<string>("")
-  const [mekInput, setMekInput] = useState<string>("")
-  const [mekKey, setMekKey] = useState<CryptoKey | null>(null)
   const isDev = isEmulatorDevelopment()
   const isSuperAdminEmailMatch = user?.emailVerified === true && isSuperAdminEmail(user.email)
   const hasAccess = isDev || isSuperAdminEmailMatch || adminData?.role === "SUPER_ADMIN"
 
-  // ── Restore MEK from sessionStorage on mount ──
-  useEffect(() => {
-    const savedMek = sessionStorage.getItem("tf_mek")
-    if (savedMek) {
-      const derive = async () => {
-        try {
-          const salt = new Uint8Array(16)
-          const { key } = await deriveKeyFromPassword(savedMek, salt)
-          setMekKey(key)
-          setMek(savedMek)
-        } catch (err: any) {
-          console.error("Failed to restore MEK from sessionStorage:", err)
-        }
-      }
-      derive()
-    }
-  }, [])
+  const accountId = isDev ? "emulator" : hasAccess && !authLoading ? user?.uid ?? null : null
+  const { mekInput, setMekInput, mekKey, handleMekSubmit, handleMekClear } = useMasterEncryptionKey(accountId)
 
   const getKeyValue = (id: string, fallback: string) => {
     const entry = entries.find(e => e.id === id)
     return entry?.value ? entry.value : fallback
-  }
-
-  const handleMekSubmit = async () => {
-    if (!mekInput.trim()) {
-      useToastStore.getState().addToast("Please enter a Master Encryption Key", "error")
-      return
-    }
-    try {
-      const val = mekInput.trim()
-      const salt = new Uint8Array(16)
-      const { key } = await deriveKeyFromPassword(val, salt)
-      setMekKey(key)
-      setMek(val)
-      sessionStorage.setItem("tf_mek", val)
-      setMekInput("")
-      useToastStore.getState().addToast("Master key loaded. Confirm it matches the server key before saving credentials.", "info", 7000)
-    } catch (err: any) {
-      useToastStore.getState().addToast("Failed to process MEK: " + err.message, "error")
-    }
-  }
-
-  const handleMekClear = () => {
-    setMek("")
-    setMekKey(null)
-    setMekInput("")
-    sessionStorage.removeItem("tf_mek")
   }
 
   // ── Generated .env files ──
@@ -94,12 +53,13 @@ PUBLIC_SENTRY_DSN=${getKeyValue("sentry_dsn", "https://xxxx@xxxx.ingest.sentry.i
   const localServerEnvText = `# PowerShell example: replace placeholders before running.
 # The local server does not automatically load webapp/.env.
 $env:GATEWAY_API_KEY = "your-gateway-api-key"
-$env:DODO_API_KEY = "your-dodo-live-api-key"
 # $env:ENCRYPTION_KEY = "your-server-master-key"
 # $env:DODO_TEST_API_KEY = "your-dodo-test-api-key"
 
-# Local development requires FIRESTORE_EMULATOR_HOST, or explicit live-data opt-in:
-# $env:TAKEOUTFIX_ALLOW_LIVE_FIREBASE = "1"
+# Start both Firebase emulators for the same demo project first.
+$env:FIRESTORE_EMULATOR_HOST = "127.0.0.1:8080"
+$env:FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099"
+$env:FIREBASE_PROJECT_ID = "demo-takeoutfix"
 # node functions/local-server.js`
 
   const functionsConfigText = `# Configure GATEWAY_API_KEY, DODO_API_KEY, and ENCRYPTION_KEY
@@ -114,11 +74,8 @@ const INDEXNOW_KEY = "${indexNowKeyValue}";
 
   // ── Load and Listen to keys in Firestore (Real-time Sync) ──
   useEffect(() => {
-    if (!hasAccess || (authLoading && !isDev)) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
+    setLoadStatus("loading")
+    if (!hasAccess || (authLoading && !isDev)) return
     
     const fallbackVars: Record<string, string> = {
       firebase_api_key: import.meta.env.PUBLIC_FIREBASE_API_KEY || "",
@@ -136,11 +93,13 @@ const INDEXNOW_KEY = "${indexNowKeyValue}";
     let secureData: Record<string, any> = {}
     let loadedSystem = false
     let loadedSecure = false
+    let failed = false
 
-    const updateEntries = (sys: Record<string, any>, sec: Record<string, any>) => {
+    const updateEntries = () => {
+      if (failed || !loadedSystem || !loadedSecure) return
       const snaps: Record<string, any> = {
-        "settings/system": sys,
-        "settings/secure": sec,
+        "settings/system": systemData,
+        "settings/secure": secureData,
       }
       setEntries(KEY_DEFINITIONS.map(def => {
         const dbVal = snaps[def.firestorePath]?.[def.firestoreField] ?? ""
@@ -150,33 +109,31 @@ const INDEXNOW_KEY = "${indexNowKeyValue}";
           value: dbVal || fallbackVal,
         }
       }))
+      setLoadStatus("ready")
+    }
+
+    const onLoadError = () => {
+      failed = true
+      setLoadStatus("failed")
     }
 
     const unsubSystem = onSnapshot(doc(db, "settings", "system"), (snap) => {
       systemData = snap.exists() ? snap.data() : {}
       loadedSystem = true
-      updateEntries(systemData, secureData)
-      if (loadedSecure) setLoading(false)
-    }, (err) => {
-      console.error("System snapshot listener error:", err)
-      useToastStore.getState().addToast("Failed to sync system keys: " + err.message, "error")
-    })
+      updateEntries()
+    }, onLoadError)
 
     const unsubSecure = onSnapshot(doc(db, "settings", "secure"), (snap) => {
       secureData = snap.exists() ? snap.data() : {}
       loadedSecure = true
-      updateEntries(systemData, secureData)
-      if (loadedSystem) setLoading(false)
-    }, (err) => {
-      console.error("Secure snapshot listener error:", err)
-      useToastStore.getState().addToast("Failed to sync secure keys: " + err.message, "error")
-    })
+      updateEntries()
+    }, onLoadError)
 
     return () => {
       unsubSystem()
       unsubSecure()
     }
-  }, [hasAccess, authLoading, isDev])
+  }, [hasAccess, authLoading, isDev, loadAttempt])
 
   // ── Save a single key to Firestore ──
   const handleSave = useCallback(async (id: string, value: string) => {
@@ -209,23 +166,39 @@ const INDEXNOW_KEY = "${indexNowKeyValue}";
   }, [mekKey])
 
   if (authLoading && !isDev) {
-    return (
-      <div className="flex items-center gap-3 text-zinc-500 py-12 justify-center">
-        <div className="w-4 h-4 border-2 border-zinc-700 border-t-zinc-400 rounded-full animate-spin" />
-        Verifying permissions...
-      </div>
-    )
+    return <AdminLoading message="Checking access to keys and secrets…" />
   }
 
   if (!hasAccess) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center space-y-4">
         <Shield className="w-12 h-12 text-red-500" />
-        <h2 className="text-xl font-bold text-white">Access Denied</h2>
-        <p className="text-zinc-400 text-sm max-w-sm">
+        <h2 className="text-xl font-bold text-foreground">Access Denied</h2>
+        <p className="text-muted-foreground text-sm max-w-sm">
           You do not have the required permissions to view this page. Super Admin access only.
         </p>
       </div>
+    )
+  }
+
+  if (loadStatus === "loading") return <AdminLoading message="Loading keys and secrets…" />
+
+  if (loadStatus === "failed") {
+    return (
+      <section className="mx-auto w-full max-w-5xl space-y-4 px-6 py-10" aria-labelledby="keys-load-heading">
+        <h1 id="keys-load-heading" className="text-2xl font-bold">Keys &amp; Secrets</h1>
+        <p role="alert">Could not load the key configuration.</p>
+        <button
+          type="button"
+          className="btn-monochrome-primary min-h-11 rounded-md px-4 text-sm font-semibold"
+          onClick={() => {
+            setLoadStatus("loading")
+            setLoadAttempt(attempt => attempt + 1)
+          }}
+        >
+          Retry loading keys
+        </button>
+      </section>
     )
   }
 
@@ -238,7 +211,7 @@ const INDEXNOW_KEY = "${indexNowKeyValue}";
       <KeysHeader totalKeys={totalKeys} missingKeys={missingKeys} />
 
       <MekBanner
-        mek={mek}
+        unlocked={mekKey !== null}
         mekInput={mekInput}
         onMekInputChange={setMekInput}
         onMekInputKeyDown={(e) => e.key === "Enter" && handleMekSubmit()}
@@ -255,7 +228,6 @@ const INDEXNOW_KEY = "${indexNowKeyValue}";
       />
 
       <KeysByCategory
-        loading={loading}
         activeCategory={activeCategory}
         entries={entries}
         saving={saving}

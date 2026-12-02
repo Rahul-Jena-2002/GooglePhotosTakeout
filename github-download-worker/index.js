@@ -51,6 +51,13 @@ export default {
       });
     }
 
+    if (!["GET", "HEAD"].includes(request.method)) {
+      return new Response("Method Not Allowed", {
+        status: 405,
+        headers: { "Allow": "GET, HEAD, OPTIONS", "Access-Control-Allow-Origin": "*" }
+      });
+    }
+
     const url = new URL(request.url);
     let path = url.pathname.toLowerCase();
     if (path.startsWith("/downloads")) {
@@ -63,6 +70,15 @@ export default {
     if (versionMatch) {
       requestedVersion = requestedVersion || versionMatch[1];
       path = "/download" + (versionMatch[2] ? "/" + versionMatch[2] : "");
+    }
+
+    // Validate version parameter to prevent path traversal via GitHub API URL construction
+    const VERSION_RE = /^v?\d{1,5}\.\d{1,5}(?:\.\d{1,5})?(?:-[A-Za-z0-9.\-]{1,40})?$/;
+    if (requestedVersion && !VERSION_RE.test(requestedVersion)) {
+      return new Response("Invalid version parameter.", {
+        status: 400,
+        headers: { "Content-Type": "text/plain", "Access-Control-Allow-Origin": "*" }
+      });
     }
 
     // Map download paths to expected file names
@@ -364,7 +380,7 @@ export default {
           // GitHub API returns 302 with signed AWS S3/Azure storage URL in Location header
           if (assetRes.status === 302 || assetRes.status === 301) {
             const signedStorageUrl = assetRes.headers.get("Location");
-            if (signedStorageUrl) {
+            if (signedStorageUrl && signedStorageUrl.startsWith("https://")) {
               const streamHeaders = {
                 "User-Agent": "TakeoutFix-Direct-Proxy/2.2.6"
               };

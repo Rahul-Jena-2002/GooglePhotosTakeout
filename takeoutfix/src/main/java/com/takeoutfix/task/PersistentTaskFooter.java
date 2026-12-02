@@ -3,11 +3,13 @@ package com.takeoutfix.task;
 import com.takeoutfix.shared.theme.AppTheme;
 import com.takeoutfix.shared.theme.ThemeColors;
 import com.takeoutfix.shared.theme.ThemeManager;
+import com.takeoutfix.ui.fx.UiIcons;
 import com.takeoutfix.ui.fx.WorkspaceType;
 import javafx.animation.Animation;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
@@ -27,9 +29,7 @@ import java.util.function.Consumer;
 /**
  * Persistent footer and background task monitor attached to the bottom of the application shell.
  * Features:
- * - Full light / dark / forest / intellij theme adaptation matching the application theme.
- * - High-contrast, crystal-clear typography for readability across any display.
- * - Compact persistent status bar (privacy indicator, live active tasks count, CPU and memory telemetry).
+ * - Restore status, running task count, and CPU and memory telemetry.
  * - Expandable drawer displaying active task progress cards, pause/resume/cancel controls, and throughput metrics.
  */
 public class PersistentTaskFooter extends VBox {
@@ -43,19 +43,18 @@ public class PersistentTaskFooter extends VBox {
     // Collapsed bar components
     private final HBox collapsedBar = new HBox(12);
     private final Circle greenDot = new Circle(4);
-    private final Label privacyPill = new Label("Processed locally · No uploads");
-    private final Label dotSeparator = new Label("·");
-    private final Label taskCountBadge = new Label("Idle · Ready");
-    private final Label telemetryLabel = new Label("System CPU Unavailable · App memory — · System RAM Unavailable");
-    private final Button toggleExpandBtn = new Button("▲ Tasks (0)");
+    private final Label taskCountBadge = new Label("Ready");
+    private final Label telemetryLabel = new Label();
+    private final Tooltip telemetryTooltip = new Tooltip();
+    private final Button toggleExpandBtn = new Button("Tasks");
 
     // Expanded drawer components
     private final VBox expandedDrawer = new VBox(12);
     private final VBox taskCardsContainer = new VBox(8);
     private final Label expandedHeaderLabel = new Label("Background Tasks");
     private final Label expandedSubLabel = new Label("0 active");
-    private final Button btnViewAll = new Button("View all in History →");
-    private final Button btnCloseDrawer = new Button("✕");
+    private final Button btnViewAll = new Button("View history");
+    private final Button btnCloseDrawer = new Button("Close");
 
     private final Label appCpuMetric = new Label("0%");
     private final Label appMemMetric = new Label("0 MB");
@@ -63,7 +62,7 @@ public class PersistentTaskFooter extends VBox {
     private final Label throughputMetric = new Label("0 MB/s");
     private final List<Label> metricTitleLabels = new ArrayList<>();
 
-    private Timeline telemetryTimeline;
+    private final Timeline telemetryTimeline;
 
     public PersistentTaskFooter(TaskManager taskManager, Consumer<WorkspaceType> workspaceNavigator) {
         this.taskManager = taskManager;
@@ -90,7 +89,10 @@ public class PersistentTaskFooter extends VBox {
         updateTelemetry();
         telemetryTimeline = new Timeline(new KeyFrame(Duration.seconds(1.5), e -> updateTelemetry()));
         telemetryTimeline.setCycleCount(Animation.INDEFINITE);
-        telemetryTimeline.play();
+        sceneProperty().addListener((observable, oldScene, newScene) -> {
+            if (newScene == null) telemetryTimeline.stop();
+            else telemetryTimeline.play();
+        });
     }
 
     /**
@@ -119,7 +121,7 @@ public class PersistentTaskFooter extends VBox {
             toggleExpandBtn.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #EAF2ED; -fx-cursor: hand;");
 
             expandedDrawer.setStyle("-fx-background-color: #1E2B25; -fx-border-color: #2A3C33 transparent transparent transparent; -fx-border-width: 1;");
-            expandedHeaderLabel.setStyle("-fx-font-size: 14px; -fx-font-weight: 600; -fx-text-fill: #FFFFFF;");
+            expandedHeaderLabel.setStyle("-fx-font-size: 14px; -fx-font-weight: 600; -fx-text-fill: #FAFBFA;");
             btnViewAll.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #4EBA87; -fx-cursor: hand;");
             btnCloseDrawer.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #7C9489; -fx-cursor: hand;");
 
@@ -151,44 +153,44 @@ public class PersistentTaskFooter extends VBox {
                 lbl.setStyle("-fx-font-size: 12px; -fx-text-fill: #868A91;");
             }
         } else if (isDark) {
-            setStyle("-fx-background-color: #21222C; -fx-border-color: #44475A transparent transparent transparent; -fx-border-width: 1;");
+            setStyle("-fx-background-color: #24282B; -fx-border-color: #454C51 transparent transparent transparent; -fx-border-width: 1;");
 
-            greenDot.setFill(javafx.scene.paint.Color.web("#50FA7B"));
-            taskCountBadge.setStyle("-fx-font-size: 12px; -fx-font-weight: 500; -fx-text-fill: #F8F8F2;");
-            telemetryLabel.setStyle("-fx-font-size: 12px; -fx-font-weight: 500; -fx-text-fill: #9294A3;");
-            toggleExpandBtn.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #F8F8F2; -fx-cursor: hand;");
+            greenDot.setFill(javafx.scene.paint.Color.web("#8CC4A0"));
+            taskCountBadge.setStyle("-fx-font-size: 12px; -fx-font-weight: 500; -fx-text-fill: #EBEEF0;");
+            telemetryLabel.setStyle("-fx-font-size: 12px; -fx-font-weight: 500; -fx-text-fill: #A0ABB1;");
+            toggleExpandBtn.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #EBEEF0; -fx-cursor: hand;");
 
-            expandedDrawer.setStyle("-fx-background-color: #343746; -fx-border-color: #44475A transparent transparent transparent; -fx-border-width: 1;");
-            expandedHeaderLabel.setStyle("-fx-font-size: 14px; -fx-font-weight: 600; -fx-text-fill: #F8F8F2;");
-            btnViewAll.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #BD93F9; -fx-cursor: hand;");
-            btnCloseDrawer.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #9294A3; -fx-cursor: hand;");
+            expandedDrawer.setStyle("-fx-background-color: #2C3033; -fx-border-color: #454C51 transparent transparent transparent; -fx-border-width: 1;");
+            expandedHeaderLabel.setStyle("-fx-font-size: 14px; -fx-font-weight: 600; -fx-text-fill: #EBEEF0;");
+            btnViewAll.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: -color-accent-emphasis; -fx-cursor: hand;");
+            btnCloseDrawer.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #A0ABB1; -fx-cursor: hand;");
 
-            appCpuMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #F8F8F2;");
-            appMemMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #F8F8F2;");
-            sysMemMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #F8F8F2;");
-            throughputMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #F8F8F2;");
+            appCpuMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #EBEEF0;");
+            appMemMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #EBEEF0;");
+            sysMemMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #EBEEF0;");
+            throughputMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #EBEEF0;");
             for (Label lbl : metricTitleLabels) {
-                lbl.setStyle("-fx-font-size: 12px; -fx-text-fill: #9294A3;");
+                lbl.setStyle("-fx-font-size: 12px; -fx-text-fill: #A0ABB1;");
             }
         } else {
-            setStyle("-fx-background-color: #EDEDF5; -fx-border-color: #D9DAE6 transparent transparent transparent; -fx-border-width: 1;");
+            setStyle("-fx-background-color: #EEF0EF; -fx-border-color: #D5DAD8 transparent transparent transparent; -fx-border-width: 1;");
 
-            greenDot.setFill(javafx.scene.paint.Color.web("#2E7D32"));
-            taskCountBadge.setStyle("-fx-font-size: 12px; -fx-font-weight: 500; -fx-text-fill: #1F2335;");
-            telemetryLabel.setStyle("-fx-font-size: 12px; -fx-font-weight: 500; -fx-text-fill: #5F6585;");
-            toggleExpandBtn.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #1F2335; -fx-cursor: hand;");
+            greenDot.setFill(javafx.scene.paint.Color.web("#276939"));
+            taskCountBadge.setStyle("-fx-font-size: 12px; -fx-font-weight: 500; -fx-text-fill: #202A2D;");
+            telemetryLabel.setStyle("-fx-font-size: 12px; -fx-font-weight: 500; -fx-text-fill: #4E6268;");
+            toggleExpandBtn.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #202A2D; -fx-cursor: hand;");
 
-            expandedDrawer.setStyle("-fx-background-color: #FFFFFF; -fx-border-color: #D9DAE6 transparent transparent transparent; -fx-border-width: 1;");
-            expandedHeaderLabel.setStyle("-fx-font-size: 14px; -fx-font-weight: 700; -fx-text-fill: #1F2335;");
-            btnViewAll.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #6D28D9; -fx-cursor: hand;");
-            btnCloseDrawer.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #5F6585; -fx-cursor: hand;");
+            expandedDrawer.setStyle("-fx-background-color: #FAFBFA; -fx-border-color: #D5DAD8 transparent transparent transparent; -fx-border-width: 1;");
+            expandedHeaderLabel.setStyle("-fx-font-size: 14px; -fx-font-weight: 700; -fx-text-fill: #202A2D;");
+            btnViewAll.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: -color-accent-emphasis; -fx-cursor: hand;");
+            btnCloseDrawer.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #4E6268; -fx-cursor: hand;");
 
-            appCpuMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #1F2335;");
-            appMemMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #1F2335;");
-            sysMemMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #1F2335;");
-            throughputMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #1F2335;");
+            appCpuMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #202A2D;");
+            appMemMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #202A2D;");
+            sysMemMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #202A2D;");
+            throughputMetric.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 700; -fx-text-fill: #202A2D;");
             for (Label lbl : metricTitleLabels) {
-                lbl.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-text-fill: #5F6585;");
+                lbl.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-text-fill: #4E6268;");
             }
         }
     }
@@ -204,8 +206,12 @@ public class PersistentTaskFooter extends VBox {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         telemetryLabel.setMinWidth(0);
+        telemetryLabel.setTooltip(telemetryTooltip);
+        telemetryLabel.getStyleClass().add("task-footer-telemetry");
 
         // Expand Toggle button
+        toggleExpandBtn.setGraphic(UiIcons.createSvgIcon(UiIcons.CHEVRON_UP, 12, "currentColor"));
+        toggleExpandBtn.setAccessibleText("Show background tasks");
         toggleExpandBtn.setOnAction(e -> toggleExpanded());
 
         collapsedBar.getChildren().addAll(statusBox, spacer, telemetryLabel, toggleExpandBtn);
@@ -270,59 +276,50 @@ public class PersistentTaskFooter extends VBox {
         isExpanded = !isExpanded;
         expandedDrawer.setVisible(isExpanded);
         expandedDrawer.setManaged(isExpanded);
-        toggleExpandBtn.setText((isExpanded ? "▼ Hide" : "▲ Tasks (" + taskManager.getActiveTaskCount() + ")"));
+        toggleExpandBtn.setAccessibleText(isExpanded ? "Hide background tasks" : "Show background tasks");
+        toggleExpandBtn.getGraphic().setRotate(isExpanded ? 180 : 0);
     }
 
     public void refreshUi() {
-        int count = taskManager.getActiveTaskCount();
+        var activeTasks = taskManager.getActiveTasks();
+        int count = activeTasks.size();
         AppTheme current = ThemeManager.getCurrentTheme();
 
         if (count == 0) {
-            taskCountBadge.setText("Idle · Ready");
+            taskCountBadge.setText("Ready");
             if (current == AppTheme.CATPPUCCIN_FOREST) {
-                taskCountBadge.setStyle("-fx-font-size: 11px; -fx-font-weight: 600; -fx-text-fill: #7C9489; -fx-background-color: rgba(36, 53, 45, 0.6); -fx-border-color: #24352D; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 2 8 2 8;");
                 expandedSubLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #4EBA87; -fx-background-color: rgba(78, 186, 135, 0.15); -fx-padding: 2 6 2 6; -fx-background-radius: 8;");
             } else if (current == AppTheme.INTELLIJ_DARK) {
-                taskCountBadge.setStyle("-fx-font-size: 11px; -fx-font-weight: 600; -fx-text-fill: #868A91; -fx-background-color: rgba(43, 45, 48, 0.6); -fx-border-color: #393B40; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 2 8 2 8;");
                 expandedSubLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #3574F0; -fx-background-color: rgba(53, 116, 240, 0.15); -fx-padding: 2 6 2 6; -fx-background-radius: 8;");
             } else if (isDark) {
-                taskCountBadge.setStyle("-fx-font-size: 11px; -fx-font-weight: 600; -fx-text-fill: #9294A3; -fx-background-color: rgba(68, 71, 90, 0.5); -fx-border-color: #44475A; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 2 8 2 8;");
-                expandedSubLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #BD93F9; -fx-background-color: rgba(189, 147, 249, 0.15); -fx-padding: 2 6 2 6; -fx-background-radius: 8;");
+                expandedSubLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: -color-accent-emphasis; -fx-background-color: -color-accent-subtle; -fx-padding: 2 6 2 6; -fx-background-radius: 8;");
             } else {
-                taskCountBadge.setStyle("-fx-font-size: 11px; -fx-font-weight: 600; -fx-text-fill: #475569; -fx-background-color: #F1F5F9; -fx-border-color: #CBD5E1; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 2 8 2 8;");
-                expandedSubLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #6366F1; -fx-background-color: #EEF2FF; -fx-padding: 2 6 2 6; -fx-background-radius: 8;");
+                expandedSubLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: -color-accent-emphasis; -fx-background-color: -color-accent-subtle; -fx-padding: 2 6 2 6; -fx-background-radius: 8;");
             }
-            expandedSubLabel.setText("0 running");
+            expandedSubLabel.setText("0 active");
         } else {
             taskCountBadge.setText(count + (count == 1 ? " active task" : " active tasks"));
             if (current == AppTheme.CATPPUCCIN_FOREST) {
-                taskCountBadge.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #4EBA87; -fx-background-color: rgba(78, 186, 135, 0.18); -fx-border-color: rgba(78, 186, 135, 0.3); -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 2 8 2 8;");
                 expandedSubLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #4EBA87; -fx-background-color: rgba(78, 186, 135, 0.18); -fx-padding: 2 6 2 6; -fx-background-radius: 8;");
             } else if (current == AppTheme.INTELLIJ_DARK) {
-                taskCountBadge.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #3574F0; -fx-background-color: rgba(53, 116, 240, 0.18); -fx-border-color: rgba(53, 116, 240, 0.3); -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 2 8 2 8;");
                 expandedSubLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #3574F0; -fx-background-color: rgba(53, 116, 240, 0.18); -fx-padding: 2 6 2 6; -fx-background-radius: 8;");
             } else if (isDark) {
-                taskCountBadge.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #50FA7B; -fx-background-color: rgba(80, 250, 123, 0.18); -fx-border-color: rgba(80, 250, 123, 0.3); -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 2 8 2 8;");
-                expandedSubLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #50FA7B; -fx-background-color: rgba(80, 250, 123, 0.18); -fx-padding: 2 6 2 6; -fx-background-radius: 8;");
+                expandedSubLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #8CC4A0; -fx-background-color: rgba(140, 196, 160, 0.18); -fx-padding: 2 6 2 6; -fx-background-radius: 8;");
             } else {
-                taskCountBadge.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #047857; -fx-background-color: #ECFDF5; -fx-border-color: #A7F3D0; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 2 8 2 8;");
                 expandedSubLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: #047857; -fx-background-color: #ECFDF5; -fx-padding: 2 6 2 6; -fx-background-radius: 8;");
             }
-            expandedSubLabel.setText(count + " running");
-        }
-
-        if (!isExpanded) {
-            toggleExpandBtn.setText("▲ Tasks (" + count + ")");
+            expandedSubLabel.setText(count + " active");
         }
 
         // Rebuild active task cards
         taskCardsContainer.getChildren().clear();
         if (count == 0) {
-            Label empty = new Label("No background tasks currently running. Long-running library scans and metadata repairs appear here.");
-            empty.setStyle("-fx-font-size: 12px; -fx-text-fill: " + (isDark ? "#9294A3" : "#64748B") + "; -fx-padding: 12;");
+            Label empty = new Label("No active tasks. Finished operations are available in Activity History.");
+            empty.setWrapText(true);
+            empty.setStyle("-fx-font-size: 12px; -fx-text-fill: " + (isDark ? "#A0ABB1" : "#64748B") + "; -fx-padding: 12;");
             taskCardsContainer.getChildren().add(empty);
         } else {
-            for (BackgroundTask task : taskManager.getActiveTasks()) {
+            for (BackgroundTask task : activeTasks) {
                 taskCardsContainer.getChildren().add(createTaskCard(task));
             }
         }
@@ -341,16 +338,16 @@ public class PersistentTaskFooter extends VBox {
         } else if (isDark) {
             card.setStyle("-fx-background-color: rgba(255, 255, 255, 0.04); -fx-border-color: rgba(255, 255, 255, 0.08); -fx-border-radius: 6; -fx-background-radius: 6;");
         } else {
-            card.setStyle("-fx-background-color: #FFFFFF; -fx-border-color: #E2E8F0; -fx-border-radius: 6; -fx-background-radius: 6;");
+            card.setStyle("-fx-background-color: #FAFBFA; -fx-border-color: #E2E8F0; -fx-border-radius: 6; -fx-background-radius: 6;");
         }
 
         // Left info: Name + Status text
         VBox leftInfo = new VBox(3);
         leftInfo.setPrefWidth(220);
         Label title = new Label(task.getName());
-        title.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 600; -fx-text-fill: " + (isDark ? "#F8F8F2" : "#1F2335") + ";");
+        title.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 600; -fx-text-fill: " + (isDark ? "#EBEEF0" : "#202A2D") + ";");
         Label typeLabel = new Label(task.getType().getDisplayName());
-        typeLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: " + (isDark ? "#9294A3" : "#64748B") + ";");
+        typeLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: " + (isDark ? "#A0ABB1" : "#64748B") + ";");
         leftInfo.getChildren().addAll(title, typeLabel);
 
         // Center progress bar and percent
@@ -361,26 +358,32 @@ public class PersistentTaskFooter extends VBox {
         progHeader.setAlignment(Pos.CENTER_LEFT);
 
         Label statusMsg = new Label();
-        statusMsg.textProperty().bind(task.statusMessageProperty());
-        statusMsg.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + (isDark ? "#9294A3" : "#64748B") + ";");
+        statusMsg.textProperty().bind(Bindings.createStringBinding(() -> switch (task.stateProperty().get()) {
+            case QUEUED -> "Queued";
+            case PAUSING -> "Pausing…";
+            case PAUSED -> "Paused";
+            case CANCELLING -> "Cancelling…";
+            default -> task.statusMessageProperty().get();
+        }, task.stateProperty(), task.statusMessageProperty()));
+        statusMsg.setMinWidth(0);
+        statusMsg.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + (isDark ? "#A0ABB1" : "#64748B") + ";");
 
         Region sp = new Region();
         HBox.setHgrow(sp, Priority.ALWAYS);
 
         Label pctLbl = new Label();
-        task.progressProperty().addListener((obs, oldV, newV) -> {
-            double p = newV.doubleValue();
-            if (p < 0) pctLbl.setText("Indeterminate");
-            else pctLbl.setText(String.format(Locale.ROOT, "%.0f%%", p * 100));
-        });
-        pctLbl.setStyle("-fx-font-family: 'JetBrains Mono', 'Consolas', monospace; -fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: " + (isDark ? "#F8F8F2" : "#1F2335") + ";");
+        pctLbl.textProperty().bind(Bindings.createStringBinding(() -> {
+            double progress = task.progressProperty().get();
+            return progress < 0 ? "" : String.format(Locale.ROOT, "%.0f%%", progress * 100);
+        }, task.progressProperty()));
+        pctLbl.setStyle("-fx-font-family: 'JetBrains Mono', 'Consolas', monospace; -fx-font-size: 11px; -fx-font-weight: 700; -fx-text-fill: " + (isDark ? "#EBEEF0" : "#202A2D") + ";");
 
         progHeader.getChildren().addAll(statusMsg, sp, pctLbl);
 
         ProgressBar pbar = new ProgressBar(0);
         pbar.setMaxWidth(Double.MAX_VALUE);
         pbar.progressProperty().bind(task.progressProperty());
-        String pbarColor = (current == AppTheme.CATPPUCCIN_FOREST) ? "#4EBA87" : (current == AppTheme.INTELLIJ_DARK) ? "#3574F0" : (isDark ? "#BD93F9" : "#6366F1");
+        String pbarColor = (current == AppTheme.CATPPUCCIN_FOREST) ? "#4EBA87" : (current == AppTheme.INTELLIJ_DARK) ? "#3574F0" : "-color-accent-emphasis";
         pbar.setStyle("-fx-accent: " + pbarColor + "; -fx-pref-height: 6px;");
 
         centerProgress.getChildren().addAll(progHeader, pbar);
@@ -389,20 +392,28 @@ public class PersistentTaskFooter extends VBox {
         HBox actions = new HBox(6);
         actions.setAlignment(Pos.CENTER_RIGHT);
 
-        Button btnPause = new Button(task.isPaused() ? "Resume" : "Pause");
+        Button btnPause = new Button();
+        btnPause.textProperty().bind(Bindings.when(task.stateProperty().isEqualTo(BackgroundTask.TaskState.PAUSED))
+                .then("Resume").otherwise("Pause"));
+        btnPause.disableProperty().bind(Bindings.createBooleanBinding(() -> switch (task.stateProperty().get()) {
+            case RUNNING, SCANNING, PROCESSING, PAUSED -> false;
+            default -> true;
+        }, task.stateProperty()));
         btnPause.setStyle("-fx-font-size: 10px; -fx-font-weight: 600; -fx-padding: 3 8 3 8; -fx-cursor: hand;");
         btnPause.setOnAction(e -> {
             if (task.isPaused()) {
                 taskManager.resumeTask(task.getId());
-                btnPause.setText("Pause");
             } else {
                 taskManager.pauseTask(task.getId());
-                btnPause.setText("Resume");
             }
         });
 
         Button btnCancel = new Button("Cancel");
-        btnCancel.setStyle("-fx-font-size: 10px; -fx-font-weight: 600; -fx-text-fill: " + (isDark ? "#FF5555" : "#ef4444") + "; -fx-padding: 3 8 3 8; -fx-cursor: hand;");
+        btnCancel.disableProperty().bind(Bindings.createBooleanBinding(() -> switch (task.stateProperty().get()) {
+            case CANCELLING, CANCELLED, COMPLETED, FAILED, INTERRUPTED -> true;
+            default -> false;
+        }, task.stateProperty()));
+        btnCancel.setStyle("-fx-font-size: 10px; -fx-font-weight: 600; -fx-text-fill: " + (isDark ? "#E6A09A" : "#ef4444") + "; -fx-padding: 3 8 3 8; -fx-cursor: hand;");
         btnCancel.setOnAction(e -> taskManager.cancelTask(task.getId()));
 
         actions.getChildren().addAll(btnPause, btnCancel);
@@ -440,9 +451,9 @@ public class PersistentTaskFooter extends VBox {
         telemetryLabel.setText(String.format(Locale.US, "System CPU %s  ·  App memory %s  ·  System RAM %s",
                 systemCpu, appMemory, sysMemory));
 
-        telemetryLabel.setTooltip(new Tooltip(String.format(Locale.US,
+        telemetryTooltip.setText(String.format(Locale.US,
                 "CPU usage: System %s (App %s)\nApp resident memory: %s\nJVM heap: %d MB used of %d MB committed\nSystem RAM: %s",
-                systemCpu, appCpu, appMemory, jvmHeapUsedMb, jvmHeapCommittedMb, sysMemory)));
+                systemCpu, appCpu, appMemory, jvmHeapUsedMb, jvmHeapCommittedMb, sysMemory));
 
         appCpuMetric.setText(appCpu);
         appMemMetric.setText(appMemory + " (" + jvmHeapUsedMb + " MB Heap)");

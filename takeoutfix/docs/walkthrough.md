@@ -98,8 +98,8 @@ We have separated the Account Dashboard and Profile Settings into two independen
 - **Dynamic Thread Sizing & OS Headroom**:
   - Implemented automatic logical CPU cores detection via `navigator.hardwareConcurrency`.
   - Allocated optimized thread pools leaving appropriate headroom to prevent system/UI freeze (1 thread on $\le 2$ cores, `cores - 1` on $3$-$4$ cores, and `cores - 2` on $>4$ cores).
-- **Asynchronous Scanner Web Worker**:
-  - Created a dedicated directory scanning mode in [ProcessWorker.ts](file:///home/rahul/Desktop/Rahul/Java/Projects/takeout%20extractor/GoogleTakeout%20-%20Copy%20%282%29/webapp/src/workers/ProcessWorker.ts). It walks directories asynchronously, posting back real-time discovery counts (`scan_progress`) and offloading the main UI thread.
+- **Asynchronous scanning and metadata workers**:
+  - The restore workspace scans files asynchronously and yields during discovery. [WasmProcessWorker.ts](../../webapp/src/workers/WasmProcessWorker.ts) handles image metadata and video timestamp writes off the main thread.
 - **Dynamic Task Queue and Dispatcher**:
   - Implemented a robust Master-Worker task queue dispatcher in [ToolWorkspace.tsx](file:///home/rahul/Desktop/Rahul/Java/Projects/takeout%20extractor/GoogleTakeout%20-%20Copy%20%282%29/webapp/src/pages/ToolWorkspace.tsx) that distributes files to available worker threads as they report completion.
   - Resolved potential React closure states by using stable mutable references (`useRef`) for runtime state variables.

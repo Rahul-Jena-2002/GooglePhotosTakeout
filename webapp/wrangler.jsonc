@@ -12,6 +12,31 @@
       "name": "RECAPTCHA_RATE_LIMIT",
       "namespace_id": "2026112501",
       "simple": { "limit": 30, "period": 60 }
+    },
+    {
+      "name": "CHECKOUT_RATE_LIMIT",
+      "namespace_id": "2026112502",
+      "simple": { "limit": 20, "period": 60 }
+    },
+    {
+      "name": "INVITE_RATE_LIMIT",
+      "namespace_id": "2026112503",
+      "simple": { "limit": 30, "period": 60 }
+    },
+    {
+      "name": "FEEDBACK_RATE_LIMIT",
+      "namespace_id": "2026112604",
+      "simple": { "limit": 5, "period": 60 }
+    },
+    {
+      "name": "AFFILIATE_RATE_LIMIT",
+      "namespace_id": "2026112705",
+      "simple": { "limit": 20, "period": 60 }
+    },
+    {
+      "name": "PAYMENT_SYNC_RATE_LIMIT",
+      "namespace_id": "2026112706",
+      "simple": { "limit": 20, "period": 60 }
     }
   ]
 }

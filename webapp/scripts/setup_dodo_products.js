@@ -135,7 +135,10 @@ async function saveToFirestoreREST(activeProducts, fullProducts) {
   async function refreshAccessToken(rToken) {
     console.log("Refreshing Firebase CLI access token...");
     const clientId = process.env.FIREBASE_OAUTH_CLIENT_ID || "1014389776834-8o4rgc66upa3hgn73g2eul3o8e63e26m.apps.googleusercontent.com";
-    const clientSecret = process.env.FIREBASE_OAUTH_CLIENT_SECRET || "Ym174NCiQg5475s5G2IxgL3y";
+    if (!process.env.FIREBASE_OAUTH_CLIENT_SECRET) {
+      throw new Error("FIREBASE_OAUTH_CLIENT_SECRET env var is required. Never hardcode OAuth secrets.");
+    }
+    const clientSecret = process.env.FIREBASE_OAUTH_CLIENT_SECRET;
     const refreshRes = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

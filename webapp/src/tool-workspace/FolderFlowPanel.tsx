@@ -6,7 +6,7 @@
  * 100% client-side via W3C File System Access API.
  */
 import { useState, useRef } from "react"
-import { FolderTree, CheckCircle2, Play, Square, FolderUp, Calendar, Sparkles } from "lucide-react"
+import { FolderTree, CheckCircle2, Play, Square, FolderUp, Calendar } from "lucide-react"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { Progress } from "../components/ui/progress"
@@ -333,7 +333,7 @@ export function FolderFlowPanel() {
               disabled={!sourceDir || isProcessing}
               className="btn-monochrome-secondary text-xs h-9 px-4"
             >
-              <Sparkles className="w-3.5 h-3.5 mr-1.5 text-indigo-400" /> Preview Organization
+              Preview Organization
             </Button>
 
             <Button
@@ -385,7 +385,7 @@ export function FolderFlowPanel() {
               <tbody className="divide-y divide-zinc-900">
                 {Object.entries(scanPreview).map(([folderPath, count], idx) => (
                   <tr key={idx} className="hover:bg-zinc-900/50">
-                    <td className="py-2 text-zinc-300">📁 {folderPath}/</td>
+                    <td className="py-2 text-zinc-300">{folderPath}/</td>
                     <td className="py-2 text-right text-emerald-400 font-bold">{count} files</td>
                   </tr>
                 ))}

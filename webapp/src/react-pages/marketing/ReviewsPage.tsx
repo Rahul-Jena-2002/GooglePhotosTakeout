@@ -1,34 +1,77 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useAuth, AuthProvider } from "../../contexts/AuthContext"
-import { Card, CardContent } from "../../components/ui/card"
 import { Button } from "../../components/ui/button"
-import { Star, MessageSquareQuote, Send, CornerDownRight } from "lucide-react"
-import { collection, query, where, getDocs, addDoc, serverTimestamp } from "firebase/firestore"
+import { Skeleton } from "../../components/ui/skeleton"
+import { RatingField } from "../../components/ui/RatingField"
+import { collection, doc, query, where, getDocs, setDoc, serverTimestamp } from "firebase/firestore"
+import { FirebaseError } from "firebase/app"
 import { db } from "../../firebase"
-import { motion } from "framer-motion"
-import AdUnit from "../../components/monetization/AdUnit"
+
+type PublicReview = {
+  id: string
+  message: string
+  displayName: string
+  rating: number | null
+  createdAtSeconds: number
+  adminReply: string
+}
+
+export function ReviewsLoading() {
+  return (
+    <div className="min-h-44">
+      <p role="status" className="mb-4 text-sm text-zinc-600 dark:text-zinc-400">Loading community reviews…</p>
+      <div aria-hidden="true" className="max-w-3xl divide-y divide-border border-y border-border">
+        {[0, 1].map((index) => (
+          <div key={index} className="space-y-4 py-5">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-2/3" />
+            <Skeleton className="h-5 w-32" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 function ReviewsPageContent() {
   const { user } = useAuth()
-  const [reviews, setReviews] = useState<any[]>([])
+  const [reviews, setReviews] = useState<PublicReview[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [submitError, setSubmitError] = useState("")
   
   // Submission Form State
   const [showForm, setShowForm] = useState(false)
-  const [rating, setRating] = useState(5)
+  const [rating, setRating] = useState(0)
   const [message, setMessage] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [submitSuccess, setSubmitSuccess] = useState(false)
 
-  const handleWriteReviewClick = () => setShowForm(true)
+  const writeReviewButton = useRef<HTMLButtonElement>(null)
+  const formHeading = useRef<HTMLHeadingElement>(null)
+  const restoreTriggerFocus = useRef(false)
+
+  useEffect(() => {
+    if (showForm) {
+      formHeading.current?.focus()
+    } else if (restoreTriggerFocus.current) {
+      restoreTriggerFocus.current = false
+      writeReviewButton.current?.focus()
+    }
+  }, [showForm])
+
+  const handleWriteReviewClick = () => {
+    setSubmitError("")
+    setShowForm(true)
+  }
 
   useEffect(() => {
     fetchReviews()
   }, [])
 
   const fetchReviews = async () => {
+    setLoading(true)
     setLoadError(false)
     try {
       const q = query(
@@ -36,12 +79,24 @@ function ReviewsPageContent() {
         where("status", "==", "APPROVED")
       )
       const snap = await getDocs(q)
-      const allApproved = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      const allApproved: PublicReview[] = []
+      for (const review of snap.docs) {
+        const { message, displayName, rating, createdAt, adminReply } = review.data()
+        if (typeof message !== "string" || !message.trim()) continue
+        allApproved.push({
+          id: review.id,
+          message,
+          displayName: typeof displayName === "string" ? displayName.trim() : "",
+          rating: typeof rating === "number" && Number.isInteger(rating) && rating >= 1 && rating <= 5 ? rating : null,
+          createdAtSeconds: Number.isFinite(createdAt?.seconds) ? createdAt.seconds : 0,
+          adminReply: typeof adminReply === "string" ? adminReply.trim() : "",
+        })
+      }
       // Sort in memory to avoid requiring a Firestore composite index
-      allApproved.sort((a: any, b: any) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+      allApproved.sort((a, b) => b.createdAtSeconds - a.createdAtSeconds)
       setReviews(allApproved)
-    } catch (err) {
-      console.error(err)
+    } catch {
+      console.warn("Could not load community reviews.")
       setLoadError(true)
     } finally {
       setLoading(false)
@@ -50,128 +105,84 @@ function ReviewsPageContent() {
 
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!user || !message.trim()) return
+    if (!user || !rating || !message.trim() || submitting) return
 
     const name = (user.displayName || "Anonymous").slice(0, 100)
     setSubmitting(true)
     setSubmitError("")
     try {
-      await addDoc(collection(db, "reviews"), {
+      await setDoc(doc(db, "reviews", user.uid), {
         uid: user.uid,
         displayName: name,
         photoURL: null,
         rating,
-        message,
+        message: message.trim(),
         status: "PENDING",
         createdAt: serverTimestamp()
       })
       setSubmitSuccess(true)
       setShowForm(false)
       setMessage("")
-      setRating(5)
+      setRating(0)
     } catch (err) {
-      console.error("Error submitting review", err)
-      setSubmitError("Your review could not be sent. Please check your connection and try again.")
+      setSubmitError(err instanceof FirebaseError && err.code === "permission-denied"
+        ? "This account may already have a review. Contact support if you need help updating it."
+        : "Your review could not be sent. Please check your connection and try again.")
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 mt-16 relative min-h-[105vh]">
-      <div className="text-center mb-12 relative z-10">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.5, ease: "easeOut" }}
-        >
-          <MessageSquareQuote className="w-16 h-16 text-indigo-400 mx-auto mb-6" />
-        </motion.div>
-        <motion.h1 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.1, ease: "easeOut" }}
-          className="text-4xl md:text-6xl font-bold tracking-tighter mb-6 text-zinc-900 dark:text-white"
-        >
-          User Reviews
-        </motion.h1>
-        <motion.p 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.2, ease: "easeOut" }}
-          className="text-xl text-zinc-600 dark:text-zinc-400 max-w-2xl mx-auto mb-8"
-        >
-          Community-submitted feedback about using TakeoutFix. Results can vary by export, device, browser, and file type.
-        </motion.p>
+    <div>
+      {!showForm && <div className="mb-8">
 
         {/* Review Action */}
         {!showForm && !submitSuccess && (
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, delay: 0.3 }}
-          >
+          <div>
             {user ? <Button
+              ref={writeReviewButton}
               onClick={handleWriteReviewClick}
               size="lg" 
-              className="btn-monochrome-primary rounded-full px-8 py-3 font-semibold"
+              className="btn-monochrome-primary rounded-lg px-5 font-semibold"
             >
-            Write a Review
-            </Button> : <a href="/login" className="btn-monochrome-primary inline-flex rounded-full px-8 py-3 font-semibold">Sign in to write a review</a>}
-          </motion.div>
+              Write a review
+            </Button> : <a href="/login" className="btn-monochrome-primary inline-flex min-h-11 items-center rounded-lg px-5 font-semibold">Sign in to write a review</a>}
+          </div>
         )}
 
         {submitSuccess && (
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="inline-block bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 px-6 py-3 rounded-full text-sm font-medium"
+          <p role="status"
+            className="inline-block rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm font-medium text-emerald-700 dark:text-emerald-400"
           >
-            Thank you! Your review was submitted for moderation.
-          </motion.div>
+            Your review was submitted for moderation.
+          </p>
         )}
-      </div>
+      </div>}
 
       {/* SUBMISSION FORM */}
       {showForm && (
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4 }}
-          className="max-w-2xl mx-auto mb-16 relative z-10"
-        >
-            <form onSubmit={handleSubmitReview} className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-xl text-left">
-              <h3 className="text-xl font-bold mb-6 text-zinc-900 dark:text-white">Write your Review</h3>
+        <div className="relative z-10 mb-10 max-w-2xl">
+            <form onSubmit={handleSubmitReview} className="rounded-lg border border-zinc-200 bg-zinc-50 p-6 text-left dark:border-zinc-800 dark:bg-zinc-900">
+              <h2 ref={formHeading} tabIndex={-1} className="mb-6 text-xl font-bold text-foreground">Write your review</h2>
 
               <div className="mb-6">
-                <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2">Rating</label>
-                <div className="flex gap-2" role="group" aria-label="Rating">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <button
-                      key={star}
-                      type="button"
-                      onClick={() => setRating(star)}
-                      aria-label={`${star} ${star === 1 ? 'star' : 'stars'}`}
-                      aria-pressed={rating === star}
-                      className="p-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
-                    >
-                      <Star className={`w-8 h-8 ${rating >= star ? 'fill-amber-400 text-amber-400' : 'text-zinc-300 dark:text-zinc-700'}`} />
-                    </button>
-                  ))}
-                </div>
+                <RatingField label="Choose a rating" rating={rating} onChange={setRating} />
               </div>
 
               <div className="mb-6">
                 <label htmlFor="review-message" className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2">Message</label>
+                <p id="review-visibility" className="mb-2 text-sm text-zinc-600 dark:text-zinc-400">Each account has one review. Approved reviews display your account name and message publicly.</p>
                 <textarea
                   id="review-message"
+                  aria-describedby="review-visibility"
                   required
                   maxLength={2000}
                   rows={4}
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder="How was your experience using TakeoutFix?"
-                  className="w-full bg-zinc-50 dark:bg-black border border-zinc-200 dark:border-zinc-800 rounded-lg p-3 text-zinc-900 dark:text-white focus:outline-none focus:border-indigo-500 resize-none"
+                  className="w-full resize-y rounded-md border border-input bg-background p-3 text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                 ></textarea>
               </div>
 
@@ -179,82 +190,54 @@ function ReviewsPageContent() {
               {!user && <p className="mb-4 text-sm text-zinc-600 dark:text-zinc-400"><a className="underline" href="/login">Sign in</a> to submit your review.</p>}
 
               <div className="flex justify-end gap-3">
-                <Button type="button" variant="ghost" onClick={() => setShowForm(false)}>Cancel</Button>
-                <Button type="submit" disabled={!user || submitting || !message.trim()} className="btn-monochrome-primary">
-                  {submitting ? "Submitting..." : <><Send className="w-4 h-4 mr-2" /> Submit Review</>}
+                <Button type="button" variant="ghost" onClick={() => {
+                  restoreTriggerFocus.current = true
+                  setShowForm(false)
+                }}>Cancel</Button>
+                <Button type="submit" disabled={!user || !rating || submitting || !message.trim()} className="btn-monochrome-primary">
+                  {submitting ? "Submitting…" : "Submit review"}
                 </Button>
               </div>
             </form>
-        </motion.div>
+        </div>
       )}
 
-      {/* Sponsored Placement Above Reviews - only shown on mobile/tablet when vertical sidebar ads are hidden */}
-      <div className="xl:hidden w-full mb-8 relative z-10">
-        <AdUnit placement="ARTICLE_TOP" type="compact" />
-      </div>
-
-      {/* REVIEWS GRID */}
       {loading ? (
-        <div className="text-center py-20 text-zinc-500 dark:text-zinc-400">Loading reviews...</div>
+        <ReviewsLoading />
       ) : loadError ? (
-        <div role="alert" className="text-center py-20 text-zinc-600 dark:text-zinc-400">Reviews could not be loaded. Please try again later.</div>
+        <div className="min-h-44 rounded-lg border border-zinc-200 p-5 dark:border-zinc-800">
+          <p role="alert" className="mb-4 text-zinc-600 dark:text-zinc-400">Reviews could not be loaded.</p>
+          <Button type="button" variant="outline" onClick={fetchReviews}>Try again</Button>
+        </div>
       ) : reviews.length === 0 ? (
-        <div className="text-center py-20 bg-white dark:bg-zinc-900/40 rounded-2xl border border-zinc-200 dark:border-zinc-800 relative z-10 shadow-sm">
-          <Star className="w-12 h-12 text-zinc-300 dark:text-zinc-700 mx-auto mb-4" />
-          <p className="text-zinc-600 dark:text-zinc-400 font-medium">No reviews have been published yet.</p>
+        <div className="rounded-lg border border-zinc-200 p-5 dark:border-zinc-800">
+          <p role="status" className="text-sm text-zinc-600 dark:text-zinc-400">No reviews have been published yet.</p>
         </div>
       ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 relative z-10 items-start">
-          {reviews.map((review, idx) => (
-            <motion.div
-              key={review.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, delay: Math.min(0.5, idx * 0.08), ease: "easeOut" }}
-              className="h-full"
-            >
-              <Card className="review-card bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors group h-full flex flex-col justify-between shadow-sm">
-                <CardContent className="pt-6 flex flex-col h-full justify-between">
-                  <div>
-                    <div className="flex text-amber-400 mb-4">
-                      {[...Array(review.rating || 5)].map((_, i) => (
-                        <Star key={i} className="w-4 h-4 fill-amber-400" />
-                      ))}
-                    </div>
-                    <p className="text-zinc-700 dark:text-zinc-300 text-sm leading-relaxed mb-6 italic">"{review.message}"</p>
-                  </div>
-                  
-                  <div>
-                    <div className="flex items-center gap-3 mb-4">
-                      <div className="w-8 h-8 rounded-full bg-zinc-200 dark:bg-zinc-800 flex items-center justify-center text-xs font-bold uppercase text-zinc-700 dark:text-zinc-300">
-                        {review.displayName?.charAt(0) || "U"}
-                      </div>
-                      <div>
-                        <div className="text-sm font-medium text-zinc-900 dark:text-white transition-colors">{review.displayName || "Anonymous User"}</div>
-                        <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                          {review.createdAt?.seconds ? new Date(review.createdAt.seconds * 1000).toLocaleDateString() : "Recently"}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* ADMIN REPLY SECTION */}
-                    {review.adminReply && (
-                      <div className="mt-4 pt-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 rounded-b-lg -mx-6 -mb-6 px-6 pb-6 text-left">
-                        <div className="flex items-start gap-2">
-                          <CornerDownRight className="w-4 h-4 text-zinc-400 mt-1 flex-shrink-0" />
-                          <div>
-                            <div className="text-xs font-bold text-zinc-500 dark:text-zinc-300 uppercase tracking-wider mb-1">Developer Reply</div>
-                            <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">{review.adminReply}</p>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
+        <ol role="list" aria-label="Published reviews" className="max-w-3xl divide-y divide-border border-y border-border">
+          {reviews.map(review => (
+            <li key={review.id} className="min-w-0 space-y-3 py-5">
+              <figure className="space-y-3">
+                <figcaption className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+                  <span className="min-w-0 break-words font-medium text-foreground">{review.displayName || "Anonymous"}</span>
+                  {review.createdAtSeconds > 0 && (
+                    <span className="text-muted-foreground">{new Date(review.createdAtSeconds * 1000).toLocaleDateString()}</span>
+                  )}
+                  {review.rating !== null && (
+                    <span className="text-muted-foreground">{review.rating} out of 5 stars</span>
+                  )}
+                </figcaption>
+                <blockquote className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">{review.message}</blockquote>
+              </figure>
+              {review.adminReply && (
+                <div className="rounded-md bg-muted p-3 text-sm leading-relaxed">
+                  <p className="mb-1 font-medium text-foreground">Developer reply</p>
+                  <p className="whitespace-pre-wrap break-words text-muted-foreground">{review.adminReply}</p>
+                </div>
+              )}
+            </li>
           ))}
-        </div>
+        </ol>
       )}
     </div>
   )

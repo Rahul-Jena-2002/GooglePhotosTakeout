@@ -14,6 +14,7 @@ import { useToastStore } from "../../store/useToastStore"
 import { createAdminInviteNotification, sendAdminInviteEmail } from "../../lib/adminNotify"
 import { isSuperAdminEmail } from "../../lib/adminAuth"
 import { UserAvatar } from "../../components/common/UserAvatar"
+import { Skeleton } from "../../components/ui/skeleton"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -26,6 +27,28 @@ interface AdminInvite {
   createdAt: Timestamp | null
   status: 'pending' | 'accepted' | 'revoked'
   expiresAt: Timestamp | null
+}
+
+type ListStatus = "loading" | "ready" | "failed"
+
+function TeamListStatus({ status, label, retry }: { status: ListStatus; label: string; retry: () => void }) {
+  return (
+    <div className="space-y-3 px-6 py-5 text-sm text-muted-foreground">
+      {status === "loading" ? (
+        <>
+          <p role="status">Loading {label}…</p>
+          <Skeleton aria-hidden="true" className="h-10 w-full" />
+        </>
+      ) : (
+        <>
+          <p role="alert">Could not load {label}.</p>
+          <button type="button" onClick={retry} className="rounded-md border border-border px-3 py-2 font-medium text-foreground hover:bg-muted">
+            Retry
+          </button>
+        </>
+      )}
+    </div>
+  )
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -115,9 +138,9 @@ function InviteModal({ onClose, onSend, existingEmails }: InviteModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" />
+      <div className="absolute inset-0 bg-black/70" />
       <div
-        className="relative bg-zinc-950 border border-zinc-800 rounded-2xl w-full max-w-md shadow-2xl"
+        className="relative bg-zinc-950 border border-zinc-800 rounded-2xl w-full max-w-md shadow-md"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
@@ -288,7 +311,7 @@ function RoleDropdown({ admin, currentUserUid, isRootAdmin, onRoleChange }: Role
       </button>
 
       {open && (
-        <div className="absolute top-full mt-1.5 left-0 z-20 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl overflow-hidden w-44 py-1">
+        <div className="absolute top-full mt-1.5 left-0 z-20 bg-zinc-900 border border-zinc-700 rounded-xl shadow-md overflow-hidden w-44 py-1">
           {ALL_ROLES.map(r => (
             <button
               key={r}
@@ -315,13 +338,16 @@ export default function AdminTeam() {
   const { adminData, user } = useAuth()
   const [admins, setAdmins] = useState<AdminData[]>([])
   const [invites, setInvites] = useState<AdminInvite[]>([])
-  const [loadingAdmins, setLoadingAdmins] = useState(true)
-  const [loadingInvites, setLoadingInvites] = useState(true)
+  const [adminsStatus, setAdminsStatus] = useState<ListStatus>("loading")
+  const [invitesStatus, setInvitesStatus] = useState<ListStatus>("loading")
+  const [adminsAttempt, setAdminsAttempt] = useState(0)
+  const [invitesAttempt, setInvitesAttempt] = useState(0)
   const [now, setNow] = useState(() => Date.now())
   const [showInviteModal, setShowInviteModal] = useState(false)
 
   const isRootAdmin = user?.emailVerified === true && isSuperAdminEmail(user.email)
   const isSuperAdmin = adminData?.role === "SUPER_ADMIN" || isRootAdmin
+  const canInvite = isSuperAdmin && adminsStatus === "ready" && invitesStatus === "ready"
   const addToast = useToastStore.getState().addToast
 
   // ── Realtime listeners ────────────────────────────────────────────────────
@@ -332,28 +358,37 @@ export default function AdminTeam() {
   }, [])
 
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, "admins"), (snap) => {
-      setAdmins(snap.docs.map(d => d.data() as AdminData))
-      setLoadingAdmins(false)
-    }, (err) => {
-      console.error("Admins listener error:", err)
-      setLoadingAdmins(false)
+    const unsub = onSnapshot(collection(db, "admins"), { includeMetadataChanges: true }, (snap) => {
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return
+      setAdmins(snap.docs.map(d => ({ ...d.data(), uid: d.id } as AdminData)))
+      setAdminsStatus("ready")
+    }, () => {
+      setAdmins([])
+      setAdminsStatus("failed")
+      setShowInviteModal(false)
     })
     return () => unsub()
-  }, [])
+  }, [adminsAttempt])
 
   useEffect(() => {
-    if (!isSuperAdmin) return
+    if (!isSuperAdmin) {
+      setInvites([])
+      setInvitesStatus("loading")
+      setShowInviteModal(false)
+      return
+    }
     const q = query(collection(db, "adminInvites"), where("status", "==", "pending"))
-    const unsub = onSnapshot(q, (snap) => {
-      setInvites(snap.docs.map(d => ({ id: d.id, ...d.data() } as AdminInvite)))
-      setLoadingInvites(false)
-    }, (err) => {
-      console.error("Invites listener error:", err)
-      setLoadingInvites(false)
+    const unsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return
+      setInvites(snap.docs.map(d => ({ ...d.data(), id: d.id } as AdminInvite)))
+      setInvitesStatus("ready")
+    }, () => {
+      setInvites([])
+      setInvitesStatus("failed")
+      setShowInviteModal(false)
     })
     return () => unsub()
-  }, [isSuperAdmin])
+  }, [isSuperAdmin, invitesAttempt])
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
@@ -430,27 +465,25 @@ export default function AdminTeam() {
     })
 
     // 2. Write in-app notification (real-time bell badge for logged-in user and inviter)
+    let notificationConfirmed = false
     try {
       await createAdminInviteNotification(email, role, inviterName, expiresAt, inviteRef.id, user?.email || adminData?.email)
-    } catch (e) {
-      console.warn("[AdminTeam] Failed to create in-app notification:", e)
+      notificationConfirmed = true
+    } catch {
+      console.warn("[AdminTeam] In-app notification could not be confirmed.")
     }
 
     // 3. Send email via EmailJS
     const emailResult = await sendAdminInviteEmail(email, role, inviterName, expiresAt, inviteRef.id)
 
-    if (emailResult.success) {
-      addToast(`Invite sent to ${email} — email delivered and in-app notification created.`, "success")
-    } else {
-      // Email not configured or failed — in-app notification was still created
-      addToast(
-        `Invite created for ${email} as ${role.replace("_", " ")}. In-app notification sent.` +
-        (emailResult.error?.includes("EmailJS not configured")
-          ? " (Email keys not configured — add keys in Admin -> Keys & Secrets)"
-          : ` Email delivery: ${emailResult.error}`),
-        emailResult.error?.includes("EmailJS not configured") ? "info" : "warning"
-      )
-    }
+    const notificationStatus = notificationConfirmed
+      ? "In-app notification created."
+      : "In-app notification could not be confirmed."
+    const emailStatus = emailResult.success ? "Email submitted." : emailResult.error
+    addToast(
+      `Invite created for ${email}. ${notificationStatus} ${emailStatus}`,
+      notificationConfirmed && emailResult.success ? "success" : "warning"
+    )
   }
 
   const handleRevokeInvite = async (invite: AdminInvite) => {
@@ -487,7 +520,8 @@ export default function AdminTeam() {
         {isSuperAdmin && (
           <button
             onClick={() => setShowInviteModal(true)}
-            className="btn-admin-primary whitespace-nowrap"
+            disabled={!canInvite}
+            className="btn-admin-primary whitespace-nowrap disabled:opacity-50"
           >
             <UserPlus className="w-4 h-4" />
             <span>Invite Member</span>
@@ -499,7 +533,7 @@ export default function AdminTeam() {
       <div>
         <div className="flex items-center gap-2 mb-3">
           <h2 className="text-xs font-bold uppercase tracking-widest text-zinc-500">Active Team</h2>
-          <span className="text-xs text-zinc-500">({admins.length})</span>
+          {adminsStatus === "ready" && <span className="text-xs text-zinc-500">({admins.length})</span>}
         </div>
         <p className="text-xs text-zinc-500 dark:text-zinc-400">Status is last reported and may be out of date after sign-out or a connection loss.</p>
         <div className="admin-panel-card rounded-xl overflow-hidden">
@@ -515,10 +549,13 @@ export default function AdminTeam() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                {loadingAdmins ? (
+                {adminsStatus !== "ready" ? (
                   <tr>
-                    <td colSpan={isSuperAdmin ? 5 : 4} className="px-6 py-8 text-center text-zinc-500">
-                      <RotateCcw className="w-4 h-4 animate-spin inline mr-2" /> Loading team...
+                    <td colSpan={isSuperAdmin ? 5 : 4}>
+                      <TeamListStatus status={adminsStatus} label="the admin team" retry={() => {
+                        setAdminsStatus("loading")
+                        setAdminsAttempt(attempt => attempt + 1)
+                      }} />
                     </td>
                   </tr>
                 ) : admins.length === 0 ? (
@@ -612,10 +649,11 @@ export default function AdminTeam() {
           </div>
 
           <div className="admin-panel-card rounded-xl overflow-hidden">
-            {loadingInvites ? (
-              <div className="px-6 py-8 text-center text-zinc-500 text-sm">
-                <RotateCcw className="w-4 h-4 animate-spin inline mr-2" /> Loading invitations...
-              </div>
+            {invitesStatus !== "ready" ? (
+              <TeamListStatus status={invitesStatus} label="pending invitations" retry={() => {
+                setInvitesStatus("loading")
+                setInvitesAttempt(attempt => attempt + 1)
+              }} />
             ) : pendingInvites.length === 0 ? (
               <div className="px-6 py-8 text-center">
                 <div className="w-10 h-10 rounded-full bg-zinc-100 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/40 flex items-center justify-center mx-auto mb-3">
@@ -713,7 +751,7 @@ export default function AdminTeam() {
       </div>
 
       {/* ── Invite Modal ── */}
-      {showInviteModal && (
+      {showInviteModal && canInvite && (
         <InviteModal
           onClose={() => setShowInviteModal(false)}
           onSend={handleSendInvite}

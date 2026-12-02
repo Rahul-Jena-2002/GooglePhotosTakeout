@@ -1,5 +1,5 @@
 import { doc, increment, runTransaction, type Firestore } from 'firebase/firestore'
-import { isValidUsageBatch } from './pendingUsage'
+import { isValidUsageBatch } from './pendingUsage.ts'
 
 export async function applyUsageBatch(db: Firestore, uid: string, batchId: string, bytes: number, files: number) {
   if (!isValidUsageBatch(batchId, bytes, files)) {

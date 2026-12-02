@@ -1,4 +1,4 @@
-import { Key, DollarSign, Tag, Gift } from "lucide-react"
+import { Key, DollarSign, Tag, Gift, Eye } from "lucide-react"
 
 export function PaymentNavTabs({
   activeTab,
@@ -8,6 +8,7 @@ export function PaymentNavTabs({
   onSelectTab: (tab: string) => void
 }>) {
   const tabs = [
+    { id: "preview", label: "Pricing Preview", shortLabel: "Preview", icon: Eye },
     { id: "providers", label: "Gateway Credentials", shortLabel: "Credentials", icon: Key },
     { id: "pricing", label: "Regional Pricing & Sync", shortLabel: "Regional Pricing", icon: DollarSign },
     { id: "campaigns", label: "Campaign Manager", shortLabel: "Campaigns", icon: Tag },
@@ -24,6 +25,8 @@ export function PaymentNavTabs({
             return (
               <button
                 key={t.id}
+                type="button"
+                aria-pressed={isActive}
                 onClick={() => onSelectTab(t.id)}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all border ${
                   isActive ? "t-tab-active" : "t-tab-inactive"
@@ -44,6 +47,8 @@ export function PaymentNavTabs({
           return (
             <button
               key={t.id}
+              type="button"
+              aria-pressed={isActive}
               onClick={() => onSelectTab(t.id)}
               className={`flex items-center gap-2 px-6 py-3 border-b-2 text-xs font-bold transition-all ${
                 isActive ? "t-subtab-active" : "t-subtab-inactive"

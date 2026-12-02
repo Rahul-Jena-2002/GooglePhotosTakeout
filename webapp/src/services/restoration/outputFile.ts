@@ -8,8 +8,10 @@ export async function getUniqueFileHandle(dir: FileSystemDirectoryHandle, filena
     try {
       await dir.getFileHandle(candidate);
     } catch (err) {
-      if (!(err instanceof DOMException) || err.name !== 'NotFoundError') throw err;
-      return dir.getFileHandle(candidate, { create: true });
+      if (!(err instanceof DOMException)) throw err;
+      if (err.name === 'NotFoundError') return dir.getFileHandle(candidate, { create: true });
+      // A directory occupies the name just as an existing file does.
+      if (err.name !== 'TypeMismatchError') throw err;
     }
     count++;
   }

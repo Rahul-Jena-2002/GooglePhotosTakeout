@@ -139,7 +139,7 @@ export default function AdminTierFeatures() {
     }
   }
 
-  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>, val: string, setVal: (s: string) => void) => {
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>, _val: string, setVal: (s: string) => void) => {
     const isCtrl = e.ctrlKey || e.metaKey
     if (!isCtrl) return
 
@@ -486,7 +486,7 @@ export default function AdminTierFeatures() {
                         {isAutoRendered && (
                           <div className="text-[9px] font-semibold mt-0.5 select-none truncate">
                             {isLimit ? (
-                              <span className="text-indigo-600 dark:text-indigo-400">⚡ Dynamic Limit</span>
+                              <span className="text-indigo-600 dark:text-indigo-400">Dynamic Limit</span>
                             ) : (
                               <span className="text-emerald-600 dark:text-emerald-400">Telemetry unavailable</span>
                             )}
@@ -516,7 +516,7 @@ export default function AdminTierFeatures() {
                         {isAutoRendered && (
                           <div className="text-[9px] font-semibold mt-0.5 select-none truncate">
                             {isLimit ? (
-                              <span className="text-indigo-600 dark:text-indigo-400">⚡ Dynamic Limit</span>
+                              <span className="text-indigo-600 dark:text-indigo-400">Dynamic Limit</span>
                             ) : (
                               <span className="text-emerald-600 dark:text-emerald-400">Telemetry unavailable</span>
                             )}
@@ -546,7 +546,7 @@ export default function AdminTierFeatures() {
                         {isAutoRendered && (
                           <div className="text-[9px] font-semibold mt-0.5 select-none truncate">
                             {isLimit ? (
-                              <span className="text-indigo-600 dark:text-indigo-400">⚡ Dynamic Limit</span>
+                              <span className="text-indigo-600 dark:text-indigo-400">Dynamic Limit</span>
                             ) : (
                               <span className="text-emerald-600 dark:text-emerald-400">Telemetry unavailable</span>
                             )}
@@ -576,7 +576,7 @@ export default function AdminTierFeatures() {
                         {isAutoRendered && (
                           <div className="text-[9px] font-semibold mt-0.5 select-none truncate">
                             {isLimit ? (
-                              <span className="text-indigo-600 dark:text-indigo-400">⚡ Dynamic Limit</span>
+                              <span className="text-indigo-600 dark:text-indigo-400">Dynamic Limit</span>
                             ) : (
                               <span className="text-emerald-600 dark:text-emerald-400">Telemetry unavailable</span>
                             )}
@@ -613,7 +613,7 @@ export default function AdminTierFeatures() {
 
           <div className="mt-4 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-900/40 border t-border-subtle text-[11px] text-zinc-500 space-y-1">
             <div>
-              💡 <strong>Dynamic Limit Thresholds:</strong> Automatically populates with live device and file size limits from the Plan Thresholds configuration.
+              <strong>Dynamic limits</strong> use the device and file size values in Plan Thresholds.
             </div>
             <div>
               <strong>Dynamic Telemetry:</strong> Recovery accuracy is unavailable until the underlying processing totals can be verified.

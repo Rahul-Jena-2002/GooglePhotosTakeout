@@ -1,20 +1,20 @@
 import { useState, useEffect } from "react"
-import { doc, onSnapshot, setDoc, collection, addDoc } from "firebase/firestore"
+import { doc, onSnapshot, setDoc, collection } from "firebase/firestore"
 import { db } from "../../firebase"
 import { useAuth } from "../../contexts/AuthContext"
 import { isEmulatorDevelopment, isVerifiedSuperAdmin } from "../../lib/adminAuth"
 import { useToastStore } from "../../store/useToastStore"
 import {
-  Package, RefreshCw, ExternalLink, Copy, Check, Search, Filter,
-  DollarSign, Globe, Shield, Sparkles, Tag, Plus,
-  Layers, ToggleLeft, ToggleRight, CheckCircle2, AlertCircle
+  Package, RefreshCw, ExternalLink, Copy, Check, Search,
+  Globe, Shield,
+  Layers, CheckCircle2, AlertCircle
 } from "lucide-react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card"
 import { Button } from "../../components/ui/button"
 import { Input } from "../../components/ui/input"
 
-import { REGIONS_CONFIG, PLANS_CONFIG, REGION_DOC_IDS } from "../../lib/dodo/constants"
-import type { PlanCode, RegionCode } from "../../lib/dodo/types"
+import { REGIONS_CONFIG, REGION_DOC_IDS } from "../../lib/dodo/constants"
+import { saveImportedDodoCatalogue } from "../../lib/dodo/importCatalogue"
+import type { PlanCode } from "../../lib/dodo/types"
 import { getApiUrl } from "../../lib/api/apiUrl"
 import { apiClient } from "../../lib/api/apiClient"
 
@@ -140,7 +140,7 @@ export default function AdminProductCatalogue() {
     let cfUrl = ''
     try {
       cfUrl = resolveSyncUrl('sync-dodo-prices', cloudFunctionUrl)
-      const dodoKeyToSend = dodoTestMode ? credentials.dodo_test_api_key : (credentials.dodo_api_key || credentials.dodo_test_api_key)
+      const dodoKeyToSend = dodoTestMode ? credentials.dodo_test_api_key : credentials.dodo_api_key
 
       if (!dodoKeyToSend) {
         useToastStore.getState().addToast(`Please configure your Dodo API Key (${dodoTestMode ? 'Test' : 'Live'}) in Payment Gateway settings first.`, 'error')
@@ -164,6 +164,7 @@ export default function AdminProductCatalogue() {
       if (!data.success) {
         throw new Error(data.error || 'Failed to fetch products')
       }
+      if (data.envMode !== (dodoTestMode ? "test" : "live")) throw new Error("Dodo returned a different environment.")
 
       const mergedMap: Record<string, Record<string, string>> = JSON.parse(JSON.stringify(dodoProducts || {}))
       const mergedFullMap: Record<string, Record<string, string>> = JSON.parse(JSON.stringify(dodoProductsFull || {}))
@@ -190,9 +191,6 @@ export default function AdminProductCatalogue() {
         }
       }
 
-      setDodoProducts(mergedMap)
-      setDodoProductsFull(mergedFullMap)
-
       // Save to settings/global
       const productField = dodoTestMode ? "dodo_products_test" : "dodo_products_live"
       const fullField = dodoTestMode ? "dodo_products_full_test" : "dodo_products_full"
@@ -204,28 +202,11 @@ export default function AdminProductCatalogue() {
         updatePayload.dodo_products = mergedMap
         updatePayload.dodo_products_full = mergedFullMap
       }
-      await setDoc(doc(db, "settings", "global"), updatePayload, { merge: true })
+      await saveImportedDodoCatalogue(db, dodoTestMode, updatePayload, data.mappedPrices)
+      setDodoProducts(mergedMap)
+      setDodoProductsFull(mergedFullMap)
 
-      // Update pricing tiers
-      if (data.mappedPrices) {
-        for (const [rCode, pPrices] of Object.entries(data.mappedPrices as Record<string, any>)) {
-          const docId = REGION_DOC_IDS[rCode]
-          if (!docId) continue
-          const updateTier: any = {}
-          if (pPrices.recovery_pass?.amount) updateTier['recovery_pass.current'] = pPrices.recovery_pass.amount
-          if (pPrices.pro?.amount) updateTier['pro_lifetime.current'] = pPrices.pro.amount
-          if (pPrices.super?.amount) updateTier['super_lifetime.current'] = pPrices.super.amount
-          if (pPrices.recovery_pass?.currency) updateTier['currency_code'] = pPrices.recovery_pass.currency
-
-          if (Object.keys(updateTier).length > 0) {
-            try {
-              await setDoc(doc(db, "pricing_tiers", docId), updateTier, { merge: true })
-            } catch (_) {}
-          }
-        }
-      }
-
-      useToastStore.getState().addToast(`✅ Successfully fetched & linked ${count} products from Dodo (${data.envMode.toUpperCase()} mode)!`, 'success')
+      useToastStore.getState().addToast(`Linked ${count} Dodo products (${data.envMode.toUpperCase()} mode).`, 'success')
 
     } catch (err: any) {
       useToastStore.getState().addToast(`Fetch failed: ${err.message}`, 'error')
@@ -293,7 +274,7 @@ export default function AdminProductCatalogue() {
 
       const created = (data.results || []).filter((r: any) => r.method === 'CREATE').length
       const patched = (data.results || []).filter((r: any) => r.method === 'PATCH').length
-      useToastStore.getState().addToast(`🚀 Dodo Sync Complete: ${created} created, ${patched} updated!`, 'success')
+      useToastStore.getState().addToast(`Dodo sync finished. ${created} created, ${patched} updated.`, 'success')
 
     } catch (err: any) {
       useToastStore.getState().addToast(`Provisioning error: ${err.message}`, 'error')
@@ -348,7 +329,7 @@ export default function AdminProductCatalogue() {
           const productField = dodoTestMode ? "dodo_products_test" : "dodo_products_live"
           await setDoc(doc(db, "settings", "global"), { [productField]: newMap }, { merge: true })
         }
-        useToastStore.getState().addToast(`✅ ${PLAN_META[planCode].name} synced to Dodo!`, 'success')
+        useToastStore.getState().addToast(`${PLAN_META[planCode].name} synced to Dodo.`, 'success')
       } else {
         throw new Error(data.results?.[0]?.error || 'Failed to sync')
       }
@@ -459,10 +440,8 @@ export default function AdminProductCatalogue() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-zinc-800/80">
         <div>
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-500 to-purple-500 p-0.5 shadow-lg shadow-indigo-500/20">
-              <div className="w-full h-full bg-zinc-950 rounded-[10px] flex items-center justify-center">
-                <Package className="w-5 h-5 text-indigo-400" />
-              </div>
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
+              <Package aria-hidden="true" className="h-5 w-5" />
             </div>
             <div>
               <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2.5">
@@ -502,7 +481,7 @@ export default function AdminProductCatalogue() {
             {isProvisioningAll ? (
               <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Provisioning 8 Regions...</>
             ) : (
-              <><Sparkles className="w-3.5 h-3.5 text-amber-400" /> Auto-Provision All</>
+              "Auto-Provision All"
             )}
           </Button>
 
@@ -583,7 +562,7 @@ export default function AdminProductCatalogue() {
             <option value="all">All Regions (8)</option>
             {DODO_REGIONS.map(r => (
               <option key={r.key} value={r.key}>
-                {r.flag} {r.label} ({r.currency})
+                {r.label} ({r.currency})
               </option>
             ))}
           </select>
@@ -622,7 +601,6 @@ export default function AdminProductCatalogue() {
                 {/* Top badges: Flag, Region, Tier Badge */}
                 <div className="flex items-center justify-between gap-2 mb-3">
                   <div className="flex items-center gap-2">
-                    <span className="text-base">{item.regionFlag}</span>
                     <span className="text-xs font-bold text-zinc-300">{item.regionName}</span>
                     <span className="text-[10px] font-mono text-zinc-500 uppercase">({item.currency})</span>
                   </div>

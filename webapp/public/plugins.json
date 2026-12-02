@@ -1,0 +1,74 @@
+{
+  "plugins": [
+    {
+      "id": "image-fixer",
+      "name": "Image Fixer",
+      "tagline": "Repair corrupted or truncated images",
+      "description": "Automatically detects malformed JPEG/PNG headers that fail metadata writes and rebuilds clean image containers.",
+      "version": "3.2.0",
+      "badge": "Extension",
+      "core": false,
+      "builtIn": false,
+      "routeKey": "image-fixer",
+      "learnMoreUrl": "https://takeoutfix.pages.dev/docs",
+      "downloadUrl": "https://takeoutfix.pages.dev/plugins/image-fixer.jar",
+      "sha256": "4543435cff6bd6b79650f46b2afe34e857700cd06f97a1f2c499a216a51ccd8d"
+    },
+    {
+      "id": "duplicate-finder",
+      "name": "Duplicate Finder",
+      "tagline": "Exact SHA-256 & visually similar photos",
+      "description": "Finds exact byte-identical and visually similar duplicate photos in any folder with safe reversible quarantine.",
+      "version": "3.2.0",
+      "badge": "Extension",
+      "core": false,
+      "builtIn": false,
+      "routeKey": "duplicates",
+      "learnMoreUrl": "https://takeoutfix.pages.dev/guides/verify-restored-photo-metadata",
+      "downloadUrl": "https://takeoutfix.pages.dev/plugins/duplicate-finder.jar",
+      "sha256": "ecf44c07f1f04a73c2374fb26390996530c219999acd3929638e66847d1e2621"
+    },
+    {
+      "id": "video-encoder",
+      "name": "Video Encoder",
+      "tagline": "Repair containers & convert legacy videos",
+      "description": "Repairs broken video containers and converts legacy formats (.avi, .3gp, .wmv, .mov) to MP4 using FFmpeg.",
+      "version": "3.2.0",
+      "badge": "Extension",
+      "core": false,
+      "builtIn": false,
+      "routeKey": "video-encoder",
+      "learnMoreUrl": "https://takeoutfix.pages.dev/docs",
+      "downloadUrl": "https://takeoutfix.pages.dev/plugins/video-encoder.jar",
+      "sha256": "9bffe7bc747af336223195b0fa7addd6370128b9b7d653b714f53817a789a4fb"
+    },
+    {
+      "id": "metadata-editor",
+      "name": "Solo & Batch Metadata Editor",
+      "tagline": "Edit tags, shift time zones & strip GPS",
+      "description": "Inspect and update capture dates, camera tags, captions, time-zone offsets, and privacy GPS stripping in Solo or Batch mode.",
+      "version": "3.1.0",
+      "badge": "Extension",
+      "core": false,
+      "builtIn": false,
+      "routeKey": "metadata-editor",
+      "learnMoreUrl": "https://takeoutfix.pages.dev/docs",
+      "downloadUrl": "https://takeoutfix.pages.dev/plugins/metadata-editor.jar",
+      "sha256": "29c9aed5424fd6940275c28924e492f542aca8f98e8b59a983c1c270aaa5ee0c"
+    },
+    {
+      "id": "folder-compare",
+      "name": "Folder Comparison Engine",
+      "tagline": "Verify backups against original exports",
+      "description": "Audits restored folders against original Takeout archives to catch missing or altered files before cleaning up.",
+      "version": "3.0.0",
+      "badge": "Extension",
+      "core": false,
+      "builtIn": false,
+      "routeKey": "compare",
+      "learnMoreUrl": "https://takeoutfix.pages.dev/guides/verify-restored-photo-metadata",
+      "downloadUrl": "https://takeoutfix.pages.dev/plugins/folder-compare.jar",
+      "sha256": "2d9cc21da53a719cd4caabd451812fe107ec97b453e268df24be669e5cfd7b31"
+    }
+  ]
+}

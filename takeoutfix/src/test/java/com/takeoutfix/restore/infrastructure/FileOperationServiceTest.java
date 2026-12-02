@@ -14,14 +14,36 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @DisplayName("FileOperationService File Copy & Organization Tests")
 public class FileOperationServiceTest {
+    @Test
+    void resolvesTheSameResultsFolderForAnArchiveAndItsExtractedFolder(@TempDir Path root) {
+        Path destination = root.resolve("output");
+        Path restoreBase = destination.resolve("TakeoutFix Restore");
+        Path results = restoreBase.resolve("Takeout");
+        assertEquals(results.toFile(), FileOperationService.resolveRestoreDirectory(
+                root.resolve("Takeout").toFile(), destination.toFile()));
+        assertEquals(results.toFile(), FileOperationService.resolveRestoreDirectory(
+                root.resolve("Takeout.ZIP").toFile(), restoreBase.toFile()));
+    }
+
+    @Test
+    void preparesResultsInsideTheSelectedOutput(@TempDir Path root) throws IOException {
+        Path selected = Files.createDirectory(root.resolve("output"));
+        Path results = FileOperationService.resolveRestoreDirectory(root.resolve("Takeout").toFile(), selected.toFile()).toPath();
+        new FileOperationService().prepareOutputDirectory(selected, results);
+        assertTrue(Files.isDirectory(results));
+        assertTrue(results.toRealPath().startsWith(selected.toRealPath()));
+    }
+
 
     @Test
     void restoreLogDoesNotAppendToAnExistingFile(@TempDir Path root) throws IOException {
         Path existing = Files.writeString(root.resolve("restoration_log.log"), "keep this file");
-        try (var log = new FileOperationService().createRestoreLog(root)) {
+        var report = new FileOperationService().createRestoreLog(root);
+        try (var log = report.writer()) {
             log.println("new log entry");
         }
         assertEquals("keep this file", Files.readString(existing));
+        assertEquals("new log entry", Files.readString(report.path()).stripTrailing());
         try (var files = Files.list(root)) {
             assertTrue(files.anyMatch(path -> path.getFileName().toString().startsWith("restoration_log-")));
         }
@@ -128,7 +150,10 @@ public class FileOperationServiceTest {
         assertTrue(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "Junction creation timed out");
         assertEquals(0, process.exitValue(), "Could not create a temporary junction");
         try {
-            assertThrows(IOException.class, () -> new FileOperationService().copyToOutput(media.toFile(), input.toFile(), output.toFile()));
+            FileOperationService service = new FileOperationService();
+            assertThrows(IOException.class, () -> service.prepareOutputDirectory(output, junction.resolve("results")));
+            assertFalse(Files.exists(outside.resolve("results")));
+            assertThrows(IOException.class, () -> service.copyToOutput(media.toFile(), input.toFile(), output.toFile()));
             assertFalse(Files.exists(outside.resolve("photo.jpg")));
             assertEquals("original", Files.readString(media));
         } finally {

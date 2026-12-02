@@ -3,6 +3,8 @@ package com.takeoutfix.auth;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
@@ -83,6 +85,7 @@ public class CredentialStoreTest {
     }
 
     @Test
+    @EnabledOnOs(OS.WINDOWS)
     public void fallbackDoesNotRestoreStaleKeyringToken() throws Exception {
         Path config = java.nio.file.Files.createDirectory(tempDir.resolve("stale-keyring"));
         CredentialStore fake = new CredentialStore(config.toFile()) {
@@ -112,13 +115,63 @@ public class CredentialStoreTest {
     }
 
     @Test
-    public void unavailableKeyringStillUsesLegacyFallback() throws Exception {
+    public void unavailableKeyringWithoutDpapiKeepsSignInForThisSessionOnly() throws Exception {
         Path config = java.nio.file.Files.createDirectory(tempDir.resolve("fallback"));
+        var vault = config.resolve(".credentials.enc");
+        java.nio.file.Files.writeString(vault, "legacy backup");
+        CredentialStore fake = new CredentialStore(config.toFile()) {
+            @Override boolean saveToKeyring(String account, String serialized) { return false; }
+            @Override boolean supportsWindowsBackup() { return false; }
+            @Override org.json.JSONObject loadFromKeyring(String account) {
+                throw new AssertionError("Session-only metadata must not look up an old keyring record");
+            }
+        };
+        var session = new AuthSession("uid", "test@example.invalid", "Test", "", "fixture-id", "fixture-refresh", "free", 1);
+        var manager = new SessionManager(fake, null);
+        manager.save(session);
+        assertSame(session, manager.getCurrentSession());
+        assertFalse(java.nio.file.Files.exists(vault));
+        assertFalse(java.nio.file.Files.readString(config.resolve("session.json")).contains("fixture-refresh"));
+        assertFalse(fake.hasStoredCredential());
+        assertNull(fake.loadSession());
+        assertEquals(CredentialStore.StorageTier.NONE, fake.getStorageTier(session.getEmail()));
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    public void windowsFallbackMigratesLegacyCredentialsOnSuccessfulSave() throws Exception {
+        Path config = java.nio.file.Files.createDirectory(tempDir.resolve("windows-fallback"));
         CredentialStore fake = new CredentialStore(config.toFile()) {
             @Override boolean saveToKeyring(String account, String serialized) { return false; }
         };
-        fake.saveSession(new AuthSession("uid", "test@example.invalid", "Test", "", "id", "refresh", "free", 1));
-        assertTrue(java.nio.file.Files.exists(config.resolve(".credentials.enc")));
+        Path metadata = config.resolve("session.json");
+        java.nio.file.Files.writeString(metadata, """
+                {"uid":"uid","email":"fixture@example.invalid","tokenStorage":"ENCRYPTED_VAULT_FALLBACK"}
+                """);
+        var legacyKey = CredentialStore.class.getDeclaredMethod("deriveKey");
+        legacyKey.setAccessible(true);
+        byte[] iv = new byte[12];
+        var cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, (java.security.Key) legacyKey.invoke(fake),
+                new javax.crypto.spec.GCMParameterSpec(128, iv));
+        byte[] payload = cipher.doFinal("""
+                {"idToken":"legacy-id","refreshToken":"legacy-refresh"}
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var base64 = java.util.Base64.getEncoder();
+        Path vault = config.resolve(".credentials.enc");
+        java.nio.file.Files.writeString(vault, base64.encodeToString(iv) + ":" + base64.encodeToString(payload));
+
+        AuthSession legacy = fake.loadSession();
+        assertNotNull(legacy);
+        assertEquals("legacy-refresh", legacy.getRefreshToken());
+        fake.saveSession(legacy);
+
+        String encrypted = java.nio.file.Files.readString(vault);
+        assertTrue(encrypted.startsWith("dpapi-v1:"));
+        assertFalse(java.nio.file.Files.readString(metadata).contains("legacy-refresh"));
+        assertEquals("legacy-refresh", fake.loadSession().getRefreshToken());
+        java.nio.file.Files.writeString(vault, "dpapi-v1:AAAA");
+        assertNull(fake.loadSession());
     }
 
     @Test

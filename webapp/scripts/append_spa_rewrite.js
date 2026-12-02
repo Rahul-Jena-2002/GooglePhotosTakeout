@@ -2,7 +2,8 @@ import fs from 'fs';
 import path from 'path';
 
 const redirectsFile = path.resolve('dist/client/_redirects');
-const adminRewrite = '/admin/* /admin.html 200';
+// Workers canonicalizes /admin.html to /admin, which would redirect deep links.
+const adminRewrite = '/admin/* /admin 200';
 
 if (!fs.existsSync(redirectsFile)) {
   throw new Error('Missing dist/client/_redirects in the Cloudflare Worker assets.');

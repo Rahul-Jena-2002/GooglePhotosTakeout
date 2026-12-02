@@ -14,14 +14,18 @@ const indexablePages = [
   { loc: "/terms" },
   { loc: "/disclaimer" },
   { loc: "/guides" },
+  { loc: "/guides/restore-photo-metadata" },
+  { loc: "/guides/restore-multiple-takeout-zips" },
   { loc: "/docs" },
   { loc: "/guides/google-takeout-json-metadata-explained" },
   { loc: "/guides/how-to-save-takeout-photos-to-hard-drive-nas-cloud" },
   { loc: "/guides/google-takeout-common-errors-fix" },
   { loc: "/guides/verify-restored-photo-metadata" },
   { loc: "/guides/google-takeout-missing-photo-location" },
+  { loc: "/guides/google-takeout-heic-live-photos-metadata" },
+  { loc: "/guides/google-takeout-to-apple-photos-immich-synology" },
+  { loc: "/guides/google-takeout-video-timestamps-quicktime-utc" },
   { loc: "/restore-data" },
-  { loc: "/tool" },
 ];
 
 let mainXml = `<?xml version="1.0" encoding="UTF-8"?>

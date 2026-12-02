@@ -37,7 +37,7 @@ export function PaymentCredentialFields({ activeGateway, model }: { activeGatewa
                 {isEncrypted && (
                   <span className="text-[9px] font-bold px-2 py-0.5 rounded-full border shrink-0"
                         >
-                    {mekKey ? "🔓 Decrypted" : "🔒 Encrypted"}
+                    {mekKey ? "Decrypted" : "Encrypted"}
                   </span>
                 )}
               </div>
@@ -50,7 +50,7 @@ export function PaymentCredentialFields({ activeGateway, model }: { activeGatewa
                       type={def.sensitive && !visibleKeys[def.id] ? "password" : "text"}
                       disabled={isEncrypted && !mekKey}
                       placeholder={isEncrypted && !mekKey
-                        ? "🔒 Locked — Enter MEK in banner above to decrypt"
+                        ? "Enter the MEK above to decrypt"
                         : def.placeholder}
                       value={displayVal}
                       onChange={(e) => {

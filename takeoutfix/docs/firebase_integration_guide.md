@@ -40,7 +40,7 @@ TakeoutFix leverages a serverless architecture provided by Google Firebase to ha
   * **Secure HTTPS Delivery**: Automatic SSL certificate provisioning.
   * **Asset Routing**: Configured to route all navigation requests back to `index.html` for clean client-side routing (`react-router-dom`).
   * **Custom Verification Hosting**: Houses the static `ads.txt` file at the domain root for Google AdSense monetization authorization.
-  * **WASM & Worker Compilation hosting**: Serves heavy client-side assets, including background thread files like `ProcessWorker.js` for multi-threaded photo parsing.
+  * **WASM and worker assets**: Serves the compiled restoration worker and the ExifTool WebAssembly binary for local metadata processing.
 
 ---
 

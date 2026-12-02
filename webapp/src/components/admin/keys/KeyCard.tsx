@@ -26,14 +26,18 @@ export function KeyCard({
   const [isOverwriting, setIsOverwriting] = useState(false)
 
   useEffect(() => {
+    let cancelled = false
+    setRevealed(false)
     const loadValue = async () => {
       if (entry.sensitive && entry.value?.startsWith("enc:v1:") && mekKey) {
         try {
           const decVal = await decrypt(entry.value, mekKey)
+          if (cancelled) return
           setDecrypted(decVal)
           setDraft(decVal)
-        } catch (err) {
-          console.warn("Key decryption skipped or failed with active MEK:", err)
+        } catch {
+          if (cancelled) return
+          console.warn("Could not decrypt the credential with the active master key.")
           setDecrypted("")
           setDraft("")
         }
@@ -45,6 +49,7 @@ export function KeyCard({
       setIsOverwriting(false)
     }
     loadValue()
+    return () => { cancelled = true }
   }, [entry.value, mekKey, entry.sensitive])
 
   const displayValue = editing ? draft : (decrypted || entry.value || "")

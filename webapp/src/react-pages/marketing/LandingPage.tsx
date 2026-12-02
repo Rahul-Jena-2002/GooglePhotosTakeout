@@ -236,7 +236,7 @@ export default function LandingPage() {
         <AdUnit type="horizontal" slot="2" />
       </div>
 
-      {/* 4. SOLUTION (BEFORE / AFTER - INTERACTIVE COMPARE SLIDER) */}
+      {/* Sample before and after restoration */}
       <section className="w-full py-24 sm:py-32 relative z-10">
         <div className="max-w-7xl mx-auto px-4 text-center">
           <h2 className="text-4xl md:text-5xl font-bold tracking-tighter mb-16">The TakeoutFix Solution</h2>

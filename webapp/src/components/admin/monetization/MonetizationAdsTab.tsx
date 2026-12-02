@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import { useState } from "react";
+import { AdEmbedFrame } from "../../monetization/AdEmbedFrame";
 import type {
   AdProvider,
   AdUnit,
@@ -12,13 +13,9 @@ import {
   Trash2,
   ToggleLeft,
   ToggleRight,
-  Code2,
-  Image as ImageIcon,
-  ExternalLink,
   Save,
   X,
   Eye,
-  Layers,
 } from "lucide-react";
 
 interface AdsTabProps {
@@ -317,8 +314,8 @@ export default function MonetizationAdsTab({
 
       {/* ─── Modal: Edit / New Ad Unit ─── */}
       {editingUnit && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-xl bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 animate-in fade-in">
+          <div className="w-full max-w-xl bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-md space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <div>
                 <h3 className="text-base font-bold text-white">Configure Ad Unit</h3>
@@ -525,8 +522,8 @@ export default function MonetizationAdsTab({
 
       {/* ─── Modal: Edit / New Provider ─── */}
       {editingProvider && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 animate-in fade-in">
+          <div className="w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-md space-y-4">
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <h3 className="text-base font-bold text-white">Add Ad Provider</h3>
               <button onClick={() => setEditingProvider(null)} className="text-zinc-500 hover:text-white">
@@ -592,8 +589,8 @@ export default function MonetizationAdsTab({
 
       {/* ─── Modal: Quick Preview Unit ─── */}
       {previewUnit && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-lg bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 animate-in fade-in">
+          <div className="w-full max-w-lg bg-zinc-950 border border-zinc-800 rounded-2xl p-6 shadow-md space-y-4">
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <h3 className="text-sm font-bold text-white">Preview: {previewUnit.name}</h3>
               <button onClick={() => setPreviewUnit(null)} className="text-zinc-500 hover:text-white">
@@ -603,7 +600,7 @@ export default function MonetizationAdsTab({
 
             <div className="p-4 bg-zinc-900/50 border border-dashed border-zinc-800 rounded-xl">
               {previewUnit.embedCode ? (
-                <div dangerouslySetInnerHTML={{ __html: previewUnit.embedCode }} />
+                <AdEmbedFrame markup={previewUnit.embedCode} title={previewUnit.name || "Ad preview"} />
               ) : previewUnit.imageUrl ? (
                 <img
                   src={previewUnit.imageUrl}

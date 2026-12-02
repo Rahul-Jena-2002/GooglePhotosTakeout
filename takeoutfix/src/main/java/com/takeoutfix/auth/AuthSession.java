@@ -96,7 +96,7 @@ public class AuthSession implements Serializable {
      * Checks if the Firebase ID token is expired or close to expiry (within 60 seconds).
      */
     public boolean isTokenExpired() {
-        if (expiresAt <= 0) return false;
+        if (expiresAt <= 0) return true;
         return System.currentTimeMillis() >= (expiresAt - 60_000);
     }
 
@@ -172,12 +172,6 @@ public class AuthSession implements Serializable {
 
     @Override
     public String toString() {
-        return "AuthSession{" +
-                "uid='" + uid + '\'' +
-                ", email='" + email + '\'' +
-                ", displayName='" + displayName + '\'' +
-                ", plan='" + plan + '\'' +
-                ", authenticated=" + isAuthenticated() +
-                '}';
+        return "AuthSession{authenticated=" + isAuthenticated() + '}';
     }
 }

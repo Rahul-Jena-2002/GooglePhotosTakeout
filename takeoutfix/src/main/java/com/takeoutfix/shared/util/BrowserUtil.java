@@ -14,15 +14,30 @@ public class BrowserUtil {
         if (url == null || url.isBlank()) {
             return false;
         }
+        URI parsedUri;
+        try {
+            parsedUri = new URI(url.trim());
+            String scheme = parsedUri.getScheme();
+            String host = parsedUri.getHost();
+            boolean isHttps = "https".equalsIgnoreCase(scheme) && host != null && !host.isBlank();
+            boolean isLocalHttp = "http".equalsIgnoreCase(scheme) && ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host));
+            if (!isHttps && !isLocalHttp) {
+                System.err.println("[BrowserUtil] Rejected unsafe URL scheme/host: " + scheme);
+                return false;
+            }
+        } catch (Exception e) {
+            System.err.println("[BrowserUtil] Invalid URL: " + e.getClass().getSimpleName());
+            return false;
+        }
 
         // 1. Try Java Desktop API first
         try {
             if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                Desktop.getDesktop().browse(new URI(url));
+                Desktop.getDesktop().browse(parsedUri);
                 return true;
             }
         } catch (Throwable t) {
-            System.err.println("[BrowserUtil] Desktop.browse failed: " + t.getMessage());
+            System.err.println("[BrowserUtil] Desktop.browse failed: " + t.getClass().getSimpleName());
         }
 
         // 2. OS-specific shell fallback
@@ -51,7 +66,7 @@ public class BrowserUtil {
                 }
             }
         } catch (Throwable t) {
-            System.err.println("[BrowserUtil] Shell launcher failed: " + t.getMessage());
+            System.err.println("[BrowserUtil] Shell launcher failed: " + t.getClass().getSimpleName());
         }
 
         return false;

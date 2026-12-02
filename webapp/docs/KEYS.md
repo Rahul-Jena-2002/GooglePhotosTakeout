@@ -11,7 +11,6 @@ These keys must be encrypted before being stored in Firestore. They are decrypte
 - **Dodo Live API Key** — Live payment processor credentials. Retrieve from Dodo Payments dashboard → API Keys.
 - **Dodo Test API Key** — Test environment credentials for staging. Retrieve from Dodo Payments dashboard.
 - **Dodo Webhook Signing Secret** — HMAC signing key for verifying Dodo webhook payloads. Generate in Dodo dashboard.
-- **Gemini API Key** — Google AI model credentials. Generate in Google AI Studio or Google Cloud Console.
 
 ### Public/Build-Time Configuration (Plaintext)
 These can be stored plaintext in Firestore and `.env` files, as they are not secrets.
@@ -79,7 +78,6 @@ Keys to store:
 - Dodo Live API Key
 - Dodo Test API Key
 - Dodo Webhook Signing Secret
-- Gemini API Key
 
 ### 3. First-Time Setup in AdminKeys UI
 
@@ -90,7 +88,6 @@ Keys to store:
    - Dodo Live API Key (from Dodo Payments)
    - Dodo Test API Key (from Dodo Payments)
    - Dodo Webhook Secret (from Dodo Payments)
-   - Gemini API Key (from Google AI Studio)
 4. Click "Save" — keys are encrypted and written to Firestore under `settings/secure`
 
 ### 4. Deploy to Production
@@ -141,14 +138,15 @@ firebase deploy --only functions
   "gateway_api_key": "enc:v1:...",
   "dodo_live_api_key": "enc:v1:...",
   "dodo_test_api_key": "enc:v1:...",
-  "dodo_webhook_secret": "enc:v1:...",
-  "gemini_api_key": "enc:v1:..."
+  "dodo_webhook_secret": "enc:v1:..."
 }
 ```
 
 ## Script Environment Variables
 
 ### submit_indexnow.js
+From `webapp`, preview the canonical URLs with `node scripts/submit_indexnow.js --dry-run`. After deploying the pages and their sitemap, publish the verification key file at the site root before submitting. A successful submission confirms receipt of the URLs. Indexing status is available separately in the webmaster tools.
+
 ```bash
 INDEXNOW_KEY=your-key SITE_URL=https://yourdomain.com node scripts/submit_indexnow.js
 ```
@@ -199,7 +197,7 @@ PUBLIC_FIREBASE_API_KEY=... PUBLIC_FIREBASE_PROJECT_ID=... node scripts/trigger_
 
 ### Encrypted Fields Show as Locked
 - MEK not entered: Click the lock icon and enter the 32-byte hex MEK
-- Browser session expired: Refresh and re-enter MEK
+- Leaving or reloading either admin page locks the master key. Enter it again on the page you need.
 - Service Worker caching: Clear browser cache and reload
 
 ### Cloud Functions Cannot Decrypt Secrets

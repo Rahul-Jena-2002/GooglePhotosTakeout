@@ -1,34 +1,42 @@
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { env } from 'cloudflare:workers';
-import { jsonResponse, handleCorsOptions, isAuthorizedRequest, readJsonObject } from '../../lib/api/apiResponse';
-import { fetchDodoDiscounts, resolveDodoHost } from '../../lib/dodo/client';
-
-export const OPTIONS: APIRoute = handleCorsOptions;
+import { hasCrossOriginHeader, jsonResponse, isAuthorizedRequest, readJsonObject } from '../../lib/api/apiResponse';
+import { fetchDodoDiscounts, requestDodo, resolveDodoHost } from '../../lib/dodo/client';
+import { paymentSyncRateLimitResponse } from '../../lib/api/clientRateLimit';
+import { authorizeAdminRequest } from '../../lib/api/adminAuthorization';
 
 async function createDiscount(dodoHost: string, dodoApiKey: string, body: any): Promise<{ statusCode: number; body: string }> {
-  const res = await fetch(`https://${dodoHost}/discounts`, {
+  const res = await requestDodo(dodoHost, '/discounts', dodoApiKey, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${dodoApiKey.trim()}` },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
   return { statusCode: res.status, body: await res.text() };
 }
 
 async function patchDiscount(dodoHost: string, dodoApiKey: string, discountId: string, body: any): Promise<{ statusCode: number; body: string }> {
-  const res = await fetch(`https://${dodoHost}/discounts/${discountId}`, {
+  const res = await requestDodo(dodoHost, `/discounts/${encodeURIComponent(discountId)}`, dodoApiKey, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${dodoApiKey.trim()}` },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
   return { statusCode: res.status, body: await res.text() };
 }
 
 export const POST: APIRoute = async ({ request }) => {
+  if (hasCrossOriginHeader(request)) return jsonResponse(403, { error: 'Cross-origin requests are not supported.' });
   try {
     const GATEWAY_API_KEY = (env as any).GATEWAY_API_KEY || import.meta.env.GATEWAY_API_KEY || '';
     if (!isAuthorizedRequest(request, {}, GATEWAY_API_KEY)) {
       return jsonResponse(401, { error: 'Unauthorized' });
+    }
+    const status = await authorizeAdminRequest(request, env.PUBLIC_FIREBASE_API_KEY || import.meta.env.PUBLIC_FIREBASE_API_KEY,
+      import.meta.env.DEV && import.meta.env.PUBLIC_FIREBASE_USE_LIVE !== 'true');
+    if (status !== 200) return jsonResponse(status, { error: status === 503 ? 'Authorization service unavailable.' : 'Access denied.' });
+    if (import.meta.env.PROD) {
+      const limited = await paymentSyncRateLimitResponse(env.PAYMENT_SYNC_RATE_LIMIT);
+      if (limited) return limited;
     }
 
     let payload: any = {};
@@ -126,10 +134,10 @@ export const POST: APIRoute = async ({ request }) => {
           productId,
           dodoCouponId: finalDiscountId,
           status: isSuccess ? 'SUCCESS' : 'FAILED',
-          response: isSuccess ? parsed : apiResp.body
+          response: `Dodo returned HTTP ${apiResp.statusCode}.`
         });
-      } catch (err: any) {
-        results.push({ regionCode, planCode, productId, status: 'FAILED', error: err.message });
+      } catch {
+        results.push({ regionCode, planCode, productId, status: 'FAILED', error: 'Could not sync the discount with Dodo.' });
       }
     }
 

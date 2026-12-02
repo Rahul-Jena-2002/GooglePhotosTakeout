@@ -1,5 +1,6 @@
 package com.takeoutfix.restore.infrastructure;
 
+import org.json.JSONArray;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -8,6 +9,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -16,6 +18,26 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @DisplayName("MetadataMatcher JSON Sidecar Matching Tests")
 public class MetadataMatcherTest {
+
+    @Test
+    void matchesSharedNumberedSidecarCases(@TempDir Path tempDir) throws IOException {
+        try (var input = getClass().getResourceAsStream("/sidecar-matching-cases.json")) {
+            assertNotNull(input);
+            var cases = new JSONArray(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+            var matcher = new MetadataMatcher();
+            for (int i = 0; i < cases.length(); i++) {
+                var fixture = cases.getJSONObject(i);
+                Path folder = Files.createDirectory(tempDir.resolve("case-" + i));
+                Path media = Files.createFile(folder.resolve(fixture.getString("media")));
+                var sidecars = fixture.getJSONArray("sidecars");
+                for (int j = 0; j < sidecars.length(); j++) {
+                    Files.createFile(folder.resolve(sidecars.getString(j)));
+                }
+                var match = matcher.findMatchingJson(media.toFile(), new HashMap<>()).orElseThrow();
+                assertEquals(fixture.getString("expected"), match.getName(), media.getFileName().toString());
+            }
+        }
+    }
 
     @Test
     void testNewDirectoryListingRefreshesMatcherIndex(@TempDir Path tempDir) throws IOException {

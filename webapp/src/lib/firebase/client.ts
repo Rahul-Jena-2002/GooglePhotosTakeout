@@ -1,5 +1,16 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, connectAuthEmulator, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signOut, onAuthStateChanged } from 'firebase/auth';
+import {
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserSessionPersistence,
+  browserPopupRedirectResolver,
+  connectAuthEmulator,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  onAuthStateChanged,
+} from 'firebase/auth';
 import type { User } from 'firebase/auth';
 
 function getFirebaseConfig() {
@@ -22,11 +33,22 @@ const useLocalEmulators = import.meta.env.DEV && import.meta.env.PUBLIC_FIREBASE
 let authInstance: any = null;
 if (typeof window !== 'undefined') {
   try {
-    authInstance = getAuth(app);
+    authInstance = initializeAuth(app, {
+      persistence: [indexedDBLocalPersistence, browserSessionPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
     if (useLocalEmulators) connectAuthEmulator(authInstance, 'http://127.0.0.1:9099', { disableWarnings: true });
-  } catch (e) {
+  } catch {
     authInstance = null;
-    console.warn("Failed to initialize Firebase Auth in browser environment:", e);
+    console.warn("Could not initialize Firebase Auth in the browser.");
+  }
+  // Clear the credential record left by the old Remember me option for this Firebase app.
+  if (app.options.apiKey) {
+    try {
+      window.localStorage.removeItem(`firebase:authUser:${app.options.apiKey}:${app.name}`);
+    } catch {
+      console.warn("Could not clear the legacy Firebase local storage entry.");
+    }
   }
 } else {
   authInstance = {
@@ -63,8 +85,8 @@ let dbInstance: any = null;
 if (typeof window !== 'undefined') {
   try {
     dbInstance = createFirestore();
-  } catch (e) {
-    console.warn("Failed to initialize Firestore in browser/webview environment:", e);
+  } catch {
+    console.warn("Could not initialize Firestore in the browser.");
   }
 }
 

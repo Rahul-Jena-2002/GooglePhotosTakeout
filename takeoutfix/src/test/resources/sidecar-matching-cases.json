@@ -1,0 +1,22 @@
+[
+  {
+    "media": "photo(1).jpg",
+    "sidecars": ["photo.json", "photo.jpg(1).json"],
+    "expected": "photo.jpg(1).json"
+  },
+  {
+    "media": "photo(3).jpg",
+    "sidecars": ["photo.jpg.supplemental-metadata.json", "photo.jpg.supplemental-metadata(3).json"],
+    "expected": "photo.jpg.supplemental-metadata(3).json"
+  },
+  {
+    "media": "photo(1).jpg",
+    "sidecars": ["photo(1).jpg.json", "photo.jpg(1).json"],
+    "expected": "photo(1).jpg.json"
+  },
+  {
+    "media": "photo(1).jpg",
+    "sidecars": ["photo.json"],
+    "expected": "photo.json"
+  }
+]

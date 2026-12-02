@@ -1,4 +1,4 @@
-import { db, getDb } from "../../firebase";
+import { getDb } from "../../firebase";
 import type {
   AdProvider,
   AdUnit,

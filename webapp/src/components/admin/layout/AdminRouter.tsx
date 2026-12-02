@@ -1,4 +1,4 @@
-import React, { Suspense } from "react"
+import React from "react"
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom"
 import { ShieldAlert } from "lucide-react"
 import AdminLayout from "./AdminLayout"
@@ -22,16 +22,6 @@ const AdminKeys           = React.lazy(() => import("../../../react-pages/admin/
 const AdminPaymentGateway = React.lazy(() => import("../../../react-pages/admin/AdminPaymentGateway"))
 const AdminPlanThresholds = React.lazy(() => import("../../../react-pages/admin/AdminPlanThresholds"))
 const AdminTierFeatures   = React.lazy(() => import("../../../react-pages/admin/AdminTierFeatures"))
-
-// ---------------------------------------------------------------------------
-// Loading skeleton (shown while lazy chunks are fetching)
-// ---------------------------------------------------------------------------
-const AdminSkeleton = () => (
-  <div className="flex items-center gap-3 text-zinc-500 py-12 justify-center w-full">
-    <div className="w-4 h-4 border-2 border-zinc-700 border-t-zinc-400 rounded-full animate-spin" />
-    Loading panel...
-  </div>
-)
 
 // ---------------------------------------------------------------------------
 // Role-based route guard
@@ -114,7 +104,6 @@ function RequireDeveloper({ children }: { children: React.ReactNode }) {
 function AdminRouterContent() {
   return (
     <BrowserRouter>
-      <Suspense fallback={<AdminSkeleton />}>
         <Routes>
           <Route path="/admin" element={<AdminLayout />}>
 
@@ -214,7 +203,6 @@ function AdminRouterContent() {
           {/* Top-level non-admin fallback — shouldn't normally be reached */}
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Routes>
-      </Suspense>
       <ToastContainer />
     </BrowserRouter>
   )

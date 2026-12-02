@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import javafx.application.Platform;
 import javax.swing.*;
 import java.awt.*;
 import java.io.File;
@@ -93,7 +94,7 @@ public class UserSyncBridgeService {
         try {
             usageAccumulator.checkpoint();
         } catch (java.io.IOException e) {
-            log.warn("Could not checkpoint restored usage; it remains in memory for retry.", e);
+            log.warn("Could not checkpoint restored usage. It remains in memory for retry. Cause: {}", e.getClass().getSimpleName());
         }
     }
 
@@ -268,7 +269,7 @@ public class UserSyncBridgeService {
             }
 
             final boolean authOk = valid;
-            SwingUtilities.invokeLater(() -> {
+            runOnUiThread(() -> {
                 if (onComplete != null) {
                     onComplete.accept(authOk);
                 }
@@ -283,7 +284,7 @@ public class UserSyncBridgeService {
         executorService.submit(() -> {
             try {
                 Map<String, Object> profile = DirectAuthHttpsService.signInWithEmailPassword(email, password);
-                SwingUtilities.invokeLater(() -> {
+                runOnUiThread(() -> {
                     UserController.syncUser(profile);
                     saveProfileSession(profile);
                     if (onSuccess != null) {
@@ -291,7 +292,7 @@ public class UserSyncBridgeService {
                     }
                 });
             } catch (Exception e) {
-                SwingUtilities.invokeLater(() -> {
+                runOnUiThread(() -> {
                     String msg = e.getMessage() != null ? e.getMessage() : "Authentication failed.";
                     if (onError != null) {
                         onError.accept(msg);
@@ -308,7 +309,7 @@ public class UserSyncBridgeService {
         executorService.submit(() -> {
             try {
                 Map<String, Object> profile = DirectAuthHttpsService.signUpWithEmailPassword(email, password);
-                SwingUtilities.invokeLater(() -> {
+                runOnUiThread(() -> {
                     UserController.syncUser(profile);
                     saveProfileSession(profile);
                     if (onSuccess != null) {
@@ -316,7 +317,7 @@ public class UserSyncBridgeService {
                     }
                 });
             } catch (Exception e) {
-                SwingUtilities.invokeLater(() -> {
+                runOnUiThread(() -> {
                     String msg = e.getMessage() != null ? e.getMessage() : "Sign up failed.";
                     if (onError != null) {
                         onError.accept(msg);
@@ -332,13 +333,13 @@ public class UserSyncBridgeService {
         executorService.submit(() -> {
             try {
                 DirectAuthHttpsService.sendPasswordReset(email);
-                SwingUtilities.invokeLater(() -> {
+                runOnUiThread(() -> {
                     if (onSuccess != null) {
-                        onSuccess.accept("Reset email sent! Please check your inbox.");
+                        onSuccess.accept(DirectAuthHttpsService.PASSWORD_RESET_MESSAGE);
                     }
                 });
             } catch (Exception e) {
-                SwingUtilities.invokeLater(() -> {
+                runOnUiThread(() -> {
                     String msg = e.getMessage() != null ? e.getMessage() : "Failed to send reset email.";
                     if (onError != null) {
                         onError.accept(msg);
@@ -353,7 +354,7 @@ public class UserSyncBridgeService {
         executorService.submit(() -> {
             try {
                 Map<String, Object> profile = DirectAuthHttpsService.parseAndAuthenticate(input);
-                SwingUtilities.invokeLater(() -> {
+                runOnUiThread(() -> {
                     UserController.syncUser(profile);
                     saveProfileSession(profile);
                     if (onSuccess != null) {
@@ -361,7 +362,7 @@ public class UserSyncBridgeService {
                     }
                 });
             } catch (Exception e) {
-                SwingUtilities.invokeLater(() -> {
+                runOnUiThread(() -> {
                     String msg = e.getMessage() != null ? e.getMessage() : "Verification failed.";
                     if (onError != null) {
                         onError.accept(msg);
@@ -376,7 +377,7 @@ public class UserSyncBridgeService {
     // ── Browser Google Authentication Flow ───────────────────────────────────
 
     public static void openGoogleLogin(Component parent) {
-        new GoogleAuthService().authenticate().whenComplete((session, error) -> SwingUtilities.invokeLater(() -> {
+        new GoogleAuthService().authenticate().whenComplete((session, error) -> runOnUiThread(() -> {
             if (error != null) {
                 JOptionPane.showMessageDialog(parent,
                         "Google Sign-In was cancelled or failed:\n" + error.getMessage(),
@@ -392,9 +393,9 @@ public class UserSyncBridgeService {
     }
 
     public void startBrowserSignIn(Component parent) {
-        googleAuthService.authenticate().whenComplete((session, error) -> SwingUtilities.invokeLater(() -> {
+        googleAuthService.authenticate().whenComplete((session, error) -> runOnUiThread(() -> {
             if (error != null) {
-                log.error("[Auth] Browser sign-in error or cancelled: {}", error.getMessage());
+                log.error("[Auth] Browser sign-in did not complete: {}", error.getClass().getSimpleName());
             } else if (session != null && session.isAuthenticated()) {
                 UserController.syncUser(session.toMap());
                 triggerCloudSync(null);
@@ -434,7 +435,7 @@ public class UserSyncBridgeService {
 
     public void addListener(Consumer<Map<String, Object>> listener) {
         listeners.add(listener);
-        SwingUtilities.invokeLater(() -> listener.accept(UserController.getCurrentUserProfile()));
+        runOnUiThread(() -> listener.accept(UserController.getCurrentUserProfile()));
     }
 
     private void handleProfileUpdate(Map<String, Object> profile) {
@@ -458,11 +459,9 @@ public class UserSyncBridgeService {
         return UserController.hasSignedInCredentials();
     }
 
-    public static final long GUEST_MAX_BYTES = 1024L * 1024L * 1024L; // 1 GB free guest storage limit
-
     public String getCurrentEmail() {
         if (!isSignedIn()) {
-            return "Guest Tier · 1 GB Free Storage";
+            return "Guest · " + GuestQuotaStore.MAX_GUEST_FILES + " files";
         }
         return (String) getCurrentProfile().getOrDefault(KEY_EMAIL, "");
     }
@@ -479,33 +478,61 @@ public class UserSyncBridgeService {
         return Boolean.TRUE.equals(getCurrentProfile().get("enablePricingAndPayments"));
     }
 
+    private static final Map<String, Integer> PLAN_RANK = Map.of(
+            "guest", -1, "free", 0, "recovery_pass", 1, "pro", 2, "super", 3);
+
     public String getCurrentPlan() {
-        if (!isSignedIn())
+        if (!isSignedIn()) {
             return "guest";
-        return "unlimited";
+        }
+        if (!isPaymentsEnabled()) {
+            return "free";
+        }
+        return String.valueOf(getCurrentProfile().getOrDefault("plan", "free"));
     }
 
     public boolean isSuper() {
-        return true;
+        if (!isSignedIn()) return false;
+        if (!isPaymentsEnabled() || isFreeUnlimited()) return true;
+        if (Boolean.TRUE.equals(getCurrentProfile().get("isAdmin"))) return true;
+        return "super".equalsIgnoreCase(getCurrentPlan());
     }
 
     public boolean isProOrSuper() {
-        return true;
+        if (!isSignedIn()) return false;
+        if (!isPaymentsEnabled() || isFreeUnlimited()) return true;
+        if (Boolean.TRUE.equals(getCurrentProfile().get("isAdmin"))) return true;
+        return PLAN_RANK.getOrDefault(getCurrentPlan().toLowerCase(), 0) >= PLAN_RANK.get("pro");
     }
 
     public boolean isFreeUnlimited() {
-        return isSignedIn();
+        if (!isSignedIn()) return false;
+        if (!isPaymentsEnabled()) return true;
+        return Boolean.TRUE.equals(getCurrentProfile().get("isFreeUnlimited"))
+                || Boolean.TRUE.equals(getCurrentProfile().get("isFreePromoActive"))
+                || Boolean.TRUE.equals(getCurrentProfile().get("isAdmin"));
     }
 
     public boolean isFeaturesUnlocked() {
-        return true;
+        if (!isPaymentsEnabled()) return true;
+        return Boolean.TRUE.equals(getCurrentProfile().get("unlockFreeFeatures")) || isSuper();
     }
 
     public boolean isFeatureAllowed(String feature) {
-        return true;
+        if (!isPaymentsEnabled() || isFeaturesUnlocked()) return true;
+        if (feature == null || feature.isBlank()) return true;
+        String f = feature.toLowerCase();
+        if (f.contains("duplicate") || f.contains("compare") || f.contains("vault") || f.contains("ad_free")) {
+            return isSuper();
+        }
+        if (f.contains("history")) {
+            return isProOrSuper();
+        }
+        return isSignedIn();
     }
 
     public long getUsedFiles() {
+        if (!isSignedIn()) return GuestQuotaStore.getRestoredFiles();
         Map<String, Object> p = getCurrentProfile();
         long f1 = getNumeric(p.get("usedFiles"));
         long f2 = getNumeric(p.get("filesProcessed"));
@@ -516,59 +543,87 @@ public class UserSyncBridgeService {
     }
 
     public long getUsedBytes() {
+        if (!isSignedIn()) return GuestQuotaStore.getRestoredBytes();
         Map<String, Object> p = getCurrentProfile();
         long b1 = getNumeric(p.get("usedBytes"));
         long b2 = getNumeric(p.get("bytesProcessed"));
         long b3 = getNumeric(p.get("totalBytes"));
         long b4 = getNumeric(p.get("lifetimeBytes"));
         long b5 = getNumeric(p.get("totalBytesProcessed"));
-        long maxUser = Math.max(b1, Math.max(b2, Math.max(b3, Math.max(b4, b5))));
-        if (!isSignedIn()) {
-            try {
-                long guestBytes = java.util.prefs.Preferences.userNodeForPackage(UserSyncBridgeService.class)
-                        .getLong("guest_used_bytes", 0L);
-                return Math.max(maxUser, guestBytes);
-            } catch (Exception ignored) {}
-        }
-        return maxUser;
+        return Math.max(b1, Math.max(b2, Math.max(b3, Math.max(b4, b5))));
     }
 
     public long getMaxFiles() {
-        return Long.MAX_VALUE; // No file limit
+        if (!isSignedIn()) return GuestQuotaStore.MAX_GUEST_FILES;
+        if (!isPaymentsEnabled() || isFreeUnlimited() || isProOrSuper()) return Long.MAX_VALUE;
+        @SuppressWarnings("unchecked")
+        Map<String, long[]> thresholds = (Map<String, long[]>) getCurrentProfile().get("tierThresholds");
+        String plan = getCurrentPlan().toLowerCase();
+        if (thresholds != null && thresholds.containsKey(plan)) {
+            return thresholds.get(plan)[0];
+        }
+        return "recovery_pass".equals(plan) ? 3000L : 250L;
     }
 
     public long getMaxBytes() {
-        return isSignedIn() ? Long.MAX_VALUE : GUEST_MAX_BYTES;
+        if (!isSignedIn()) return Long.MAX_VALUE;
+        if (!isPaymentsEnabled() || isFreeUnlimited() || isProOrSuper()) return Long.MAX_VALUE;
+        @SuppressWarnings("unchecked")
+        Map<String, long[]> thresholds = (Map<String, long[]>) getCurrentProfile().get("tierThresholds");
+        String plan = getCurrentPlan().toLowerCase();
+        if (thresholds != null && thresholds.containsKey(plan)) {
+            long mb = thresholds.get(plan)[1];
+            return mb == Long.MAX_VALUE ? Long.MAX_VALUE : mb * 1024L * 1024L;
+        }
+        return "recovery_pass".equals(plan) ? 3072L * 1024L * 1024L : 500L * 1024L * 1024L;
     }
 
     public boolean canProcessMoreFiles() {
-        return true;
+        return canProcessMoreFiles(1);
     }
 
     public boolean canProcessMoreFiles(long nextFilesCount) {
-        return true;
+        if (nextFilesCount < 0) return false;
+        if (!isSignedIn()) return nextFilesCount <= GuestQuotaStore.getRemainingFiles();
+        long max = getMaxFiles();
+        return max == Long.MAX_VALUE || (getUsedFiles() + nextFilesCount) <= max;
     }
 
     public boolean canProcessMoreBytes(long nextBytes) {
-        if (isSignedIn()) return true;
-        return (getUsedBytes() + nextBytes) <= GUEST_MAX_BYTES;
+        if (nextBytes < 0) return false;
+        if (!isSignedIn()) return true;
+        long max = getMaxBytes();
+        return max == Long.MAX_VALUE || (getUsedBytes() + nextBytes) <= max;
     }
 
     public boolean isQuotaExceeded() {
-        if (isSignedIn()) return false;
-        return getUsedBytes() >= GUEST_MAX_BYTES;
+        if (!isSignedIn()) return GuestQuotaStore.isExhausted();
+        long maxFiles = getMaxFiles();
+        long maxBytes = getMaxBytes();
+        return (maxFiles != Long.MAX_VALUE && getUsedFiles() >= maxFiles)
+                || (maxBytes != Long.MAX_VALUE && getUsedBytes() >= maxBytes);
+    }
+
+    public boolean pushRecoveryToCloud(int scanned, int matched, int unmatched, int errors, long bytesProcessed, long durationMs) {
+        return firebaseSyncService.pushRecoveryToCloud(scanned, matched, unmatched, errors, bytesProcessed, durationMs);
+    }
+
+    private static void runOnUiThread(Runnable action) {
+        if (action == null) return;
+        try {
+            if (Platform.isFxApplicationThread()) {
+                action.run();
+            } else {
+                Platform.runLater(action);
+            }
+        } catch (IllegalStateException toolkitNotInitialized) {
+            action.run();
+        }
     }
 
     public void recordUsage(int files, long bytes) {
-        if (!isSignedIn()) {
-            try {
-                var prefs = java.util.prefs.Preferences.userNodeForPackage(UserSyncBridgeService.class);
-                long current = prefs.getLong("guest_used_bytes", 0L);
-                prefs.putLong("guest_used_bytes", current + Math.max(0, bytes));
-                prefs.flush();
-            } catch (Exception ignored) {}
-        }
-        UserController.incrementUsage(files, bytes);
+        if (isSignedIn()) UserController.incrementUsage(files, bytes);
+        else GuestQuotaStore.recordRestoration(files, bytes);
     }
 
     // ── Mutators ─────────────────────────────────────────────────────────────
@@ -608,13 +663,13 @@ public class UserSyncBridgeService {
             cleared = credentialStore.clear();
         } catch (Exception e) {
             cleared = false;
-            log.warn("Could not clear stored credentials", e);
+            log.warn("Could not clear stored credentials: {}", e.getClass().getSimpleName());
         }
         try {
             if (!googleAuthService.signOut()) cleared = false;
         } catch (Exception e) {
             cleared = false;
-            log.warn("Could not clear Google sign-in credentials", e);
+            log.warn("Could not clear Google sign-in credentials: {}", e.getClass().getSimpleName());
         }
         try {
             if (sessionFile.exists()) {
@@ -622,7 +677,7 @@ public class UserSyncBridgeService {
             }
         } catch (Exception e) {
             cleared = false;
-            log.warn("Could not remove session file", e);
+            log.warn("Could not remove session file: {}", e.getClass().getSimpleName());
         }
 
         try {
@@ -631,7 +686,7 @@ public class UserSyncBridgeService {
             }
         } catch (Exception e) {
             cleared = false;
-            log.warn("Could not remove local account file", e);
+            log.warn("Could not remove local account file: {}", e.getClass().getSimpleName());
         }
 
         handleProfileUpdate(new HashMap<>());

@@ -1,0 +1,62 @@
+---
+export const prerender = true;
+import Layout from "../../layouts/Layout.astro";
+
+const articleSchema = {
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  headline: "Why Google Takeout MP4 and MOV Video Dates Shift by Hours",
+  description: "Learn why MP4 and MOV videos from Google Takeout often appear shifted by your local timezone offset, and how QuickTime UTC tags differ from JPEG EXIF dates.",
+  author: { "@type": "Person", name: "Rahul Jena", url: "https://rahuljena.is-a.dev/" },
+  publisher: { "@type": "Organization", name: "TakeoutFix", url: "https://takeoutfix.pages.dev" },
+  datePublished: "2026-12-01",
+  dateModified: "2026-12-01",
+  mainEntityOfPage: "https://takeoutfix.pages.dev/guides/google-takeout-video-timestamps-quicktime-utc"
+};
+---
+
+<Layout
+  title="Why Google Takeout Video Dates Shift by Hours (QuickTime UTC) | TakeoutFix"
+  description="Understand why MP4 and MOV videos from Google Takeout show dates shifted by your timezone offset, and how QuickTime UTC vs Keys:CreationDate tags fix it."
+>
+  <script type="application/ld+json" set:html={JSON.stringify(articleSchema)} />
+
+  <article class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16 mt-12 space-y-10 leading-relaxed text-zinc-700 dark:text-zinc-300">
+    <header class="space-y-4 border-b border-zinc-200 pb-6 dark:border-zinc-800">
+      <a href="/guides" class="underline text-sm">Photo restoration guides</a>
+      <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">Why Google Takeout MP4 and MOV video dates shift by hours</h1>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">
+        By <strong>Rahul Jena</strong> · Updated <time datetime="2026-12-01">December 1, 2026</time>
+      </p>
+      <p>A common surprise after restoring a Google Takeout archive is seeing photos appear at the right hour while videos recorded at the same event sit 5, 8, or 12 hours earlier or later in your gallery. That offset is not random corruption—it comes from how JPEG EXIF and MP4/QuickTime containers define timezones.</p>
+    </header>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">EXIF local time vs. QuickTime UTC</h2>
+      <p>Traditional JPEG EXIF fields (<code>DateTimeOriginal</code>, <code>CreateDate</code>) store wall-clock local time with no timezone suffix—for example, <code>2022:08:15 19:45:00</code>. When you view a photo in Tokyo, it still reads 7:45 PM.</p>
+      <p>By contrast, the ISO Base Media File Format specification used by <code>.MP4</code> and <code>.MOV</code> files defines <code>mvhd</code> (<code>QuickTime:CreateDate</code>, <code>TrackCreateDate</code>, and <code>MediaCreateDate</code>) strictly in <strong>UTC (Coordinated Universal Time)</strong>. If a script writes a local timestamp into <code>QuickTime:CreateDate</code> without converting to UTC, every compliant player—including Apple Photos, Google Photos, and Immich—applies your local timezone offset a second time.</p>
+    </section>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">What Google Takeout stores inside the JSON sidecar</h2>
+      <p>Inside each video's <code>.json</code> sidecar, Google Photos provides a Unix epoch timestamp in seconds (which is always UTC):</p>
+      <pre class="overflow-x-auto rounded-lg bg-zinc-900 p-4 text-xs text-zinc-100"><code>{`{
+  "title": "VID_20220815_194512.mp4",
+  "photoTakenTime": {
+    "timestamp": "1660572912",
+    "formatted": "Aug 15, 2022, 2:15:12 PM UTC"
+  }
+}`}</code></pre>
+      <p>Because <code>photoTakenTime.timestamp</code> is already an exact UTC Unix epoch, converting it directly to UTC for <code>QuickTime:CreateDate</code> and <code>Keys:CreationDate</code> avoids double-shifting. TakeoutFix enables <code>-api QuickTimeUTC</code> when calling ExifTool and writes <code>+00:00</code> ISO timestamps to <code>Keys:CreationDate</code> and <code>QuickTime:CreateDate</code> so both legacy and modern video players display the true moment the video was recorded.</p>
+    </section>
+
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-foreground">How to check if a video's timestamp is shifted</h2>
+      <ol class="list-decimal pl-6 space-y-2">
+        <li>Take a photo and a 5-second video at the exact same minute, or compare a video against a photo from the same event in your Takeout folder.</li>
+        <li>Inspect the restored video with ExifTool or TakeoutFix's EXIF viewer and compare <code>QuickTime:CreateDate</code> against <code>photoTakenTime.formatted</code> in the JSON file—they should match in UTC.</li>
+        <li>If your photo app still displays the video in UTC instead of local time, check whether <code>Keys:CreationDate</code> includes an explicit <code>Z</code> or <code>+00:00</code> suffix, which modern viewers require to convert UTC into your device's local clock.</li>
+      </ol>
+    </section>
+  </article>
+</Layout>

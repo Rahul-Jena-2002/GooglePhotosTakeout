@@ -1,4 +1,4 @@
-name: Build & Release Pure Java Desktop Apps
+name: Build & Release TakeoutFix Desktop (Windows, macOS, Linux)
 
 on:
   push:
@@ -16,350 +16,230 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag name (e.g. v2.2.4)'
-        required: true
+        description: 'Release tag name (e.g. v3.0.0)'
+        required: false
+        default: 'v3.0.0'
 
 permissions:
   contents: read
 
 jobs:
-  test-java-windows:
-    name: Java Desktop Tests (Windows)
+  test-compose-desktop:
+    name: Compose Desktop Tests (Windows)
     runs-on: windows-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag_name) || github.event_name == 'release' && format('refs/tags/{0}', github.event.release.tag_name) || github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name != '' && format('refs/tags/{0}', inputs.tag_name) || github.event_name == 'release' && format('refs/tags/{0}', github.event.release.tag_name) || github.sha }}
+
+      - name: Verify bundled ExifTool archives
+        shell: pwsh
+        run: |
+          $hashes = @{
+            'exiftool_win.zip' = '5b738c5c8d76ad1b012c2bf96e14c70e0ad4ef409b6592080bc18afff48a0744'
+            'exiftool_unix.tar.gz' = 'dcb9f6be1f6705ee826a92d1522e3fec1d0b3749cdc061b03c46873d5fe204fc'
+          }
+          foreach ($archive in $hashes.Keys) {
+            $path = Join-Path 'takeoutfix/src/main/resources/bin' $archive
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hashes[$archive]) {
+              throw "Bundled ExifTool checksum mismatch for $archive."
+            }
+          }
+
       - uses: actions/setup-java@v4
         with:
           java-version: '21'
-          distribution: 'liberica'
-          java-package: 'jdk+fx'
-          cache: 'maven'
-      - run: mvn test -f takeoutfix/pom.xml
+          distribution: 'temurin'
+          cache: 'gradle'
 
-  # ════════════════════════════════════════════════════════════════════════════
-  # 1. PURE JAVA DESKTOP APP (Standalone packages via Java 21 jpackage)
-  # ════════════════════════════════════════════════════════════════════════════
-  build-java:
-    name: Java Desktop (${{ matrix.os }})
-    needs: test-java-windows
+      - name: Run Gradle Compose Desktop tests
+        working-directory: takeoutfix
+        run: ./gradlew.bat test --no-daemon
+
+  build-desktop:
+    name: Build Installer (${{ matrix.os }})
+    needs: test-compose-desktop
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            primary_artifact: TakeoutFix.exe
+            artifact_name: windows
+            upload_paths: |
+              release-out/TakeoutFix.exe
+              release-out/TakeoutFix-Setup.msi
+              release-out/plugins/*.jar
           - os: macos-latest
-            primary_artifact: TakeoutFix.dmg
+            artifact_name: macos
+            upload_paths: |
+              release-out/TakeoutFix.dmg
           - os: ubuntu-latest
-            primary_artifact: TakeoutFix.AppImage
+            artifact_name: linux
+            upload_paths: |
+              release-out/TakeoutFix.deb
 
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag_name) || github.event_name == 'release' && format('refs/tags/{0}', github.event.release.tag_name) || github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name != '' && format('refs/tags/{0}', inputs.tag_name) || github.event_name == 'release' && format('refs/tags/{0}', github.event.release.tag_name) || github.sha }}
 
-      - name: Extract Release Version
-        id: version
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ github.event.inputs.tag_name || github.event.release.tag_name || github.ref_name || '2.2.7' }}
-        run: |
-          RAW_TAG="$RELEASE_TAG"
-          CLEAN_VER="${RAW_TAG#v}"
-          # Validate that version consists only of numbers and dots (e.g., 2.2.6)
-          if [[ ! "$CLEAN_VER" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-            # If triggered on a branch name like 'rjdevelop' or 'main', read pom.xml or use fallback
-            if [ -f "takeoutfix/pom.xml" ]; then
-              CLEAN_VER=$(grep -m1 '<version>' takeoutfix/pom.xml | sed -E 's/.*<version>([^<]+)<\/version>.*/\1/' | tr -d '\r')
-            fi
-            if [[ ! "$CLEAN_VER" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-              CLEAN_VER="2.2.7"
-            fi
-          fi
-          echo "version=$CLEAN_VER" >> "$GITHUB_OUTPUT"
-          echo "Package version resolved: $CLEAN_VER"
-
-      - name: Set up JDK 21 (Liberica with JavaFX)
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           java-version: '21'
-          distribution: 'liberica'
-          java-package: 'jdk+fx'
-          cache: 'maven'
+          distribution: 'temurin'
+          cache: 'gradle'
 
-      - name: Build Java Backend with Maven
+      - name: Inject Firebase & OAuth build credentials
+        shell: bash
         env:
-          APP_VERSION: ${{ steps.version.outputs.version }}
-          BUILD_NUMBER: ${{ github.run_number }}
-        shell: bash
-        run: mvn clean package -DskipTests "-Dapp.version=$APP_VERSION" "-Dbuild.number=$BUILD_NUMBER" -f takeoutfix/pom.xml
-
-      - name: Prepare jpackage Input
-        shell: bash
+          FIREBASE_WEB_API_KEY: ${{ secrets.FIREBASE_WEB_API_KEY }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
         run: |
-          mkdir -p jpackage-input
-          cp takeoutfix/target/takeoutfix.jar jpackage-input/
-
-      - name: Build Minimal Custom Runtime (jlink)
-        shell: bash
-        run: |
-          jlink \
-            --add-modules java.base,java.compiler,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.scripting,java.sql,java.xml,jdk.crypto.ec,jdk.httpserver,jdk.jfr,jdk.management,jdk.net,jdk.security.auth,jdk.unsupported,jdk.unsupported.desktop,javafx.base,javafx.controls,javafx.fxml,javafx.graphics,javafx.swing,javafx.media \
-            --strip-debug \
-            --no-header-files \
-            --no-man-pages \
-            --compress=2 \
-            --output custom-runtime
-
-      # ─── Windows: Standalone EXE ───
-      - name: Test Windows launcher paths
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          $cscPath = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          $launcherSource = (Resolve-Path -LiteralPath 'takeoutfix/launcher/SingleFileLauncher.cs').Path
-          $testSource = (Resolve-Path -LiteralPath 'takeoutfix/launcher/LauncherPathTest.cs').Path
-          & $cscPath /nologo /target:exe /main:TakeoutFix.LauncherPathTest `
-            "/reference:System.IO.Compression.dll,System.IO.Compression.FileSystem.dll,System.Windows.Forms.dll" `
-            /out:launcher-path-test.exe $launcherSource $testSource
-          if ($LASTEXITCODE -ne 0) { throw "Launcher test compilation failed." }
-          & .\launcher-path-test.exe
-          if ($LASTEXITCODE -ne 0) { throw "Launcher path checks failed." }
-
-      - name: Package Java Windows (.exe)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        env:
-          SIGNING_CERT_B64: ${{ secrets.SIGNING_CERT_B64 }}
-          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
-        run: |
-          $appVer = "${{ steps.version.outputs.version }}"
-
-          # 1. Build Native Application Image with Minimal Custom Runtime
-          Write-Host "Building native application image with minimal custom runtime..."
-          jpackage `
-            --type app-image `
-            --runtime-image "custom-runtime" `
-            --input "jpackage-input" `
-            --main-jar "takeoutfix.jar" `
-            --main-class "com.takeoutfix.TakeoutFxApplication" `
-            --java-options "--add-modules=javafx.controls,javafx.fxml,javafx.swing,javafx.media" `
-            --name "TakeoutFix" `
-            --icon "takeoutfix/icons/icon.ico" `
-            --vendor "TakeoutFix" `
-            --app-version "$appVer" `
-            --dest "dist-app" `
-            --verbose
-          if ($LASTEXITCODE -ne 0) { throw "jpackage failed (exit $LASTEXITCODE)." }
-
-          # 2. Package into Direct Standalone Single-File EXE (Zero-Install, Runs Immediately on Double-Click)
-          Write-Host "Creating Direct Standalone TakeoutFix.exe (No Installation Wizard)..."
-          $payloadZip = "dist-app\payload.zip"
-          Compress-Archive -Path "dist-app\TakeoutFix\*" -DestinationPath $payloadZip -Force
-
-          $cscPath = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          $launcherSource = (Resolve-Path -LiteralPath 'takeoutfix/launcher/SingleFileLauncher.cs').Path
-          & $cscPath `
-            "/target:winexe" `
-            "/platform:x64" `
-            "/win32icon:takeoutfix\icons\icon.ico" `
-            "/win32manifest:takeoutfix\launcher\TakeoutFix.manifest" `
-            "/reference:System.IO.Compression.dll,System.IO.Compression.FileSystem.dll,System.Windows.Forms.dll" `
-            "/resource:$payloadZip,payload.zip" `
-            "/out:TakeoutFix.exe" `
-            $launcherSource
-
-          if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed (exit $LASTEXITCODE)." }
-          if (-not (Test-Path "TakeoutFix.exe")) {
-            throw "TakeoutFix.exe compilation failed."
-          }
-
-          Remove-Item $payloadZip -Force
-
-          # 3. Authenticode Code-Signing (Sets Publisher identity and DigiCert timestamp)
-          if ($env:SIGNING_CERT_B64 -and $env:SIGNING_CERT_B64 -ne '') {
-            Write-Host "Signing TakeoutFix.exe with Authenticode via secret PFX..."
-            $certBytes = [Convert]::FromBase64String($env:SIGNING_CERT_B64)
-            $pfxPath = Join-Path $env:TEMP "takeoutfix_sign.pfx"
-            [IO.File]::WriteAllBytes($pfxPath, $certBytes)
-            try {
-              $signtool = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\x64\signtool.exe"
-              if (-not (Test-Path $signtool)) {
-                $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits" -Recurse -Filter "signtool.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-              }
-              & $signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfxPath /p $env:SIGNING_CERT_PASSWORD "TakeoutFix.exe"
-              if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed (exit $LASTEXITCODE)." }
-              Write-Host "Signing complete via signtool."
-            } finally {
-              Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
-            }
-          } else {
-            Write-Host "SIGNING_CERT_B64 secret not set — skipping code signing (build will remain unsigned to avoid self-signed ML trojan false positives)."
-          }
-
-          Write-Host "Done. Standalone direct runnable TakeoutFix.exe ready."
-
-      # ─── macOS: Standalone DMG ───
-      - name: Package Java macOS (.dmg)
-        if: matrix.os == 'macos-latest'
-        run: |
-          APP_VER="${{ steps.version.outputs.version }}"
-
-          # 1. Build app-image first to allow deep signing
-          jpackage \
-            --type app-image \
-            --runtime-image custom-runtime \
-            --name "TakeoutFix" \
-            --input "jpackage-input" \
-            --main-jar "takeoutfix.jar" \
-            --main-class "com.takeoutfix.TakeoutFxApplication" \
-            --java-options "--add-modules=javafx.controls,javafx.fxml,javafx.swing,javafx.media" \
-            --icon "takeoutfix/icons/icon.icns" \
-            --dest "dist-app" \
-            --mac-package-identifier "com.takeoutfix.desktop" \
-            --mac-package-name "TakeoutFix" \
-            --vendor "TakeoutFix" \
-            --copyright "Copyright 2026 TakeoutFix" \
-            --app-version "$APP_VER" \
-            --verbose
-
-          # 2. Remove build-machine extended attributes from the bundle.
-          xattr -cr "dist-app/TakeoutFix.app"
-
-          # 3. Ad-hoc sign the bundle. Developer ID signing and notarization are still required for normal Gatekeeper distribution.
-          codesign --force --deep --sign - --options runtime "dist-app/TakeoutFix.app"
-          # Verify signing succeeded
-          codesign --verify --deep --strict "dist-app/TakeoutFix.app"
-
-          # 4. Create DMG from signed app-image
-          jpackage \
-            --type dmg \
-            --app-image "dist-app/TakeoutFix.app" \
-            --name "TakeoutFix" \
-            --icon "takeoutfix/icons/icon.icns" \
-            --dest "dist-dmg" \
-            --app-version "$APP_VER" \
-            --vendor "TakeoutFix" \
-            --mac-package-identifier "com.takeoutfix.desktop" \
-            --verbose
-
-          DMG_FILE=$(find dist-dmg -name "*.dmg" | head -n 1)
-          if [ -z "$DMG_FILE" ]; then
-            echo "jpackage DMG not found; searching dist-dmg..."
-            find dist-dmg
-            exit 1
+          if [ -n "$FIREBASE_WEB_API_KEY" ]; then
+            {
+              echo "firebase.web.api.key=$FIREBASE_WEB_API_KEY"
+              echo "firebase.project.id=${FIREBASE_PROJECT_ID:-takeout-fix}"
+              [ -n "$GOOGLE_OAUTH_CLIENT_ID" ] && echo "google.oauth.client.id=$GOOGLE_OAUTH_CLIENT_ID"
+              [ -n "$GOOGLE_OAUTH_CLIENT_SECRET" ] && echo "google.oauth.client.secret=$GOOGLE_OAUTH_CLIENT_SECRET"
+            } > takeoutfix/src/main/resources/credentials.properties
           fi
 
-          # 5. Ad-hoc sign the final DMG itself
-          codesign --force --sign - "$DMG_FILE" || echo "DMG sign warning (non-fatal)"
+      - name: Build Windows Installers (.exe & .msi) + Plugin JARs
+        if: matrix.os == 'windows-latest'
+        working-directory: takeoutfix
+        run: ./gradlew.bat packageExe packageMsi buildPluginJars --no-daemon
 
-          cp "$DMG_FILE" ./TakeoutFix.dmg
-          echo "Generated TakeoutFix.dmg (Version $APP_VER). Ad-hoc signing is not Developer ID signing or notarization."
+      - name: Build macOS Installer (.dmg)
+        if: matrix.os == 'macos-latest'
+        working-directory: takeoutfix
+        run: ./gradlew packageDmg --no-daemon
 
-      # ─── Linux: AppImage ───
-      - name: Package Java Linux (.AppImage)
+      - name: Build Linux Package (.deb)
         if: matrix.os == 'ubuntu-latest'
+        working-directory: takeoutfix
+        run: ./gradlew packageDeb --no-daemon
+
+      - name: Clean temporary credentials file
+        if: always()
+        shell: bash
+        run: rm -f takeoutfix/src/main/resources/credentials.properties
+
+      - name: Collect platform installers
+        shell: bash
         run: |
-          APP_VER="${{ steps.version.outputs.version }}"
+          mkdir -p release-out/plugins
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            cp takeoutfix/build/compose/binaries/main/exe/*.exe release-out/TakeoutFix.exe
+            cp takeoutfix/build/compose/binaries/main/msi/*.msi release-out/TakeoutFix-Setup.msi
+            cp webapp/public/plugins/*.jar release-out/plugins/
+          elif [ "${{ matrix.os }}" = "macos-latest" ]; then
+            cp takeoutfix/build/compose/binaries/main/dmg/*.dmg release-out/TakeoutFix.dmg
+          elif [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
+            cp takeoutfix/build/compose/binaries/main/deb/*.deb release-out/TakeoutFix.deb
+          fi
+          ls -lh release-out/
 
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends file binutils fakeroot
-
-          # 1. Build app-image as the base for all Linux packages
-          jpackage \
-            --type app-image \
-            --runtime-image custom-runtime \
-            --name "TakeoutFix" \
-            --input "jpackage-input" \
-            --main-jar "takeoutfix.jar" \
-            --main-class "com.takeoutfix.TakeoutFxApplication" \
-            --java-options "--add-modules=javafx.controls,javafx.fxml,javafx.swing,javafx.media" \
-            --icon "takeoutfix/icons/icon.png" \
-            --dest "dist-linux" \
-            --app-version "$APP_VER" \
-            --vendor "TakeoutFix" \
-            --verbose
-
-          # 2. Build standalone AppImage using appimagetool
-          rm -rf AppDir
-          mkdir -p AppDir/usr AppDir/usr/share/icons/hicolor/256x256/apps AppDir/usr/share/applications
-          cp -r dist-linux/TakeoutFix/* AppDir/usr/
-          cp takeoutfix/icons/icon.png AppDir/usr/share/icons/hicolor/256x256/apps/takeoutfix.png
-          cp takeoutfix/icons/icon.png AppDir/takeoutfix.png
-          ln -sf takeoutfix.png AppDir/.DirIcon
-
-          printf '%s\n' \
-            '[Desktop Entry]' \
-            'Name=TakeoutFix' \
-            'Exec=TakeoutFix' \
-            'Icon=takeoutfix' \
-            'Type=Application' \
-            'Categories=Utility;Graphics;' \
-            'Comment=Google Takeout Photo Metadata Restorer' \
-            'Terminal=false' > AppDir/takeoutfix.desktop
-          cp AppDir/takeoutfix.desktop AppDir/usr/share/applications/takeoutfix.desktop
-
-          printf '%s\n' \
-            '#!/bin/bash' \
-            'HERE="$(dirname "$(readlink -f "${0}")")"' \
-            'if [ -x "${HERE}/usr/bin/TakeoutFix" ]; then' \
-            '  exec "${HERE}/usr/bin/TakeoutFix" "$@"' \
-            'elif [ -x "${HERE}/usr/bin/takeoutfix" ]; then' \
-            '  exec "${HERE}/usr/bin/takeoutfix" "$@"' \
-            'else' \
-            '  EXEC=$(find "${HERE}/usr" -maxdepth 3 -type f \( -name "TakeoutFix" -o -name "takeoutfix" \) | head -n 1)' \
-            '  exec "$EXEC" "$@"' \
-            'fi' > AppDir/AppRun
-          chmod +x AppDir/AppRun
-          find AppDir -type f \( -name "TakeoutFix" -o -name "takeoutfix" \) -exec chmod +x {} +
-
-          export ARCH=x86_64
-          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o appimagetool
-          echo 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool' | sha256sum --check
-          curl -fsSL https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o appimage-runtime
-          echo '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  appimage-runtime' | sha256sum --check
-          export APPIMAGETOOL_RUNTIME_FILE="$PWD/appimage-runtime"
-          chmod +x appimagetool
-          ./appimagetool --appimage-extract-and-run AppDir ./TakeoutFix.AppImage
-          chmod +x ./TakeoutFix.AppImage
-          echo "Generated: TakeoutFix.AppImage for Linux"
-
-      - name: Upload Java Artifact
+      - name: Upload Desktop Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: java-${{ matrix.os }}
-          path: ${{ matrix.primary_artifact }}
+          name: desktop-${{ matrix.artifact_name }}
+          path: ${{ matrix.upload_paths }}
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 5
 
   publish:
-    name: Publish Desktop Binaries
-    needs: build-java
+    name: Publish GitHub Release
+    needs: build-desktop
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag_name || github.event.release.tag_name || github.ref_name || 'v3.0.0' }}
     steps:
       - name: Download Desktop Artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: java-*
+          pattern: desktop-*
           merge-multiple: true
           path: release-artifacts
-      - name: Attach Binaries to GitHub Release
+
+      - name: Generate SHA256SUMS.txt & update.json
+        id: manifest
+        shell: pwsh
+        working-directory: release-artifacts
+        run: |
+          $packages = @(
+            'TakeoutFix.exe',
+            'TakeoutFix-Setup.msi',
+            'TakeoutFix.dmg',
+            'TakeoutFix.deb'
+          )
+          $checksums = foreach ($package in $packages) {
+            $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+            "$hash  $package"
+          }
+          $checksums | Set-Content -LiteralPath 'SHA256SUMS.txt' -Encoding ascii
+
+      - name: Attest desktop release binaries (free GitHub provenance)
+        if: github.ref == format('refs/tags/{0}', env.RELEASE_TAG)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-artifacts/TakeoutFix.exe
+            release-artifacts/TakeoutFix-Setup.msi
+            release-artifacts/TakeoutFix.dmg
+            release-artifacts/TakeoutFix.deb
+
+          $base = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
+          $msi = Get-Item -LiteralPath 'TakeoutFix-Setup.msi' -ErrorAction Stop
+          $dmg = Get-Item -LiteralPath 'TakeoutFix.dmg' -ErrorAction Stop
+          $deb = Get-Item -LiteralPath 'TakeoutFix.deb' -ErrorAction Stop
+          $manifest = @{
+            version = $env:RELEASE_TAG
+            platforms = @{
+              'windows-x64' = @{
+                url = "$base/$($msi.Name)"
+                sha256 = (Get-FileHash -LiteralPath $msi.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                size = $msi.Length
+              }
+              'macos-x64' = @{
+                url = "$base/$($dmg.Name)"
+                sha256 = (Get-FileHash -LiteralPath $dmg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                size = $dmg.Length
+              }
+              'macos-arm64' = @{
+                url = "$base/$($dmg.Name)"
+                sha256 = (Get-FileHash -LiteralPath $dmg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                size = $dmg.Length
+              }
+              'linux-x64' = @{
+                url = "$base/$($deb.Name)"
+                sha256 = (Get-FileHash -LiteralPath $deb.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                size = $deb.Length
+              }
+            }
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath 'update.json' -Encoding utf8
+
+      - name: Attach Installers to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag_name || github.event.release.tag_name || github.ref_name || 'latest' }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
             release-artifacts/TakeoutFix.exe
+            release-artifacts/TakeoutFix-Setup.msi
             release-artifacts/TakeoutFix.dmg
-            release-artifacts/TakeoutFix.AppImage
+            release-artifacts/TakeoutFix.deb
+            release-artifacts/SHA256SUMS.txt
+            release-artifacts/update.json
+            release-artifacts/plugins/*.jar

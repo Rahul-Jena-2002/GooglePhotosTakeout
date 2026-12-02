@@ -1,0 +1,9 @@
+<script is:inline>
+  try {
+    if (localStorage.getItem("takeoutfix_theme") === "dark") {
+      document.documentElement.classList.replace("light", "dark");
+    }
+  } catch {
+    // The page's light theme is usable without storage.
+  }
+</script>

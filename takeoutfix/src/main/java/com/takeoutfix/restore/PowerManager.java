@@ -62,7 +62,7 @@ public class PowerManager {
         try {
             nativeKeepAwakeProcess = new ProcessBuilder(command).start();
         } catch (Exception e) {
-            System.err.println("Failed to start native power keeper: " + e.getMessage());
+            System.err.println("Failed to start native power keeper: " + e.getClass().getSimpleName());
             keepAwake = false;
         }
     }

@@ -92,7 +92,34 @@ public class UserService {
      * Authoritative backend authorization check for restorations.
      */
     public boolean isAllowedToExtract(long nextFilesCount, long nextBytesCount) {
-        return true;
+        if (nextFilesCount < 0 || nextBytesCount < 0) return false;
+        Map<String, Object> profile = UserController.getCurrentUserProfile();
+        boolean signedIn = UserController.hasSignedInCredentials();
+        if (!signedIn) {
+            return nextFilesCount <= GuestQuotaStore.getRemainingFiles();
+        }
+        boolean pricingEnabled = Boolean.TRUE.equals(profile.get("enablePricingAndPayments"));
+        boolean unlimited = !pricingEnabled
+                || Boolean.TRUE.equals(profile.get("isFreeUnlimited"))
+                || Boolean.TRUE.equals(profile.get("isAdmin"));
+        if (unlimited) {
+            return true;
+        }
+        String plan = String.valueOf(profile.getOrDefault("plan", "free"));
+        @SuppressWarnings("unchecked")
+        Map<String, long[]> thresholds = (Map<String, long[]>) profile.get("tierThresholds");
+        long maxFiles = thresholds != null && thresholds.containsKey(plan) ? thresholds.get(plan)[0] : 250L;
+        long maxMB = thresholds != null && thresholds.containsKey(plan) ? thresholds.get(plan)[1] : 500L;
+        long maxBytes = maxMB == Long.MAX_VALUE ? Long.MAX_VALUE : maxMB * 1024L * 1024L;
+        long usedFiles = toLong(profile.get("usedFiles"));
+        long usedBytes = toLong(profile.get("usedBytes"));
+        boolean filesOk = maxFiles == Long.MAX_VALUE || (usedFiles + nextFilesCount) <= maxFiles;
+        boolean bytesOk = maxBytes == Long.MAX_VALUE || (usedBytes + nextBytesCount) <= maxBytes;
+        return filesOk && bytesOk;
+    }
+
+    private static long toLong(Object v) {
+        return v instanceof Number n ? n.longValue() : 0L;
     }
 
     public void recordUsage(long files, long bytes) {

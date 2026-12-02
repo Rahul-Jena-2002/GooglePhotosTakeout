@@ -291,11 +291,11 @@ public class RestorationCheckpoint {
             lastFlushedTime = System.currentTimeMillis();
         } catch (Exception e) {
             flushFailed = true;
-            log.warn("Failed to flush restoration checkpoint: {}", e.getMessage());
+            log.warn("Failed to flush restoration checkpoint: {}", e.getClass().getSimpleName());
         } finally {
             if (temporaryCreated) {
                 try { Files.deleteIfExists(temporary); }
-                catch (Exception e) { log.warn("Failed to remove temporary checkpoint: {}", e.getMessage()); }
+                catch (Exception e) { log.warn("Failed to remove temporary checkpoint: {}", e.getClass().getSimpleName()); }
             }
         }
     }
@@ -314,7 +314,7 @@ public class RestorationCheckpoint {
                 checkpointOwned = false;
             }
         } catch (Exception e) {
-            log.warn("Failed to delete checkpoint file: {}", e.getMessage());
+            log.warn("Failed to delete checkpoint file: {}", e.getClass().getSimpleName());
         }
     }
 

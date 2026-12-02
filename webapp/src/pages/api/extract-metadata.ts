@@ -1,6 +1,8 @@
 import type { APIRoute } from "astro";
 import { fetchAffiliatePage, isAllowedAffiliateFetchUrl } from "../../lib/api/affiliateUrl";
-import { authorizeAffiliateAdmin } from "../../lib/api/affiliateAdmin";
+import { authorizeAdminRequest } from "../../lib/api/adminAuthorization";
+import { hasCrossOriginHeader, jsonResponse, readJsonObject } from "../../lib/api/apiResponse";
+import { checkClientRateLimit } from "../../lib/api/clientRateLimit";
 import { env } from "cloudflare:workers";
 
 export const prerender = false;
@@ -61,24 +63,45 @@ function extractSlugTitle(urlStr: string): string | null {
 }
 
 async function handleExtract(request: Request) {
+  if (hasCrossOriginHeader(request)) {
+    return jsonResponse(403, { success: false, error: "Cross-origin extraction is not supported." });
+  }
+  const mediaType = request.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    return jsonResponse(415, { success: false, error: "Extraction requests must use JSON." });
+  }
+  if (!request.headers.has("Authorization")) {
+    return jsonResponse(401, { success: false, error: "Sign in as an administrator to extract product details." });
+  }
+  if (import.meta.env.PROD) {
+    const status = await checkClientRateLimit(request, env.AFFILIATE_RATE_LIMIT);
+    if (status !== 200) {
+      const response = jsonResponse(status, {
+        success: false,
+        error: status === 429 ? "Too many product lookups. Try again shortly." : "Product lookup is temporarily unavailable.",
+      });
+      if (status === 429) response.headers.set("Retry-After", "60");
+      return response;
+    }
+  }
   const apiKey = String((env as any)?.PUBLIC_FIREBASE_API_KEY || import.meta.env.PUBLIC_FIREBASE_API_KEY || '');
   const useEmulators = import.meta.env.DEV && import.meta.env.PUBLIC_FIREBASE_USE_LIVE !== 'true';
-  const authorization = await authorizeAffiliateAdmin(request, apiKey, useEmulators);
+  const authorization = await authorizeAdminRequest(request, apiKey, useEmulators);
   if (authorization !== 200) {
     return new Response(JSON.stringify({ success: false, error: authorization === 503 ? 'Authorization service unavailable.' : 'Access denied.' }), {
       status: authorization, headers: { 'Content-Type': 'application/json' }
     });
   }
   try {
-    const urlObj = new URL(request.url);
-    const queryUrl = urlObj.searchParams.get("url");
-    let body: any = {};
-    if (request.method === "POST") {
-      try {
-        body = await request.json();
-      } catch {}
+    let body;
+    try {
+      body = await readJsonObject(request, 16 * 1024);
+    } catch (error) {
+      return error instanceof RangeError
+        ? jsonResponse(413, { success: false, error: "Request body too large" })
+        : jsonResponse(400, { success: false, error: "Invalid JSON body" });
     }
-    let rawUrl = (queryUrl || body?.url || "").trim();
+    let rawUrl = typeof body.url === "string" ? body.url.trim() : "";
 
     if (!rawUrl) {
       return new Response(JSON.stringify({ success: false, error: "URL is required" }), {
@@ -121,19 +144,22 @@ async function handleExtract(request: Request) {
 
     // Attempt page fetch for rich metadata
     try {
-      if (response?.ok && response.body) {
+      if (response.ok && response.body) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let html = "";
         let bytesRead = 0;
-        while (bytesRead < 1024 * 1024) {
-          const chunk = await reader.read();
-          if (chunk.done) break;
-          const remaining = 1024 * 1024 - bytesRead;
-          bytesRead += chunk.value.byteLength;
-          html += decoder.decode(chunk.value.subarray(0, remaining), { stream: true });
+        try {
+          while (bytesRead < 1024 * 1024) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            const remaining = 1024 * 1024 - bytesRead;
+            bytesRead += chunk.value.byteLength;
+            html += decoder.decode(chunk.value.subarray(0, remaining), { stream: true });
+          }
+        } finally {
+          try { await reader.cancel(); } finally { reader.releaseLock(); }
         }
-        await reader.cancel();
 
         // 1. Image extraction
         const ogImageMatch =
@@ -197,6 +223,8 @@ async function handleExtract(request: Request) {
         if (ogDescMatch?.[1]) {
           description = decodeHtmlEntities(ogDescMatch[1]);
         }
+      } else {
+        await response.body?.cancel();
       }
     } catch (_) {
       // Scrape was blocked or timed out
@@ -210,11 +238,14 @@ async function handleExtract(request: Request) {
       imageUrl = asinImageUrl;
     }
 
-    // Resolve relative image URLs against target URL
-    if (imageUrl && !imageUrl.startsWith("http")) {
+    // Resolve relative image URLs against finalUrl and enforce https: scheme only
+    if (imageUrl) {
       try {
-        imageUrl = new URL(imageUrl, parsedUrl.origin).toString();
-      } catch {}
+        const resolved = new URL(imageUrl, finalUrl || parsedUrl.origin);
+        imageUrl = resolved.protocol === "https:" ? resolved.toString() : "";
+      } catch {
+        imageUrl = "";
+      }
     }
 
     return new Response(
@@ -231,20 +262,18 @@ async function handleExtract(request: Request) {
         headers: { "Content-Type": "application/json" },
       }
     );
-  } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : "Failed to extract metadata";
-    return new Response(
-      JSON.stringify({
-        success: false,
-        error: errorMsg,
-      }),
-      {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }
-    );
+  } catch {
+    return jsonResponse(502, { success: false, error: "Could not fetch details from the retailer." });
   }
 }
 
-export const GET: APIRoute = async ({ request }) => handleExtract(request);
-export const POST: APIRoute = async ({ request }) => handleExtract(request);
+export const POST: APIRoute = async ({ request }) => {
+  const response = await handleExtract(request);
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+};
+
+export const GET: APIRoute = () => new Response(null, {
+  status: 405,
+  headers: { Allow: "POST", "Cache-Control": "no-store" },
+});

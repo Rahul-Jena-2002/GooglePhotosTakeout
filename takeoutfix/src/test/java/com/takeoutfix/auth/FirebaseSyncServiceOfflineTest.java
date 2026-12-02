@@ -5,6 +5,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import java.util.Map;
@@ -54,6 +58,24 @@ class FirebaseSyncServiceOfflineTest {
     }
 
     @Test
+    void failedOfflineWriteKeepsItsPathOutOfDiagnostics() throws Exception {
+        Path privateDirectory = Files.createDirectory(tempDir.resolve("private-sync-fixture"));
+        FirebaseSyncService service = new FirebaseSyncService(privateDirectory.toFile(), false);
+        Files.createDirectory(privateDirectory.resolve("pending_sync.json"));
+        PrintStream originalError = System.err;
+        ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
+        try (PrintStream capturedError = new PrintStream(diagnostics, true, StandardCharsets.UTF_8)) {
+            System.setErr(capturedError);
+            service.recordPendingOfflineSync(2, 123);
+        } finally {
+            System.setErr(originalError);
+        }
+        String output = diagnostics.toString(StandardCharsets.UTF_8);
+        assertTrue(output.contains("Failed to record pending offline sync:"), output);
+        assertFalse(output.contains("private-sync-fixture"), output);
+    }
+
+    @Test
     void legacyPendingUsageIsNotReplayedIntoCurrentAccount() throws Exception {
         syncService.recordPendingOfflineSync(2, 123);
         UserController.updateUserProfile(Map.of("uid", "test-user", "email", "test@example.invalid", "usedFiles", 5L, "usedBytes", 500L));
@@ -82,11 +104,32 @@ class FirebaseSyncServiceOfflineTest {
         };
         FirebaseSyncService service = new FirebaseSyncService(tempDir.toFile(), false, store);
         UserController.syncUser(session.toMap());
+        long version = UserController.sessionVersion();
         UserController.logout();
-        var method = FirebaseSyncService.class.getDeclaredMethod("loadTokensFromSession");
+        var method = FirebaseSyncService.class.getDeclaredMethod("loadTokensFromSession", boolean.class, long.class);
         method.setAccessible(true);
-        method.invoke(service);
+        method.invoke(service, false, version);
         assertFalse(service.hasActiveUserSession());
+    }
+
+    @Test
+    void profileSyncDoesNotPublishFailureForAnAccountThatReplacedItDuringFallback() {
+        UserController.setProfileUpdateListener(null);
+        CredentialStore store = new CredentialStore(tempDir.toFile()) {
+            @Override public synchronized AuthSession loadSession() {
+                UserController.syncUser(Map.of("uid", "new-user"));
+                return null;
+            }
+        };
+        FirebaseSyncService service = new FirebaseSyncService(tempDir.toFile(), false, store);
+        var states = new java.util.ArrayList<FirebaseSyncService.SyncState>();
+        service.setSyncStateListener(states::add);
+        UserController.syncUser(Map.of("uid", "old-user"));
+
+        service.syncWithFirebase();
+
+        assertEquals("new-user", UserController.getCurrentUserProfile().get("uid"));
+        assertFalse(states.contains(FirebaseSyncService.SyncState.FAILED));
     }
 
     @Test
@@ -163,6 +206,9 @@ class FirebaseSyncServiceOfflineTest {
         long version = UserController.sessionVersion();
         syncService.applyGlobalSettings(new org.json.JSONObject(), "old-user", version);
         assertEquals(false, UserController.getCurrentUserProfile().get("enablePricingAndPayments"));
+        syncService.applyGlobalSettings(new org.json.JSONObject().put("enablePricingAndPayments",
+                new org.json.JSONObject().put("booleanValue", true)), "old-user", version);
+        assertEquals(true, UserController.getCurrentUserProfile().get("enablePricingAndPayments"));
 
         UserController.logout();
         UserController.syncUser(Map.of("uid", "old-user", "email", "old@example.test", "idToken", "new-token"));

@@ -22,6 +22,7 @@ class OperationHistoryServiceTest {
         Files.writeString(history, contents);
         OperationHistoryService service = new OperationHistoryService(history.toFile());
         assertEquals(0, service.loadRecords().get(0).bytesProcessed());
+        assertEquals("", service.loadRecords().get(0).restoreLogPath());
         assertEquals(contents, Files.readString(history));
         service.recordOperation("Restore", "SUCCESS", null, null, 3, 0, "");
         assertEquals(0, service.loadRecords().get(0).bytesProcessed());
@@ -40,7 +41,8 @@ class OperationHistoryServiceTest {
                 now,
                 142,
                 1024 * 1024 * 50,
-                "Restored 142 items from Takeout archive with zero errors."
+                "Restored 142 items from Takeout archive with zero errors.",
+                tempDir.resolve("restoration_log-9c6e3371-3fa1-44f0-b145-68e5149766cb.log").toString()
         );
 
         List<OperationHistoryService.OperationRecord> records = service.loadRecords();
@@ -51,5 +53,7 @@ class OperationHistoryServiceTest {
         assertEquals("SUCCESS", latest.status());
         assertEquals(142, latest.itemsProcessed());
         assertEquals(1024 * 1024 * 50, latest.bytesProcessed());
+        assertEquals(tempDir.resolve("restoration_log-9c6e3371-3fa1-44f0-b145-68e5149766cb.log").toString(),
+                latest.restoreLogPath());
     }
 }

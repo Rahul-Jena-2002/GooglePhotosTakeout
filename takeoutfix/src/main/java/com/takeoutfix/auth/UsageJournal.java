@@ -60,7 +60,7 @@ final class UsageJournal {
                     Batch batch = read(entry);
                     if (uid.equals(batch.uid())) result.add(batch);
                 } catch (IOException e) {
-                    log.warn("Keeping an unreadable usage batch for review: {}", entry.getFileName());
+                    log.warn("Keeping an unreadable usage batch for review: {}", e.getClass().getSimpleName());
                 }
             }
         }

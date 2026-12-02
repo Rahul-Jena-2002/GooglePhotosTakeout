@@ -118,10 +118,7 @@ test('failed checkpoint can be retained and retried for its original account', a
   assert.equal(applied.length, 0);
   await recoverAccountBatches(uid, [...stored.keys()], () => true,
     async key => stored.get(key), async batch => applied.push(batch), async key => stored.delete(key));
-  assert.equal(applied.length, 1);
-  assert.equal(applied[0].uid, uid);
-  assert.equal(applied[0].bytes, 240);
-  assert.equal(applied[0].files, 3);
+  assert.deepEqual(applied, [{ uid, batchId: '12345678-1234-4234-8234-123456789abc', bytes: 240, files: 3 }]);
   assert.equal(stored.size, 0);
 });
 

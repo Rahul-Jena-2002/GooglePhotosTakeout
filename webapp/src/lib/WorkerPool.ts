@@ -38,8 +38,8 @@ export class WorkerPool {
         const instance = { worker, busy: false };
         this.instances.push(instance);
         this.monitorIdleWorker(instance);
-      } catch (err) {
-        console.error("Failed to initialize Web Worker thread:", err);
+      } catch {
+        console.error("Could not start a metadata worker.");
       }
     }
   }
@@ -51,7 +51,7 @@ export class WorkerPool {
       worker.onerror = null;
       worker.onmessageerror = null;
       try { worker.terminate(); }
-      catch (error) { console.warn('Could not terminate an idle worker:', error); }
+      catch { console.warn('Could not terminate an idle metadata worker.'); }
       this.instances = this.instances.filter(item => item !== instance);
       if (this.instances.length === 0) {
         for (const pending of this.taskQueue) pending.reject(new Error("No processing workers are available. Try reloading the page."));
@@ -59,7 +59,10 @@ export class WorkerPool {
       }
       this.dispatch();
     };
-    worker.onerror = fail;
+    worker.onerror = event => {
+      event.preventDefault();
+      fail();
+    };
     worker.onmessageerror = fail;
   }
 
@@ -107,7 +110,7 @@ export class WorkerPool {
       this.dispatch();
     };
 
-    const handleWorkerFailure = (err: ErrorEvent | Error) => {
+    const handleWorkerFailure = (message: string) => {
       if (this.terminated || idleInstance.task !== task || idleInstance.worker !== worker) return;
       clearTimeout(idleInstance.timeout);
       idleInstance.timeout = undefined;
@@ -120,17 +123,19 @@ export class WorkerPool {
       // Recycle crashed worker
       try {
         worker.terminate();
-      } catch {}
+      } catch {
+        console.warn("Could not terminate the failed metadata worker.");
+      }
 
       try {
         idleInstance.worker = createProcessingWorker();
         this.monitorIdleWorker(idleInstance);
-      } catch (e) {
-        console.error("Failed to recycle worker after crash:", e);
+      } catch {
+        console.error("Could not replace the failed metadata worker.");
         this.instances = this.instances.filter(instance => instance !== idleInstance);
       }
 
-      task.reject(err);
+      task.reject(new Error(message));
       if (this.instances.length === 0) {
         for (const pending of this.taskQueue) {
           pending.reject(new Error("No processing workers are available. Try reloading the page."));
@@ -139,10 +144,13 @@ export class WorkerPool {
       }
       this.dispatch();
     };
-    worker.onerror = handleWorkerFailure;
-    worker.onmessageerror = () => handleWorkerFailure(new Error('Could not read the worker response.'));
+    worker.onerror = event => {
+      event.preventDefault();
+      handleWorkerFailure('The metadata worker failed while processing this file.');
+    };
+    worker.onmessageerror = () => handleWorkerFailure('Could not read the worker response.');
     idleInstance.timeout = setTimeout(() => {
-      handleWorkerFailure(new Error('The metadata worker stopped responding. This file could not be restored.'));
+      handleWorkerFailure('The metadata worker stopped responding. This file could not be restored.');
     }, TASK_TIMEOUT_MS);
 
     // Send task with transferable buffers if provided
@@ -152,7 +160,7 @@ export class WorkerPool {
       } else {
         worker.postMessage({ action: task.action, payload: task.payload });
       }
-    } catch (err) {
+    } catch {
       clearTimeout(idleInstance.timeout);
       idleInstance.timeout = undefined;
       worker.onmessage = null;
@@ -161,7 +169,7 @@ export class WorkerPool {
       idleInstance.busy = false;
       idleInstance.task = undefined;
       this.monitorIdleWorker(idleInstance);
-      task.reject(err);
+      task.reject(new Error('Could not send the task to the metadata worker.'));
       this.dispatch();
     }
   }

@@ -22,27 +22,21 @@ import java.util.function.Consumer;
 
 /**
  * Native Pure JavaFX Sign-In Dialog for TakeoutFix Desktop.
- * Mirrors the exact visual design and dual-mode functionality of the classic TakeoutFix sign-in:
- * - Brand logo & "Restore your digital life."
- * - Email & Password direct authentication
- * - "Forgot?" password reset flow
- * - "── or ──" separator
- * - "Continue with Google" OAuth 2.0 PKCE browser loopback flow
- * - "Trouble connecting? Paste code manually" enterprise token fallback
- * - Padlock + "Secure authentication" badge
+ * Supports email and Google sign-in for TakeoutFix Desktop.
  */
 public class FxSignInDialog extends Stage {
 
     private final UserSyncBridgeService userService;
     private final Consumer<Boolean> onAuthComplete;
     private final CredentialStore credentialStore = new CredentialStore();
-    private CompletableFuture<AuthSession> googleSignIn;
+    private CompletableFuture<AuthSession> browserSignIn;
 
     // Inputs
     private final TextField emailField = new TextField();
     private final PasswordField passwordField = new PasswordField();
     private final Button btnSignIn = new Button("Sign In");
     private final Button btnGoogleSignIn = new Button("Continue with Google");
+    private final Hyperlink websiteSignInLink = new Hyperlink("Sign in on the website");
     private final Hyperlink forgotLink = new Hyperlink("Forgot?");
     private final Hyperlink manualCodeLink = new Hyperlink("Trouble connecting? Use an ID token");
 
@@ -57,11 +51,11 @@ public class FxSignInDialog extends Stage {
         initOwner(owner);
         initModality(Modality.APPLICATION_MODAL);
         initStyle(StageStyle.DECORATED);
-        setTitle("TakeoutFix — Sign In");
+        setTitle("Sign in to TakeoutFix");
         setResizable(false);
         applyWindowIcons();
         setOnHidden(event -> {
-            if (googleSignIn != null) googleSignIn.cancel(false);
+            if (browserSignIn != null) browserSignIn.cancel(false);
         });
 
         VBox root = new VBox(0);
@@ -91,10 +85,7 @@ public class FxSignInDialog extends Stage {
         Label titleLabel = new Label("TakeoutFix");
         titleLabel.setStyle("-fx-font-size: 20px; -fx-font-weight: 800; -fx-padding: 4 0 0 0;");
 
-        Label subtitleLabel = new Label("Restore your digital life.");
-        subtitleLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #71717a;");
-
-        brandBox.getChildren().addAll(titleLabel, subtitleLabel);
+        brandBox.getChildren().add(titleLabel);
         root.getChildren().add(brandBox);
 
         // Spacer
@@ -103,6 +94,7 @@ public class FxSignInDialog extends Stage {
         // 2. Email Field
         VBox emailBox = new VBox(4);
         Label emailLabel = new Label("Email");
+        emailLabel.setLabelFor(emailField);
         emailLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700;");
         emailField.setPromptText("name@example.com");
         emailField.setPrefHeight(36);
@@ -117,11 +109,12 @@ public class FxSignInDialog extends Stage {
         VBox passBox = new VBox(4);
         HBox passHeader = new HBox();
         Label passLabel = new Label("Password");
+        passLabel.setLabelFor(passwordField);
         passLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700;");
         Region sp1 = new Region();
         HBox.setHgrow(sp1, Priority.ALWAYS);
 
-        forgotLink.setStyle("-fx-font-size: 11px; -fx-text-fill: #6366f1; -fx-padding: 0;");
+        forgotLink.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-accent-emphasis; -fx-padding: 0;");
         forgotLink.setOnAction(e -> handleForgotPassword());
         passHeader.getChildren().addAll(passLabel, sp1, forgotLink);
 
@@ -142,7 +135,7 @@ public class FxSignInDialog extends Stage {
         btnSignIn.setMaxWidth(Double.MAX_VALUE);
         btnSignIn.setPrefHeight(38);
         btnSignIn.getStyleClass().add("btn-primary");
-        btnSignIn.setStyle("-fx-font-size: 13px; -fx-font-weight: 700; -fx-background-color: #6366f1; -fx-text-fill: white; -fx-background-radius: 6;");
+        btnSignIn.setStyle("-fx-font-size: 13px; -fx-font-weight: 700; -fx-background-radius: 6;");
         btnSignIn.setOnAction(e -> handleEmailSignIn());
         root.getChildren().add(btnSignIn);
 
@@ -155,7 +148,7 @@ public class FxSignInDialog extends Stage {
         Separator sep1 = new Separator();
         HBox.setHgrow(sep1, Priority.ALWAYS);
         Label orLabel = new Label("or");
-        orLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: #a1a1aa;");
+        orLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-fg-muted;");
         Separator sep2 = new Separator();
         HBox.setHgrow(sep2, Priority.ALWAYS);
         divider.getChildren().addAll(sep1, orLabel, sep2);
@@ -171,14 +164,15 @@ public class FxSignInDialog extends Stage {
         btnGoogleSignIn.setStyle("-fx-font-size: 13px; -fx-font-weight: 700; -fx-background-radius: 6;");
         btnGoogleSignIn.setGraphic(UiIcons.createGoogleIcon(18));
         btnGoogleSignIn.setGraphicTextGap(10);
-        btnGoogleSignIn.setOnAction(e -> handleGoogleSignIn());
-        root.getChildren().add(btnGoogleSignIn);
+        btnGoogleSignIn.setOnAction(e -> handleBrowserSignIn(false));
+        websiteSignInLink.setOnAction(e -> handleBrowserSignIn(true));
+        root.getChildren().addAll(btnGoogleSignIn, createSpacer(6), websiteSignInLink);
 
         // Continue as Guest Option
-        Button btnContinueGuest = new Button("Continue as Guest (No Account Required)");
+        Button btnContinueGuest = new Button("Continue as guest");
         btnContinueGuest.setMaxWidth(Double.MAX_VALUE);
         btnContinueGuest.setPrefHeight(32);
-        btnContinueGuest.setStyle("-fx-font-size: 11px; -fx-font-weight: 600; -fx-background-color: transparent; -fx-text-fill: #94a3b8; -fx-border-color: rgba(255, 255, 255, 0.1); -fx-border-radius: 6; -fx-background-radius: 6; -fx-cursor: hand;");
+        btnContinueGuest.getStyleClass().add("btn-ghost");
         btnContinueGuest.setOnAction(e -> {
             close();
             if (onAuthComplete != null) onAuthComplete.accept(false);
@@ -189,7 +183,7 @@ public class FxSignInDialog extends Stage {
         root.getChildren().add(createSpacer(10));
 
         // 7. Manual Token Link
-        manualCodeLink.setStyle("-fx-font-size: 11px; -fx-text-fill: #6366f1; -fx-padding: 0;");
+        manualCodeLink.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-accent-emphasis; -fx-padding: 0;");
         manualCodeLink.setOnAction(e -> handleManualToken());
         root.getChildren().add(manualCodeLink);
 
@@ -202,7 +196,7 @@ public class FxSignInDialog extends Stage {
         progressSpinner.setPrefSize(18, 18);
         progressSpinner.setVisible(false);
         progressSpinner.setManaged(false);
-        statusLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: #ef4444; -fx-alignment: center;");
+        statusLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-danger-fg; -fx-alignment: center;");
         statusLabel.setWrapText(true);
         statusBox.getChildren().addAll(progressSpinner, statusLabel);
         root.getChildren().add(statusBox);
@@ -212,14 +206,9 @@ public class FxSignInDialog extends Stage {
         VBox.setVgrow(bottomSpacer, Priority.ALWAYS);
         root.getChildren().add(bottomSpacer);
 
-        // 9. Trust Badge Footer
-        HBox footer = new HBox(6);
+        var footer = PolicyLinks.create();
         footer.setAlignment(Pos.CENTER);
         footer.setPadding(new Insets(10, 0, 0, 0));
-        var lockIcon = UiIcons.createSvgIcon(UiIcons.LOCK, 12, "#71717a");
-        Label lockText = new Label("Secure authentication");
-        lockText.setStyle("-fx-font-size: 11px; -fx-text-fill: #71717a;");
-        footer.getChildren().addAll(lockIcon, lockText);
         root.getChildren().add(footer);
 
         Scene scene = new Scene(root);
@@ -271,19 +260,21 @@ public class FxSignInDialog extends Stage {
         }));
     }
 
-    private void handleGoogleSignIn() {
-        setLoading(true, "Opening browser for Google authentication...");
+    private void handleBrowserSignIn(boolean viaWebsite) {
+        if (viaWebsite) passwordField.clear();
+        setLoading(true, viaWebsite ? "Opening TakeoutFix sign-in in your browser…" : "Opening Google sign-in in your browser…");
         AuthSession previousSession = userService.getSessionManager().getCurrentSession();
 
-        googleSignIn = userService.getGoogleAuthService().authenticate(false);
-        googleSignIn.whenComplete((session, error) -> Platform.runLater(() -> {
+        var authService = userService.getGoogleAuthService();
+        browserSignIn = viaWebsite ? authService.authenticateOnWebsite() : authService.authenticate(false);
+        browserSignIn.whenComplete((session, error) -> Platform.runLater(() -> {
             if (!isShowing()) return;
             toFront();
             requestFocus();
             setLoading(false, "");
             if (error != null) {
                 Throwable cause = error.getCause() != null ? error.getCause() : error;
-                showError("Google authentication was cancelled or failed: " + cause.getMessage());
+                showError("Browser sign-in could not finish. " + cause.getMessage());
             } else if (session != null && session.isAuthenticated()) {
                 if (userService.getSessionManager().getCurrentSession() != previousSession) {
                     showError("Your sign-in session changed. Please try again.");
@@ -311,7 +302,7 @@ public class FxSignInDialog extends Stage {
                 DirectAuthHttpsService.sendPasswordReset(email);
                 Platform.runLater(() -> {
                     setLoading(false, "");
-                    statusLabel.setText("Password reset link sent! Check your inbox.");
+                    statusLabel.setText(DirectAuthHttpsService.PASSWORD_RESET_MESSAGE);
                     statusLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: #10b981;");
                 });
             } catch (Exception ex) {
@@ -384,6 +375,7 @@ public class FxSignInDialog extends Stage {
     private void setLoading(boolean loading, String message) {
         btnSignIn.setDisable(loading);
         btnGoogleSignIn.setDisable(loading);
+        websiteSignInLink.setDisable(loading);
         emailField.setDisable(loading);
         passwordField.setDisable(loading);
         forgotLink.setDisable(loading);
@@ -396,7 +388,7 @@ public class FxSignInDialog extends Stage {
 
     private void showError(String msg) {
         statusLabel.setText(msg);
-        statusLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: #ef4444;");
+        statusLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-danger-fg;");
     }
 
     private void applyWindowIcons() {

@@ -9,11 +9,14 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.StandardOpenOption;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -26,6 +29,7 @@ import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
 public class NativeExifToolEngine {
 
     private static final Object PROVISION_LOCK = new Object();
+    private static final Set<String> PERL_STARTUP_OVERRIDES = Set.of("PERL5OPT", "PERL5LIB", "PERLLIB");
 
     private static volatile NativeExifToolEngine defaultInstance;
     private static final java.util.concurrent.ScheduledExecutorService COMMAND_TIMEOUTS =
@@ -93,8 +97,7 @@ public class NativeExifToolEngine {
                 System.err.println("Failed to provision ExifTool!");
             }
         } catch (Exception e) {
-            System.err.println("Error initializing ExifTool engine: " + e.getMessage());
-            e.printStackTrace();
+            System.err.println("Error initializing ExifTool engine: " + e.getClass().getSimpleName());
         }
     }
 
@@ -254,6 +257,7 @@ public class NativeExifToolEngine {
     }
 
     public boolean execute(List<String> args) {
+        if (!validArguments(args)) return false;
         if (exifToolBinary == null || !exifToolBinary.exists()) {
             System.err.println("ExifTool binary not available.");
             return false;
@@ -270,7 +274,7 @@ public class NativeExifToolEngine {
                             worker = new PersistentExifTool(exifToolBinary);
                             currentWorkers.incrementAndGet();
                         } catch (IOException e) {
-                            System.err.println("Failed to spawn on-demand ExifTool worker: " + e.getMessage());
+                            System.err.println("Failed to spawn on-demand ExifTool worker: " + e.getClass().getSimpleName());
                         }
                     }
                 }
@@ -315,18 +319,23 @@ public class NativeExifToolEngine {
         return success;
     }
 
-    private boolean executeFallback(List<String> args) {
-        List<String> command = new ArrayList<>();
-        command.add(exifToolBinary.getAbsolutePath());
+    static ProcessBuilder exifToolProcess(File binary, List<String> args) {
+        List<String> command = new ArrayList<>(args.size() + 3);
+        command.add(binary.getAbsolutePath());
+        command.add("-config");
+        command.add("");
         command.addAll(args);
+        ProcessBuilder process = new ProcessBuilder(command);
+        process.directory(binary.getParentFile());
+        // Use the bundled libraries for metadata processing, without inherited Perl startup options.
+        process.environment().keySet().removeIf(name -> PERL_STARTUP_OVERRIDES.contains(name.toUpperCase(Locale.ROOT)));
+        return process;
+    }
 
+    private boolean executeFallback(List<String> args) {
         Process p = null;
         try {
-            ProcessBuilder pb = new ProcessBuilder(command);
-            pb.directory(exifToolBinary.getParentFile());
-            pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-            p = pb.start();
+            p = startOneShot(args, false);
             boolean finished = p.waitFor(10, TimeUnit.SECONDS);
             if (!finished) {
                 p.destroyForcibly();
@@ -337,7 +346,7 @@ public class NativeExifToolEngine {
             Thread.currentThread().interrupt();
             return false;
         } catch (Exception e) {
-            System.err.println("ExifTool fallback execution failed: " + e.getMessage());
+            System.err.println("ExifTool fallback execution failed: " + e.getClass().getSimpleName());
             return false;
         } finally {
             if (p != null && p.isAlive()) p.destroyForcibly();
@@ -345,29 +354,50 @@ public class NativeExifToolEngine {
     }
 
     public List<String> executeWithOutput(List<String> args) {
-        if (exifToolBinary == null || !exifToolBinary.exists()) {
+        if (!validArguments(args) || exifToolBinary == null || !exifToolBinary.exists()) {
             return List.of();
         }
 
-        List<String> command = new ArrayList<>();
-        command.add(exifToolBinary.getAbsolutePath());
-        command.addAll(args);
-
         Process process = null;
         try {
-            ProcessBuilder pb = new ProcessBuilder(command);
-            pb.directory(exifToolBinary.getParentFile());
-            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-            process = pb.start();
+            process = startOneShot(args, true);
             return readProcessOutput(process, 10_000);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return List.of();
         } catch (Exception e) {
-            System.err.println("ExifTool executeWithOutput failed: " + e.getMessage());
+            System.err.println("ExifTool output command failed: " + e.getClass().getSimpleName());
             return List.of();
         } finally {
             if (process != null && process.isAlive()) process.destroyForcibly();
+        }
+    }
+
+    private Process startOneShot(List<String> args, boolean captureOutput) throws IOException {
+        List<String> arguments = List.copyOf(args);
+        // Pass file names through UTF-8 stdin because Windows argv uses the active code page.
+        ProcessBuilder builder = exifToolProcess(exifToolBinary, List.of("-charset", "filename=UTF8", "-@", "-"));
+        builder.redirectError(ProcessBuilder.Redirect.DISCARD);
+        if (!captureOutput) builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+        Process process = builder.start();
+        Thread.startVirtualThread(() -> {
+            try (var writer = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8))) {
+                writeArguments(writer, arguments);
+            } catch (IOException error) {
+                process.destroyForcibly();
+            }
+        });
+        return process;
+    }
+
+    private static boolean validArguments(List<String> args) {
+        return args.stream().allMatch(arg -> arg != null && arg.indexOf('\n') < 0 && arg.indexOf('\r') < 0);
+    }
+
+    private static void writeArguments(BufferedWriter writer, List<String> args) throws IOException {
+        for (String arg : args) {
+            writer.write(arg);
+            writer.newLine();
         }
     }
 
@@ -459,15 +489,7 @@ public class NativeExifToolEngine {
         }
 
         private void start() throws IOException {
-            List<String> command = new ArrayList<>();
-            command.add(binary.getAbsolutePath());
-            command.add("-stay_open");
-            command.add("True");
-            command.add("-@");
-            command.add("-");
-
-            ProcessBuilder pb = new ProcessBuilder(command);
-            pb.directory(binary.getParentFile());
+            ProcessBuilder pb = exifToolProcess(binary, List.of("-charset", "filename=UTF8", "-stay_open", "True", "-@", "-"));
             pb.redirectErrorStream(true);
             this.process = pb.start();
 
@@ -477,16 +499,10 @@ public class NativeExifToolEngine {
 
         public boolean runCommand(List<String> args) {
             try {
-                for (String arg : args) {
-                    if (arg == null || arg.indexOf('\n') >= 0 || arg.indexOf('\r') >= 0) return false;
-                }
                 if (process == null || !process.isAlive()) {
                     start();
                 }
-                for (String arg : args) {
-                    writer.write(arg);
-                    writer.newLine();
-                }
+                writeArguments(writer, args);
                 writer.write("-echo3");
                 writer.newLine();
                 writer.write("TAKEOUTFIX_STATUS=${status}");

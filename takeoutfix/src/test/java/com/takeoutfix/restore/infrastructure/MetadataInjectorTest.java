@@ -3,6 +3,9 @@ package com.takeoutfix.restore.infrastructure;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -11,6 +14,28 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MetadataInjectorTest {
+    @Test
+    void failedWriteOmitsThePhotoNameAndExceptionDetails(@TempDir Path root) throws Exception {
+        Path media = Files.createFile(root.resolve("private-photo-fixture.jpg"));
+        Path sidecar = Files.writeString(root.resolve("sidecar.json"), "{\"description\":\"private-description-fixture\"}");
+        NativeExifToolEngine engine = new NativeExifToolEngine() {
+            @Override public void init() {}
+            @Override public boolean execute(List<String> args) {
+                throw new IllegalStateException(String.join(" ", args));
+            }
+        };
+        PrintStream originalError = System.err;
+        ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
+        try (PrintStream capturedError = new PrintStream(diagnostics, true, StandardCharsets.UTF_8)) {
+            System.setErr(capturedError);
+            assertFalse(new MetadataInjector(engine).injectMetadata(media.toFile(), sidecar.toFile()));
+        } finally {
+            System.setErr(originalError);
+            engine.cleanup();
+        }
+        assertEquals("Failed to write media metadata: IllegalStateException", diagnostics.toString(StandardCharsets.UTF_8).strip());
+    }
+
     @Test
     void malformedOptionalTextDoesNotDiscardAValidDate(@TempDir Path root) throws Exception {
         Path media = Files.createFile(root.resolve("photo.jpg"));
@@ -93,7 +118,7 @@ class MetadataInjectorTest {
         try {
             assertTrue(new MetadataInjector(engine).injectMetadataAndAlbum(video.toFile(), json.toFile(), null, null));
             assertArrayEquals(original, Files.readAllBytes(video));
-            assertTrue(executed.get().stream().anyMatch(arg -> arg.startsWith("-QuickTime:CreateDate=")));
+            assertTrue(executed.get().contains("-QuickTime:CreateDate=2021:06:15 10:00:00+00:00"));
         } finally {
             engine.cleanup();
         }

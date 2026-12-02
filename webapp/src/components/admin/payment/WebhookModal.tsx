@@ -16,8 +16,8 @@ export function WebhookModal({
   ]
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl rounded-2xl border shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200 t-card-modal">
+    <div className="fixed inset-0 bg-black/60 z-[100] flex items-center justify-center p-4">
+      <div className="w-full max-w-2xl rounded-2xl border shadow-md overflow-hidden animate-in fade-in zoom-in duration-200 t-card-modal">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b t-border">
           <div>

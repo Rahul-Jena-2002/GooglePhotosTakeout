@@ -26,7 +26,6 @@ class NativeWindowsKeyringIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        CredentialStore.resetKeyringAvailability();
         testEmail = "native-keyring-test-" + java.util.UUID.randomUUID() + "@takeoutfix.com";
         credentialStore = new CredentialStore(tempDir.toFile());
         credentialStore.clear();
@@ -43,7 +42,8 @@ class NativeWindowsKeyringIntegrationTest {
 
     @Test
     @DisplayName("Verify real DPAPI write, live cmdkey /list existence, and clean removal on clear()")
-    void testLiveWindowsCredentialManagerPersistenceAndCleanup() {
+    void testLiveWindowsCredentialManagerPersistenceAndCleanup() throws Exception {
+        assertEquals(CredentialStore.StorageTier.NONE, credentialStore.getStorageTier(testEmail));
         AuthSession testSession = new AuthSession(
                 "uid-live-dpapi-999",
                 testEmail,
@@ -79,12 +79,17 @@ class NativeWindowsKeyringIntegrationTest {
         assertEquals("refresh-token-live-windows-dpapi", loaded.getRefreshToken());
 
         // 5. Clear credentials and assert clean deletion from Windows Credential Manager
-        credentialStore.clear();
+        assertTrue(credentialStore.clear());
 
         String cmdkeyAfterClear = runCmdkeyListing();
         assertFalse(cmdkeyAfterClear.contains("TakeoutFix|" + testEmail),
                 "Credentials MUST be purged from Windows Credential Manager after clear()");
         assertEquals(CredentialStore.StorageTier.NONE, credentialStore.getStorageTier(testEmail));
+
+        var metadata = tempDir.resolve("session.json");
+        java.nio.file.Files.writeString(metadata, new org.json.JSONObject().put("email", testEmail).toString());
+        assertTrue(credentialStore.clear(), "An absent credential should count as successful cleanup");
+        assertFalse(java.nio.file.Files.exists(metadata));
     }
 
     private String runCmdkeyListing() {

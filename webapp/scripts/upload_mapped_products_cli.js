@@ -97,8 +97,8 @@ async function getAccessToken() {
       'Content-Type': 'application/x-www-form-urlencoded'
     },
     body: new URLSearchParams({
-      client_id: '1007822452206-258sguamvsv15glssiga9p8sqbj6s49c.apps.googleusercontent.com',
-      client_secret: '3E9nY9v8D188Gg4D483gDg0A',
+      client_id: process.env.FIREBASE_OAUTH_CLIENT_ID_ALT || '1007822452206-258sguamvsv15glssiga9p8sqbj6s49c.apps.googleusercontent.com',
+      client_secret: process.env.FIREBASE_OAUTH_CLIENT_SECRET_ALT || (() => { throw new Error('FIREBASE_OAUTH_CLIENT_SECRET_ALT env var is required. Never hardcode OAuth secrets.'); })(),
       grant_type: 'refresh_token',
       refresh_token: refreshToken
     })

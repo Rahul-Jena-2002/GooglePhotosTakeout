@@ -1,6 +1,8 @@
 package com.takeoutfix.auth;
 
 import org.json.JSONObject;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -21,6 +23,8 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class FirebaseTokenService {
+
+    private static final Logger log = LoggerFactory.getLogger(FirebaseTokenService.class);
 
     public static String getFirebaseApiKey() {
         return FirebaseConfig.getApiKey();
@@ -47,7 +51,7 @@ public class FirebaseTokenService {
     public FirebaseTokenService() {
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
-                .followRedirects(HttpClient.Redirect.NORMAL)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
     }
 
@@ -61,10 +65,12 @@ public class FirebaseTokenService {
 
         // If the callback already contains Firebase tokens (from TakeoutFix Webapp Google OAuth bridge)
         String idToken = String.valueOf(callbackParams.getOrDefault("idToken", callbackParams.getOrDefault("token", "")));
-        String refreshToken = String.valueOf(callbackParams.getOrDefault("refreshToken", ""));
         String uid = String.valueOf(callbackParams.getOrDefault("uid", callbackParams.getOrDefault("googleId", "")));
 
         if (!idToken.isBlank()) {
+            if (!(callbackParams.get("refreshToken") instanceof String refreshToken) || refreshToken.isBlank()) {
+                throw new AuthException("The browser did not return a complete Firebase session.");
+            }
             JSONObject account = lookupAccountByIdToken(idToken);
             String verifiedUid = account.optString("localId", "");
             if (verifiedUid.isBlank() || (!uid.isBlank() && !verifiedUid.equals(uid))) {
@@ -112,7 +118,7 @@ public class FirebaseTokenService {
 
                 HttpResponse<String> tokenResponse = httpClient.send(tokenRequest, HttpResponse.BodyHandlers.ofString());
                 if (tokenResponse.statusCode() != 200) {
-                    throw new AuthException("Google token exchange failed (HTTP " + tokenResponse.statusCode() + "): " + tokenResponse.body());
+                    throw new AuthException("Google token exchange failed (HTTP " + tokenResponse.statusCode() + ")");
                 }
 
                 JSONObject tokenJson = new JSONObject(tokenResponse.body());
@@ -123,7 +129,7 @@ public class FirebaseTokenService {
             } catch (AuthException ae) {
                 throw ae;
             } catch (Exception e) {
-                throw new AuthException("Failed to exchange authorization code with Google: " + e.getMessage(), e);
+                throw new AuthException("Failed to exchange authorization code with Google.", e);
             }
         }
 
@@ -146,29 +152,38 @@ public class FirebaseTokenService {
 
                 HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() != 200) {
-                    throw new AuthException("Firebase IDP exchange failed (HTTP " + response.statusCode() + "): " + response.body());
+                    throw new AuthException("Firebase IDP exchange failed (HTTP " + response.statusCode() + ")");
                 }
 
-                JSONObject res = new JSONObject(response.body());
-                String firebaseIdToken = res.optString("idToken", "");
-                String firebaseRefreshToken = res.optString("refreshToken", "");
-                String firebaseUid = res.optString("localId", "");
-                String email = res.optString("email", "");
-                String displayName = res.optString("displayName", email.split("@")[0]);
-                String photoUrl = res.optString("photoUrl", "");
-                long expiresIn = res.optLong("expiresIn", 3600L);
-                long expiresAt = System.currentTimeMillis() + (expiresIn * 1000L);
-
-                String plan = fetchPlanFromFirestore(firebaseUid, firebaseIdToken);
-                return new AuthSession(firebaseUid, email, displayName, photoUrl, firebaseIdToken, firebaseRefreshToken, plan, expiresAt);
+                return sessionFromGoogleResponse(new JSONObject(response.body()));
             } catch (AuthException ae) {
                 throw ae;
             } catch (Exception e) {
-                throw new AuthException("Failed to exchange Google OAuth credential with Firebase: " + e.getMessage(), e);
+                throw new AuthException("Failed to exchange Google OAuth credential with Firebase.", e);
             }
         }
 
         throw new AuthException("Callback payload missing Firebase ID token, Google authorization code, or Google ID token.");
+    }
+
+    AuthSession sessionFromGoogleResponse(JSONObject response) throws AuthException {
+        if (!response.isNull("mfaPendingCredential")) {
+            throw new AuthException("This account requires a second factor. Choose Sign in on the website.");
+        }
+        for (String field : new String[]{"localId", "email", "idToken", "refreshToken"}) {
+            if (!(response.opt(field) instanceof String value) || value.isBlank()) {
+                throw new AuthException("The authentication service did not return a complete session.");
+            }
+        }
+        String uid = response.getString("localId");
+        String email = response.getString("email");
+        String idToken = response.getString("idToken");
+        String refreshToken = response.getString("refreshToken");
+        String displayName = response.optString("displayName", email.split("@", 2)[0]);
+        String photoUrl = response.optString("photoUrl", "");
+        long expiresAt = System.currentTimeMillis() + response.optLong("expiresIn", 3600L) * 1000L;
+        return new AuthSession(uid, email, displayName, photoUrl, idToken, refreshToken,
+                fetchPlanFromFirestore(uid, idToken), expiresAt);
     }
 
     /**
@@ -209,8 +224,12 @@ public class FirebaseTokenService {
                     .build();
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) {
-                throw new AuthException("Firebase refresh token rejected (HTTP " + response.statusCode() + "): " + response.body());
+            int status = response.statusCode();
+            if (status >= 300 && status < 400) {
+                throw new AuthException("Firebase token renewal received an unexpected redirect (HTTP " + status + ")");
+            }
+            if (status != 200) {
+                throw new AuthException("Firebase refresh token rejected (HTTP " + status + ")");
             }
 
             JSONObject res = new JSONObject(response.body());
@@ -228,7 +247,7 @@ public class FirebaseTokenService {
         } catch (AuthException ae) {
             throw ae;
         } catch (Exception e) {
-            throw new AuthException("Failed to renew Firebase ID token: " + e.getMessage(), e);
+            throw new AuthException("Failed to renew Firebase ID token.", e);
         }
     }
 
@@ -274,7 +293,7 @@ public class FirebaseTokenService {
         } catch (AuthException ae) {
             throw ae;
         } catch (Exception e) {
-            throw new AuthException("Failed to look up Firebase account: " + e.getMessage(), e);
+            throw new AuthException("Failed to look up Firebase account.", e);
         }
     }
 
@@ -306,7 +325,7 @@ public class FirebaseTokenService {
                 }
             }
         } catch (Exception e) {
-            System.err.println("[FirebaseTokenService] Firestore plan lookup notice: " + e.getMessage());
+            log.debug("Firestore plan lookup failed: {}", e.getClass().getSimpleName());
         }
         return "free";
     }

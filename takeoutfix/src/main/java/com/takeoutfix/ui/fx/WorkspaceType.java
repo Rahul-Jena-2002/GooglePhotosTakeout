@@ -6,6 +6,7 @@ package com.takeoutfix.ui.fx;
  */
 public enum WorkspaceType {
     TAKEOUT_RESTORE("TakeoutFix - Google Takeout Restorer", "Restore metadata, dates, and JSON sidecars from Google Takeout exports"),
+    PLUGINS("Plugins", "Open built-in tools for checking photo folders"),
     HISTORY("Activity History", "Inspect past restoration, sync, and editing history logs"),
     SETTINGS("Settings", "Configure user profile, appearance themes, engine, and preferences");
 

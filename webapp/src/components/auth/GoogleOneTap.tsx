@@ -54,8 +54,8 @@ export default function GoogleOneTap() {
                     }, { merge: true });
                   }
                 }
-              } catch (err) {
-                console.warn("[GoogleOneTap] Sign-in error:", err);
+              } catch {
+                console.warn("Google One Tap sign-in failed.");
               }
             },
             auto_select: false,
@@ -68,8 +68,8 @@ export default function GoogleOneTap() {
               // Notification skipped or suppressed
             }
           });
-        } catch (err) {
-          console.warn("[GoogleOneTap] Initialization failed:", err);
+        } catch {
+          console.warn("Could not initialize Google One Tap.");
         }
       };
 

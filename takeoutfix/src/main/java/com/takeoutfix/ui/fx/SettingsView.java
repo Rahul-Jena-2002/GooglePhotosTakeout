@@ -4,10 +4,10 @@ import com.takeoutfix.auth.UserSyncBridgeService;
 import com.takeoutfix.restore.infrastructure.NativeExifToolEngine;
 import com.takeoutfix.shared.theme.AppTheme;
 import com.takeoutfix.shared.theme.ThemeManager;
+import com.takeoutfix.updates.UpdateCheckerService;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
-import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 
@@ -23,13 +23,15 @@ public class SettingsView extends VBox {
     private final NativeExifToolEngine engine;
     private final UserSyncBridgeService userService;
     private final Consumer<WorkspaceType> onSwitchWorkspace;
+    private final Consumer<UpdateCheckerService.UpdateInfo> showUpdate;
     private final Preferences prefs = Preferences.userNodeForPackage(SettingsView.class);
 
-    private final ListView<String> categoryList = new ListView<>();
-    private final StackPane contentPane = new StackPane();
+    private final TabPane categories = new TabPane();
 
     // Section panels
     private final VBox profilePane = new VBox(14);
+    private final VBox licenseCard = createCard();
+    private final Label licenseStatus = new Label();
     private final VBox generalPane = new VBox(14);
     private final VBox processingPane = new VBox(14);
     private final VBox updatesPane = new VBox(14);
@@ -48,36 +50,20 @@ public class SettingsView extends VBox {
     }
 
     public SettingsView(NativeExifToolEngine engine, UserSyncBridgeService userService, Consumer<WorkspaceType> onSwitchWorkspace) {
+        this(engine, userService, onSwitchWorkspace, null);
+    }
+
+    public SettingsView(NativeExifToolEngine engine, UserSyncBridgeService userService,
+                        Consumer<WorkspaceType> onSwitchWorkspace, Consumer<UpdateCheckerService.UpdateInfo> showUpdate) {
         this.engine = engine;
         this.userService = userService;
         this.onSwitchWorkspace = onSwitchWorkspace;
+        this.showUpdate = showUpdate;
 
         getStyleClass().add("settings-workspace");
         setSpacing(16);
         setPadding(new Insets(24));
         VBox.setVgrow(this, Priority.ALWAYS);
-
-        // 1. Header
-        getChildren().add(buildHeaderRow());
-
-        // 2. Preferences Body: Two-column layout
-        HBox body = new HBox(24);
-        VBox.setVgrow(body, Priority.ALWAYS);
-
-        VBox navSidebar = buildNavSidebar();
-        navSidebar.setPrefWidth(220);
-        navSidebar.setMinWidth(220);
-        navSidebar.setMaxWidth(220);
-
-        ScrollPane scrollContent = new ScrollPane(contentPane);
-        scrollContent.setFitToWidth(true);
-        scrollContent.setStyle("-fx-background-color: transparent; -fx-background: transparent; -fx-border-color: transparent;");
-        categoryList.getSelectionModel().selectedIndexProperty().addListener((obs, oldIndex, newIndex) -> scrollContent.setVvalue(0));
-        HBox.setHgrow(scrollContent, Priority.ALWAYS);
-        VBox.setVgrow(scrollContent, Priority.ALWAYS);
-
-        body.getChildren().addAll(navSidebar, scrollContent);
-        getChildren().add(body);
 
         // Initialize Panes
         buildProfilePane();
@@ -97,7 +83,25 @@ public class SettingsView extends VBox {
         visibleProperty().addListener((obs, wasVisible, visible) -> {
             if (visible) buildProfilePane();
         });
-        categoryList.getSelectionModel().select(0);
+        categories.setAccessibleText("Settings categories");
+        categories.getStyleClass().add("settings-tabs");
+        categories.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        categories.getTabs().addAll(
+                createCategory("Account", profilePane), createCategory("General", generalGroup),
+                createCategory("Restoration", restoreGroup), createCategory("Privacy", privacyPane),
+                createCategory("Help & About", helpGroup));
+        VBox.setVgrow(categories, Priority.ALWAYS);
+
+        var workspace = new VBox(16, buildHeaderRow(), categories);
+        workspace.getStyleClass().add("settings-content");
+        workspace.setMaxWidth(920);
+        var centered = new StackPane(workspace);
+        centered.setAlignment(Pos.TOP_CENTER);
+        VBox.setVgrow(centered, Priority.ALWAYS);
+        getChildren().add(centered);
+        if (userService != null) {
+            userService.addListener(profile -> Platform.runLater(this::refreshLicenseDetails));
+        }
     }
 
     public void selectCategory(String name) {
@@ -108,146 +112,78 @@ public class SettingsView extends VBox {
             case "support", "about" -> "Help & About";
             default -> name;
         };
-        for (int i = 0; i < categoryList.getItems().size(); i++) {
-            if (categoryList.getItems().get(i).equalsIgnoreCase(name)) {
-                categoryList.getSelectionModel().select(i);
-                break;
+        for (Tab tab : categories.getTabs()) {
+            if (tab.getText().equalsIgnoreCase(name)) {
+                categories.getSelectionModel().select(tab);
+                return;
             }
         }
     }
 
-    private HBox buildHeaderRow() {
-        HBox header = new HBox(14);
-        header.setAlignment(Pos.CENTER_LEFT);
-
-        VBox titleBox = new VBox(3);
+    private VBox buildHeaderRow() {
         Label title = new Label("Settings");
-        title.getStyleClass().addAll("page-title", "header-title");
-        title.setStyle("-fx-font-size: 20px; -fx-font-weight: 700;");
-
+        title.getStyleClass().addAll("page-title", "settings-heading");
         Label subtitle = new Label("Manage your account, appearance, and restore preferences.");
-        subtitle.getStyleClass().addAll("page-description", "header-subtitle");
-        titleBox.getChildren().addAll(title, subtitle);
-
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-
-        header.getChildren().addAll(titleBox, spacer);
-        return header;
+        subtitle.getStyleClass().add("page-description");
+        subtitle.setWrapText(true);
+        return new VBox(4, title, subtitle);
     }
 
-    private VBox buildNavSidebar() {
-        VBox box = new VBox(8);
-        box.getStyleClass().add("glass-card");
-        box.setStyle("-fx-border-radius: 8; -fx-background-radius: 8; -fx-padding: 10;");
-        VBox.setVgrow(box, Priority.ALWAYS);
-
-        categoryList.getItems().addAll("Account", "General", "Restoration", "Privacy", "Help & About");
-        categoryList.getStyleClass().add("settings-categories");
-        categoryList.setStyle("-fx-background-color: transparent; -fx-border-color: transparent;");
-        VBox.setVgrow(categoryList, Priority.ALWAYS);
-
-        categoryList.setCellFactory(lv -> new ListCell<>() {
-            @Override
-            protected void updateItem(String item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null) {
-                    setText(null);
-                    setGraphic(null);
-                } else {
-                    HBox row = new HBox(10);
-                    row.setAlignment(Pos.CENTER_LEFT);
-                    row.setPadding(new Insets(6, 10, 6, 10));
-
-                    String iconSvg = switch (item) {
-                        case "Account" -> UiIcons.USER;
-                        case "General" -> UiIcons.SETTINGS;
-                        case "Restoration" -> UiIcons.PLAY;
-                        case "Privacy" -> UiIcons.LOCK;
-                        case "Help & About" -> UiIcons.HELP;
-                        default -> UiIcons.INFO;
-                    };
-
-                    Node icon = UiIcons.createSvgIcon(iconSvg, 14, "#989BA8");
-                    Label lbl = new Label(item);
-                    lbl.setStyle("-fx-font-size: 14px; -fx-font-weight: 600;");
-                    lbl.getStyleClass().add("text-primary");
-
-                    row.getChildren().addAll(icon, lbl);
-                    setGraphic(row);
-                    setText(null);
-                }
-            }
+    private Tab createCategory(String name, VBox content) {
+        var scroll = new ScrollPane(content);
+        scroll.getStyleClass().add("settings-scroll");
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        var tab = new Tab(name, scroll);
+        tab.setOnSelectionChanged(event -> {
+            if (tab.isSelected()) scroll.setVvalue(0);
         });
-
-        categoryList.getSelectionModel().selectedIndexProperty().addListener((obs, oldVal, newVal) -> {
-            int idx = newVal.intValue();
-            contentPane.getChildren().clear();
-            switch (idx) {
-                case 0 -> contentPane.getChildren().add(profilePane);
-                case 1 -> contentPane.getChildren().add(generalGroup);
-                case 2 -> contentPane.getChildren().add(restoreGroup);
-                case 3 -> contentPane.getChildren().add(privacyPane);
-                case 4 -> contentPane.getChildren().add(helpGroup);
-            }
-        });
-
-        box.getChildren().add(categoryList);
-        return box;
+        return tab;
     }
 
     private void buildProfilePane() {
         profilePane.getChildren().clear();
-        profilePane.getChildren().add(createSectionHeader("Profile & Account", "Manage your account and preferences."));
+        profilePane.getChildren().add(createSectionHeader("Account", "Manage your sign-in and restoration access."));
 
-        // 1. Account & Identity Card
         VBox identityCard = createCard();
-        HBox idHeader = new HBox(8);
-        idHeader.setAlignment(Pos.CENTER_LEFT);
-        Label idTitle = new Label("Account");
-        idTitle.setStyle("-fx-font-size: 16px; -fx-font-weight: 700;");
-        idTitle.getStyleClass().add("card-title");
-        idHeader.getChildren().add(idTitle);
+        identityCard.getStyleClass().add("settings-account-identity");
 
         boolean signedIn = userService != null && userService.isSignedIn();
         String name = signedIn
-                ? ((userService != null && userService.getCurrentName() != null && !userService.getCurrentName().isBlank())
-                        ? userService.getCurrentName() : "Google User")
-                : "Guest User";
-        String email = signedIn
-                ? ((userService != null && userService.getCurrentEmail() != null && !userService.getCurrentEmail().isBlank())
-                        ? userService.getCurrentEmail() : "Connected")
-                : "1 GB guest allowance";
+                ? userService.getCurrentName() : "Guest";
+        if (name == null || name.isBlank()) name = "TakeoutFix account";
+        String email = signedIn ? userService.getCurrentEmail() : null;
 
         HBox userBox = new HBox(16);
         userBox.setAlignment(Pos.CENTER_LEFT);
         userBox.setStyle("-fx-padding: 8 0 8 0;");
 
         // Avatar circle
-        String initial = signedIn
-                ? ((name != null && !name.isEmpty()) ? name.substring(0, 1).toUpperCase() : "U")
-                : "G";
+        String initial = name.substring(0, name.offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT);
         Label avatar = new Label(initial);
-        avatar.setStyle(signedIn
-                ? "-fx-font-size: 20px; -fx-font-weight: 700; -fx-text-fill: white; -fx-background-color: #6336B5; -fx-alignment: center; -fx-min-width: 52px; -fx-min-height: 52px; -fx-max-width: 52px; -fx-max-height: 52px; -fx-background-radius: 26;"
-                : "-fx-font-size: 20px; -fx-font-weight: 700; -fx-text-fill: white; -fx-background-color: #475569; -fx-alignment: center; -fx-min-width: 52px; -fx-min-height: 52px; -fx-max-width: 52px; -fx-max-height: 52px; -fx-background-radius: 26;");
+        avatar.getStyleClass().add("header-icon-tile");
+        avatar.setAlignment(Pos.CENTER);
 
         VBox userDetails = new VBox(4);
+        userDetails.setMinWidth(0);
+        HBox.setHgrow(userDetails, Priority.ALWAYS);
         Label nameLbl = new Label(name);
-        nameLbl.setStyle("-fx-font-size: 17.5px; -fx-font-weight: 700;");
-        nameLbl.getStyleClass().add("text-primary");
-
-        Label emailLbl = new Label(email);
-        emailLbl.setStyle("-fx-font-size: 13.5px;");
-        emailLbl.getStyleClass().add("text-muted");
-
-        userDetails.getChildren().addAll(nameLbl, emailLbl);
-
-        Region idSpacer = new Region();
-        HBox.setHgrow(idSpacer, Priority.ALWAYS);
+        nameLbl.getStyleClass().add("card-title");
+        nameLbl.setMinWidth(0);
+        nameLbl.setTooltip(new Tooltip(name));
+        userDetails.getChildren().add(nameLbl);
+        if (email != null && !email.isBlank()) {
+            Label emailLbl = new Label(email);
+            emailLbl.getStyleClass().add("text-muted");
+            emailLbl.setMinWidth(0);
+            emailLbl.setTextOverrun(OverrunStyle.CENTER_ELLIPSIS);
+            emailLbl.setTooltip(new Tooltip(email));
+            userDetails.getChildren().add(emailLbl);
+        }
 
         Button authBtn = new Button(signedIn ? "Sign out" : "Sign in with Google");
         authBtn.getStyleClass().add(signedIn ? "btn-secondary" : "btn-primary");
+        authBtn.setMinWidth(Region.USE_PREF_SIZE);
         authBtn.setStyle("-fx-font-size: 13.5px; -fx-font-weight: 600; -fx-pref-height: 38px; -fx-padding: 0 18 0 18; -fx-background-radius: 6; -fx-cursor: hand;");
         if (!signedIn) {
             authBtn.setGraphic(UiIcons.createGoogleIcon(16));
@@ -256,15 +192,9 @@ public class SettingsView extends VBox {
         authBtn.setOnAction(e -> {
             if (signedIn) {
                 if (userService != null) {
-                    if (com.takeoutfix.task.TaskManager.getInstance().getActiveTaskCount() > 0) {
-                        new Alert(Alert.AlertType.INFORMATION, "Finish or cancel background work before signing out.").showAndWait();
-                        return;
-                    }
-                    if (!userService.signOut()) {
-                        new Alert(Alert.AlertType.WARNING, "Signed out, but some account information could not be removed from this device. Check your system credential store and local TakeoutFix account files.").showAndWait();
-                    }
+                    var owner = getScene() == null ? null : getScene().getWindow();
+                    FxSignOutDialog.show(owner, userService::signOut, this::buildProfilePane);
                 }
-                buildProfilePane();
             } else {
                 FxSignInDialog dlg = new FxSignInDialog(null, userService, success -> {
                     Platform.runLater(this::buildProfilePane);
@@ -273,69 +203,81 @@ public class SettingsView extends VBox {
             }
         });
 
-        userBox.getChildren().addAll(avatar, userDetails, idSpacer, authBtn);
-        identityCard.getChildren().addAll(idHeader, userBox);
+        userBox.getChildren().addAll(avatar, userDetails, authBtn);
+        identityCard.getChildren().add(userBox);
 
         // 2. Storage Quota & Entitlements Card
         VBox quotaCard = createCard();
-        Label quotaTitle = new Label("Restoration Access");
+        Label quotaTitle = new Label("Restoration access");
         quotaTitle.setStyle("-fx-font-size: 16px; -fx-font-weight: 700;");
         quotaTitle.getStyleClass().add("card-title");
 
         VBox quotaContent = new VBox(10);
         if (signedIn) {
-            Label unlimitedLbl = new Label("Unlimited Free Restoration");
-            unlimitedLbl.setStyle("-fx-font-size: 15px; -fx-font-weight: 700; -fx-text-fill: #10B981;");
-            Label unlimitedSub = new Label("Signing in removes the guest quota. Your device's storage and memory still limit large restores.");
-            unlimitedSub.setStyle("-fx-font-size: 12.5px;");
+            boolean paymentsEnabled = userService != null && userService.isPaymentsEnabled();
+            String currentPlan = userService != null ? userService.getCurrentPlan() : "free";
+            String planTitle = !paymentsEnabled
+                    ? "Guest limit lifted"
+                    : (currentPlan.substring(0, 1).toUpperCase() + currentPlan.substring(1).replace("_", " ") + " plan");
+            Label unlimitedLbl = new Label(planTitle);
+            unlimitedLbl.getStyleClass().add("text-primary");
+            unlimitedLbl.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 700;");
+
+            long maxFiles = userService != null ? userService.getMaxFiles() : Long.MAX_VALUE;
+            long usedFiles = userService != null ? userService.getUsedFiles() : 0L;
+            String subMsg = (maxFiles == Long.MAX_VALUE)
+                    ? "Unlimited files. Available storage and memory still affect how much you can restore at once."
+                    : String.format("%,d of %,d files used on your %s.", usedFiles, maxFiles, planTitle.toLowerCase());
+            Label unlimitedSub = new Label(subMsg);
             unlimitedSub.getStyleClass().add("text-muted");
             unlimitedSub.setWrapText(true);
             quotaContent.getChildren().addAll(unlimitedLbl, unlimitedSub);
-        } else {
-            long usedBytes = com.takeoutfix.auth.GuestQuotaStore.getRestoredBytes();
-            long maxBytes = com.takeoutfix.auth.GuestQuotaStore.MAX_GUEST_BYTES;
-            double usedMb = usedBytes / (1024.0 * 1024.0);
-            double pct = Math.min(1.0, usedBytes / (double) maxBytes);
 
-            HBox qRow = new HBox(8);
-            qRow.setAlignment(Pos.CENTER_LEFT);
-            Label qUsedLbl = new Label(String.format("%.1f MB / 1,024 MB (1.0 GB)", usedMb));
+            if (paymentsEnabled && userService != null && !userService.isProOrSuper()) {
+                Button upgradeBtn = new Button("Upgrade plan");
+                upgradeBtn.getStyleClass().add("btn-primary");
+                upgradeBtn.setStyle("-fx-font-size: 13px; -fx-font-weight: 600; -fx-pref-height: 34px; -fx-padding: 0 14 0 14; -fx-background-radius: 6; -fx-cursor: hand;");
+                upgradeBtn.setOnAction(ev -> com.takeoutfix.shared.util.BrowserUtil.openBrowser("https://takeoutfix.pages.dev/pricing"));
+                quotaContent.getChildren().add(upgradeBtn);
+            }
+        } else {
+            int usedFiles = com.takeoutfix.auth.GuestQuotaStore.getRestoredFiles();
+            int maxFiles = com.takeoutfix.auth.GuestQuotaStore.MAX_GUEST_FILES;
+            int displayedFiles = Math.min(usedFiles, maxFiles);
+            double pct = displayedFiles / (double) maxFiles;
+
+            Label qUsedLbl = new Label(String.format("%d of %d files used", displayedFiles, maxFiles));
             qUsedLbl.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 700;");
             qUsedLbl.getStyleClass().add("text-primary");
 
-            Region sp = new Region();
-            HBox.setHgrow(sp, Priority.ALWAYS);
-
-            Label qPctLbl = new Label(String.format("%d%% Used", (int) (pct * 100)));
-            qPctLbl.setStyle("-fx-font-size: 13px; -fx-font-weight: 600; -fx-text-fill: " + (pct >= 1.0 ? "#EF4444" : "#F59E0B") + ";");
-
-            qRow.getChildren().addAll(qUsedLbl, sp, qPctLbl);
-
             ProgressBar qBar = new ProgressBar(pct);
+            qBar.setAccessibleText("Guest restoration allowance");
             qBar.setMaxWidth(Double.MAX_VALUE);
-            qBar.setStyle("-fx-accent: " + (pct >= 1.0 ? "#EF4444" : "#8B5CF6") + "; -fx-pref-height: 8px;");
+            qBar.setStyle("-fx-accent: " + (pct >= 1.0 ? "-color-danger-fg" : "-color-accent-emphasis") + "; -fx-pref-height: 8px;");
 
-            Label qNote = new Label("Free guest mode includes up to 1 GB of restored media. Sign in with Google to remove the guest quota.");
+            Label qNote = new Label("Sign in for free to lift the guest limit.");
             qNote.setStyle("-fx-font-size: 13.5px;");
             qNote.getStyleClass().add("text-muted");
             qNote.setWrapText(true);
 
-            quotaContent.getChildren().addAll(qRow, qBar, qNote);
+            quotaContent.getChildren().addAll(qUsedLbl, qBar, qNote);
         }
         quotaCard.getChildren().addAll(quotaTitle, quotaContent);
 
         // 3. Cloud Synchronization Card
         VBox syncCard = createCard();
-        Label syncTitle = new Label("Account Sync");
+        syncCard.setVisible(signedIn);
+        syncCard.setManaged(signedIn);
+        Label syncTitle = new Label("Account sync");
         syncTitle.setStyle("-fx-font-size: 16px; -fx-font-weight: 700;");
         syncTitle.getStyleClass().add("card-title");
 
-        Label syncDesc = new Label("Refresh account information when online. Keep a separate backup of your original files.");
+        Label syncDesc = new Label("Refresh your account and restore totals when you’re online.");
         syncDesc.setStyle("-fx-font-size: 13.5px;");
         syncDesc.getStyleClass().add("text-muted");
         syncDesc.setWrapText(true);
 
-        HBox syncActionRow = new HBox(12);
+        FlowPane syncActionRow = new FlowPane(12, 8);
         syncActionRow.setAlignment(Pos.CENTER_LEFT);
         syncActionRow.setStyle("-fx-padding: 4 0 0 0;");
 
@@ -346,9 +288,10 @@ public class SettingsView extends VBox {
         syncNowBtn.setStyle("-fx-font-size: 13px; -fx-font-weight: 600; -fx-pref-height: 36px; -fx-padding: 0 16 0 16;");
         syncNowBtn.setDisable(!signedIn);
 
-        Label syncStatusMsg = new Label(signedIn ? "Ready to sync" : "Sign in to enable cloud synchronization");
+        Label syncStatusMsg = new Label();
         syncStatusMsg.setStyle("-fx-font-size: 13px;");
         syncStatusMsg.getStyleClass().add("text-muted");
+        syncStatusMsg.setWrapText(true);
 
         syncNowBtn.setOnAction(e -> {
             if (userService != null) {
@@ -370,18 +313,40 @@ public class SettingsView extends VBox {
         keyTitle.setStyle("-fx-font-size: 16px; -fx-font-weight: 700;");
         keyTitle.getStyleClass().add("card-title");
 
-        Label keyDesc = new Label("Sign-in information is stored on this device. Account features require an internet connection.");
+        Label keyDesc = new Label("Account features require an internet connection. The app uses your system keyring to remember sign-ins.");
         keyDesc.setStyle("-fx-font-size: 13.5px;");
         keyDesc.getStyleClass().add("text-muted");
         keyDesc.setWrapText(true);
 
-        Label storageNote = new Label("If your system keyring is unavailable, the app uses a weaker local fallback that may be readable by someone with access to your device. Use a protected account and device.");
+        Label storageNote = new Label(com.sun.jna.Platform.isWindows()
+                ? "If Credential Manager is unavailable, new fallback saves use Windows account protection. Older fallback files may use weaker protection until the next successful save."
+                : "If the keyring is unavailable, sign-in lasts until you close TakeoutFix.");
         storageNote.getStyleClass().add("text-muted");
         storageNote.setWrapText(true);
 
         keyringCard.getChildren().addAll(keyTitle, keyDesc, storageNote);
 
-        profilePane.getChildren().addAll(identityCard, quotaCard, syncCard, keyringCard);
+        Label licenseTitle = new Label("License & billing");
+        licenseTitle.getStyleClass().add("card-title");
+        licenseStatus.getStyleClass().add("text-muted");
+        licenseStatus.setWrapText(true);
+        Button account = new Button("Open account on website");
+        account.getStyleClass().add("btn-secondary");
+        account.setOnAction(event -> openUrl("https://takeoutfix.pages.dev/profile"));
+        licenseCard.getChildren().setAll(licenseTitle, licenseStatus, account);
+        refreshLicenseDetails();
+        profilePane.getChildren().addAll(identityCard, quotaCard, licenseCard, syncCard, keyringCard);
+    }
+
+    private void refreshLicenseDetails() {
+        boolean enabled = userService != null && userService.isPaymentsEnabled();
+        licenseCard.setVisible(enabled);
+        licenseCard.setManaged(enabled);
+        if (enabled) {
+            licenseStatus.setText(userService.isSignedIn()
+                    ? "Open your TakeoutFix account to check your current plan and purchase access."
+                    : "Sign in with the account you used for your purchase.");
+        }
     }
 
     private void buildGeneralPane() {
@@ -390,28 +355,18 @@ public class SettingsView extends VBox {
 
         VBox card = createCard();
 
-        // Application & IDE Theme
-        VBox themeSection = new VBox(14);
-        Label themeLbl = new Label("Appearance");
-        themeLbl.setStyle("-fx-font-size: 14px; -fx-font-weight: 700;");
-        themeLbl.getStyleClass().add("card-title");
-
-        Label themeDesc = new Label("Choose a light or dark appearance for TakeoutFix.");
-        themeDesc.setStyle("-fx-font-size: 12.5px;");
-        themeDesc.getStyleClass().add("text-muted");
-        themeDesc.setWrapText(true);
-
-        // Top Row: Synchronized Theme Dropdown
-        HBox comboRow = new HBox(12);
+        FlowPane comboRow = new FlowPane(12, 8);
         comboRow.setAlignment(Pos.CENTER_LEFT);
-        Label comboLbl = new Label("Active Theme:");
+        Label comboLbl = new Label("Theme");
         comboLbl.setStyle("-fx-font-size: 13px; -fx-font-weight: 600;");
         comboLbl.getStyleClass().add("text-primary");
 
         ComboBox<AppTheme> themeCombo = new ComboBox<>();
         themeCombo.getItems().addAll(AppTheme.TAKEOUTFIX_DARK, AppTheme.TAKEOUTFIX_LIGHT);
         themeCombo.setValue(ThemeManager.getCurrentTheme());
-        themeCombo.setStyle("-fx-font-size: 13px; -fx-pref-width: 260px; -fx-pref-height: 38px; -fx-font-weight: 600;");
+        themeCombo.setPrefWidth(160);
+        themeCombo.setMinHeight(36);
+        comboLbl.setLabelFor(themeCombo);
 
         comboRow.getChildren().addAll(comboLbl, themeCombo);
 
@@ -430,8 +385,7 @@ public class SettingsView extends VBox {
             });
         });
 
-        themeSection.getChildren().addAll(themeLbl, themeDesc, comboRow);
-        card.getChildren().add(themeSection);
+        card.getChildren().add(comboRow);
         generalPane.getChildren().add(card);
     }
 
@@ -469,66 +423,44 @@ public class SettingsView extends VBox {
         VBox card = createCard();
 
         VBox verBox = new VBox(6);
-        Label vTitle = new Label("Current Version");
-        vTitle.setStyle("-fx-font-size: 13px; -fx-font-weight: 600; ");
+        Label appVer = new Label("Installed version " + com.takeoutfix.shared.util.AppVersion.getVersion());
+        appVer.getStyleClass().add("card-title");
 
-        HBox verRow = new HBox(10);
-        verRow.setAlignment(Pos.CENTER_LEFT);
-
-        Label appVer = new Label("Google Takeout Restorer v" + com.takeoutfix.shared.util.AppVersion.getVersion() + " (Stable)");
-        appVer.setStyle("-fx-font-size: 14px; -fx-font-weight: 800; ");
-
-        Label upToDateBadge = new Label("Not checked yet");
-        upToDateBadge.getStyleClass().add("text-muted");
-
-        verRow.getChildren().addAll(appVer, upToDateBadge);
-        verBox.getChildren().addAll(vTitle, verRow);
-
-        HBox actionRow = new HBox(12);
-        actionRow.setAlignment(Pos.CENTER_LEFT);
-
-        Label lastCheckedLabel = new Label("No manual check yet");
-        lastCheckedLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: #71717a;");
-
-        Region sp = new Region();
-        HBox.setHgrow(sp, Priority.ALWAYS);
+        Label updateStatus = new Label("Not checked yet");
+        updateStatus.getStyleClass().add("text-muted");
+        updateStatus.setWrapText(true);
+        verBox.getChildren().addAll(appVer, updateStatus);
 
         Button btnCheckNow = new Button("Check for Updates");
         btnCheckNow.getStyleClass().add("btn-primary");
         btnCheckNow.setStyle("-fx-font-size: 12px; -fx-font-weight: 700; -fx-padding: 6 16 6 16; -fx-cursor: hand;");
         btnCheckNow.setOnAction(e -> {
-            btnCheckNow.setText("Checking...");
+            updateStatus.setText("Checking for updates…");
             btnCheckNow.setDisable(true);
             new Thread(() -> {
-                com.takeoutfix.updates.UpdateCheckerService ucs = new com.takeoutfix.updates.UpdateCheckerService();
+                UpdateCheckerService ucs = new UpdateCheckerService();
                 ucs.checkForUpdates();
                 ucs.shutdown();
                 Platform.runLater(() -> {
-                    btnCheckNow.setText("Check for Updates");
                     btnCheckNow.setDisable(false);
                     var info = ucs.getLatestUpdate();
                     if (info != null && info.isUpdateAvailable()) {
-                        lastCheckedLabel.setText("Check completed");
-                        upToDateBadge.setText("Update: " + info.versionTag());
-                        upToDateBadge.setStyle("-fx-font-size: 10px; -fx-font-weight: 700; -fx-text-fill: #8b5cf6; -fx-background-color: rgba(139, 92, 246, 0.15); -fx-padding: 2 6 2 6; -fx-background-radius: 4;");
-                        FxOtaUpdateDialog dlg = new FxOtaUpdateDialog((javafx.stage.Stage) getScene().getWindow(), info, null);
-                        dlg.showAndWait();
+                        updateStatus.setText("Update available: " + info.versionTag());
+                        if (showUpdate != null) {
+                            showUpdate.accept(info);
+                        } else if (getScene() != null) {
+                            new FxOtaUpdateDialog((javafx.stage.Stage) getScene().getWindow(), info, null).show();
+                        }
                     } else if (info == null) {
-                        lastCheckedLabel.setText("Check failed; try again when online");
-                        upToDateBadge.setText("Update status unavailable");
-                        upToDateBadge.setStyle("");
+                        updateStatus.setText("Could not check for updates. Try again when online.");
                     } else {
-                        lastCheckedLabel.setText("Check completed");
-                        upToDateBadge.setText("Up to date");
-                        upToDateBadge.setStyle("-fx-font-size: 10px; -fx-font-weight: 700; -fx-text-fill: #10B981; -fx-background-color: rgba(16, 185, 129, 0.12); -fx-padding: 2 6 2 6; -fx-background-radius: 4;");
+                        updateStatus.setText("Up to date");
                     }
                 });
             }).start();
         });
 
-        actionRow.getChildren().addAll(lastCheckedLabel, sp, btnCheckNow);
-
-        card.getChildren().addAll(verBox, createDivider(), actionRow);
+        card.getChildren().addAll(verBox, btnCheckNow);
         updatesPane.getChildren().add(card);
     }
 
@@ -558,13 +490,16 @@ public class SettingsView extends VBox {
 
     private void buildPrivacyPane() {
         privacyPane.getChildren().clear();
-        privacyPane.getChildren().add(createSectionHeader("Privacy & Telemetry", "Understand what runs locally and what requires a connection."));
+        privacyPane.getChildren().add(createSectionHeader("Privacy", "What stays on this computer and what uses the internet."));
 
         VBox card = createCard();
 
-        VBox localBox = createInfo("Media processing", "Selected media is processed on your computer. Sign-in, account sync, and update checks use the internet.");
+        VBox localBox = createInfo("Media processing", "TakeoutFix processes selected photos and videos on your computer.");
+        VBox logsBox = createInfo("Activity and logs", "Activity History and restore logs are saved on this computer. A restore log can include filenames and folder paths.");
+        VBox accountBox = createInfo("Online features", "Sign-in, account and usage sync, and update checks use the internet.");
 
-        card.getChildren().add(localBox);
+        card.getChildren().addAll(localBox, createDivider(), logsBox, createDivider(), accountBox,
+                createDivider(), PolicyLinks.create());
         privacyPane.getChildren().add(card);
     }
 
@@ -607,7 +542,7 @@ public class SettingsView extends VBox {
         Button btnSupportPage = new Button("Open Support & FAQ");
         btnSupportPage.setMinWidth(Region.USE_PREF_SIZE);
         btnSupportPage.getStyleClass().add("btn-primary");
-        btnSupportPage.setGraphic(UiIcons.createSvgIcon(UiIcons.EXTERNAL_LINK, 13, "#FAFAFA"));
+        btnSupportPage.setGraphic(UiIcons.createSvgIcon(UiIcons.EXTERNAL_LINK, 13, "currentColor"));
         btnSupportPage.setStyle("-fx-font-size: 12px; -fx-padding: 8 16;");
         btnSupportPage.setOnAction(e -> openUrl("https://takeoutfix.pages.dev/support"));
 
@@ -658,7 +593,7 @@ public class SettingsView extends VBox {
         Button btnSponsor = new Button("Sponsor Project");
         btnSponsor.setMinWidth(Region.USE_PREF_SIZE);
         btnSponsor.getStyleClass().add("btn-primary");
-        btnSponsor.setGraphic(UiIcons.createSvgIcon(UiIcons.HEART, 13, "#FAFAFA"));
+        btnSponsor.setGraphic(UiIcons.createSvgIcon(UiIcons.HEART, 13, "currentColor"));
         btnSponsor.setStyle("-fx-font-size: 12px;");
         btnSponsor.setOnAction(e -> openUrl("https://github.com/sponsors/Rahul-Jena-2002"));
 
@@ -672,6 +607,7 @@ public class SettingsView extends VBox {
     private VBox createSectionHeader(String titleText, String subtitleText) {
         VBox box = new VBox(4);
         Label title = new Label(titleText);
+        title.setWrapText(true);
         title.setStyle("-fx-font-size: 18px; -fx-font-weight: 700; ");
         title.getStyleClass().add("card-title");
 
@@ -686,8 +622,8 @@ public class SettingsView extends VBox {
 
     private VBox createCard() {
         VBox card = new VBox(12);
-        card.getStyleClass().add("glass-card");
-        card.setStyle("-fx-border-radius: 8; -fx-background-radius: 8; -fx-padding: 16;");
+        card.getStyleClass().add("inner-container");
+        card.setPadding(new Insets(16));
         return card;
     }
 

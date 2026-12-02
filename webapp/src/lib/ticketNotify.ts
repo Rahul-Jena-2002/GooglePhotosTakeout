@@ -73,8 +73,8 @@ export async function notifyAdminsOnTicketRaised(
         adminEmails.push(data.email.trim().toLowerCase());
       }
     });
-  } catch (err) {
-    console.warn("[TicketNotify] Error querying admins collection:", err);
+  } catch {
+    console.warn("[TicketNotify] Could not load staff notification recipients.");
   }
 
   // 2. Add Super Admin and official support email
@@ -87,8 +87,6 @@ export async function notifyAdminsOnTicketRaised(
 
   // Deduplicate and filter out empty
   const recipients = Array.from(new Set(rawList.filter((e) => Boolean(e) && e.includes("@"))));
-
-  console.log(`[TicketNotify] Dispatching ticket alerts for ${ticketId} to:`, recipients);
 
   // 3. Create In-App Notifications for all admin recipients
   let inAppCount = 0;
@@ -108,8 +106,8 @@ export async function notifyAdminsOnTicketRaised(
           adminLink: "/admin/support",
         });
         inAppCount++;
-      } catch (e: any) {
-        console.warn(`[TicketNotify] Failed creating in-app notification for ${email}:`, e);
+      } catch {
+        console.warn("[TicketNotify] Could not create an in-app ticket notification.");
       }
     })
   );
@@ -118,15 +116,15 @@ export async function notifyAdminsOnTicketRaised(
   try {
     await addDoc(collection(db, "admin_activity"), {
       actorUid: "ticket_system",
-      actorName: userName,
+      actorName: "Support",
       actorRole: "USER",
       action: "TICKET_RAISED",
       target: ticketId,
-      description: `New support ticket raised by ${userEmail}: "${subject}"`,
+      description: "New support ticket submitted.",
       timestamp: Date.now(),
     });
-  } catch (err) {
-    console.warn("[TicketNotify] Failed to log admin activity:", err);
+  } catch {
+    console.warn("[TicketNotify] Could not record ticket submission in the audit log.");
   }
 
   // 5. Send Emails via EmailJS
@@ -201,18 +199,16 @@ export async function notifyAdminsOnTicketRaised(
         );
       }
 
-      sendResults.forEach((res, idx) => {
+      sendResults.forEach((res) => {
         if (res.status === "rejected") {
-          const errMsg = `Failed sending email to ${recipients[idx]}: ${res.reason?.message || res.reason}`;
-          console.warn("[TicketNotify]", errMsg);
-          errors.push(errMsg);
+          errors.push("Could not send a ticket notification email.");
         }
       });
+      if (errors.length > 0) console.warn("[TicketNotify] Some ticket notification emails could not be sent.");
     }
-  } catch (err: any) {
-    const msg = `Email dispatch exception: ${err.message || String(err)}`;
-    console.error("[TicketNotify]", msg);
-    errors.push(msg);
+  } catch {
+    console.error("[TicketNotify] Ticket notification email delivery failed.");
+    errors.push("Ticket notification email delivery failed.");
   }
 
   return {
@@ -244,8 +240,8 @@ export async function notifyAdminsOnTicketReply(payload: {
         adminEmails.push(data.email.trim().toLowerCase());
       }
     });
-  } catch (err) {
-    console.warn("[TicketNotify] Error querying admins collection:", err);
+  } catch {
+    console.warn("[TicketNotify] Could not load staff reply notification recipients.");
   }
 
   const superAdminEmail = getSuperAdminEmail();
@@ -271,80 +267,9 @@ export async function notifyAdminsOnTicketReply(payload: {
           adminLink: "/admin/support",
           href: "/admin/support",
         });
-      } catch (e) {
-        console.warn(`[TicketNotify] Failed creating reply notification for ${email}:`, e);
+      } catch {
+        console.warn("[TicketNotify] Could not create a ticket reply notification.");
       }
     })
   );
 }
-
-/**
- * Dispatches real-time in-app notifications to all team members when user feedback is received.
- */
-export async function notifyAdminsOnFeedback(payload: {
-  rating: number;
-  category: string;
-  message: string;
-  userEmail: string;
-  displayName: string;
-}): Promise<void> {
-  const { rating, category, message, userEmail, displayName } = payload;
-  const adminEmails: string[] = [];
-
-  try {
-    const adminsSnap = await getDocs(collection(db, "admins"));
-    adminsSnap.forEach((docSnap) => {
-      const data = docSnap.data();
-      if (data.email && typeof data.email === "string") {
-        adminEmails.push(data.email.trim().toLowerCase());
-      }
-    });
-  } catch (err) {
-    console.warn("[TicketNotify] Error querying admins collection for feedback:", err);
-  }
-
-  const superAdminEmail = getSuperAdminEmail();
-  const rawList = [
-    SUPPORT_EMAIL.toLowerCase(),
-    superAdminEmail.toLowerCase(),
-    ...adminEmails,
-  ];
-  const recipients = Array.from(new Set(rawList.filter((e) => Boolean(e) && e.includes("@"))));
-
-  await Promise.allSettled(
-    recipients.map(async (email) => {
-      try {
-        await addDoc(collection(db, "notifications"), {
-          recipientEmail: email,
-          type: "NEW_FEEDBACK",
-          title: `New Feedback (${rating}/5★ - ${category})`,
-          message: `${displayName} (${userEmail}): "${message.slice(0, 100)}${message.length > 100 ? '...' : ''}"`,
-          category,
-          rating,
-          userEmail,
-          read: false,
-          createdAt: Date.now(),
-          adminLink: "/admin/support",
-          href: "/admin/support",
-        });
-      } catch (e) {
-        console.warn(`[TicketNotify] Failed creating feedback notification for ${email}:`, e);
-      }
-    })
-  );
-
-  try {
-    await addDoc(collection(db, "admin_activity"), {
-      actorUid: "feedback_system",
-      actorName: displayName,
-      actorRole: "USER",
-      action: "FEEDBACK_SUBMITTED",
-      target: userEmail,
-      description: `User submitted ${rating}★ feedback [${category}]: "${message.slice(0, 80)}"`,
-      timestamp: Date.now(),
-    });
-  } catch (err) {
-    console.warn("[TicketNotify] Failed to log admin activity for feedback:", err);
-  }
-}
-

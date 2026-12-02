@@ -4,12 +4,18 @@ This directory contains the Firebase Cloud Function (`geminiToolGateway`) which 
 
 It allows Gemini models to interact directly with your Firebase Firestore database using **Function Calling (Tools)** to query user quotas, update plans, manage support tickets, or suspend users.
 
+Call the gateway from a server-side connector. TakeoutFix browser requests use the website's same-origin API routes.
+
+The local Stripe checkout accepts a Firebase bearer token and a price ID. Set `STRIPE_CHECKOUT_PRICE_IDS` to a comma-separated list of approved Stripe price IDs before enabling it. Checkout uses the authenticated account and returns to the TakeoutFix profile page.
+
+For Dodo billing receipts, configure `DODO_WEBHOOK_KEY` and `DODO_WEBHOOK_ENVIRONMENT` together on the server receiving the webhook. Set the environment to `live` or `test` to match the Dodo endpoint that issued the signing key. Use distinct signing keys and Firebase projects for live and test deployments so test purchases apply only to test accounts. If the environment is unset or the handler uses the legacy Firestore key, new records retain an unverified environment. Existing records require provider reconciliation before they can be marked verified.
+
 ---
 
 ## 1. Setup & Deployment
 
 ### Prerequisite: Enable Cloud Functions & Billing
-Ensure that your Firebase project is on the **Blaze (pay-as-you-go) plan**, which is required to deploy Node.js 18+ Cloud Functions.
+Use Node.js 22 locally and make sure the Firebase project is on the Blaze plan for deployment.
 
 ### Step 1: Install Dependencies
 From the `webapp/functions/` directory, run:
@@ -18,12 +24,14 @@ npm install
 ```
 
 ### Step 2: Set Your Custom API Key Secret
-To prevent unauthorized users from executing administrator actions on your database, configure a secret API Key. You can use any secret password/key.
-
-Run the following command using the Firebase CLI:
+The deployed gateway reads `GATEWAY_API_KEY` from Secret Manager. From `webapp`, use the Firebase CLI and enter the value when prompted:
 ```bash
-npx firebase functions:config:set gemini.key="YOUR_CUSTOM_SECRET_KEY"
+npx firebase functions:secrets:set GATEWAY_API_KEY
 ```
+
+If a deployed function still uses a plain environment variable with this name, migrate it to the secret binding before deploying. The standalone local connector reads the same name from its local environment. Keep its optional `serviceAccountKey.json` outside version control; Firebase deployment excludes this file.
+
+The local connector requires both `FIRESTORE_EMULATOR_HOST` and `FIREBASE_AUTH_EMULATOR_HOST` for emulator mode. Use the same demo project for both services. To explicitly connect to live Firebase, unset both hosts and set `TAKEOUTFIX_ALLOW_LIVE_FIREBASE=1`.
 
 ### Step 3: Deploy the Cloud Function
 Go to the root `webapp` folder and deploy only the functions component:
@@ -51,6 +59,8 @@ Content-Type: application/json
 
 ### B. Function Definition Schema (JSON)
 You can define these functions inside Google AI Studio. The gateway endpoint expects all tool calls to execute as a `POST` request to `https://<your-region>-<your-project>.cloudfunctions.net/geminiToolGateway/execute` with the function name and arguments in the request body.
+
+Authenticated calls share a budget of 60 requests per UTC minute per Firebase project. A response of HTTP 429 includes `Retry-After` in seconds.
 
 #### 1. `getUserStats`
 * **Description**: Retrieve user subscription tier, active device counts, and cumulative quota bytes/files used.

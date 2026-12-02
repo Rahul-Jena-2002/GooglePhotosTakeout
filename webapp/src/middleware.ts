@@ -11,7 +11,5 @@ export const onRequest = defineMiddleware(async (context, next) => {
     }
   }
   const response = await next();
-  if (!context.url.pathname.startsWith('/api/')) return response;
-
   return secureApiResponse(response);
 });

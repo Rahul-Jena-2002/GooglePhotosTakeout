@@ -23,6 +23,33 @@ import static org.junit.jupiter.api.Assertions.*;
 class RealPhotoRestorationTest {
     @TempDir Path tempDir;
 
+    @Test
+    void oneShotExifToolPreservesUnicodeFileNamesAndMetadata() throws Exception {
+        Path media = tempDir.resolve("ExifTool \u092a\u0930\u0940\u0915\u094d\u0937\u0923 \u96ea.png");
+        assertTrue(ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "png", media.toFile()));
+        String originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempDir.toString());
+        var engine = new NativeExifToolEngine();
+        try {
+            String description = "Restored \u092a\u0930\u0940\u0915\u094d\u0937\u0923 \u96ea";
+            var fallback = NativeExifToolEngine.class.getDeclaredMethod("executeFallback", List.class);
+            fallback.setAccessible(true);
+            assertEquals(true, fallback.invoke(engine, List.of("-overwrite_original",
+                    "-XMP-dc:Description=" + description, media.toString())));
+
+            var readArgs = List.of("-s3", "-XMP-dc:Description", media.toString());
+            assertEquals(List.of(description), engine.executeWithOutput(readArgs));
+            Path argsFile = tempDir.resolve("\u96ea-read.args");
+            Files.write(argsFile, readArgs);
+            assertEquals(List.of(description), engine.executeWithOutput(List.of("-@", argsFile.toString())));
+            assertFalse(engine.execute(List.of("-XMP-dc:Description=first\nsecond", media.toString())));
+            assertTrue(engine.executeWithOutput(List.of("-s3\n-XMP-dc:Description", media.toString())).isEmpty());
+        } finally {
+            engine.cleanup();
+            System.setProperty("user.home", originalHome);
+        }
+    }
+
     @AfterEach
     void releaseTemporaryWindowsExecutableBeforeJUnitCleanup() throws Exception {
         Path bin = tempDir.resolve(".takeoutfix").resolve("bin");
@@ -109,6 +136,8 @@ class RealPhotoRestorationTest {
                     Optional.empty(), false, true, -1, 0, false, false).get(30, TimeUnit.SECONDS));
             assertEquals(1, charged.get());
             assertEquals(1, released.get());
+            assertEquals(Files.size(input.resolve("a.jpg")), service.getProcessedBytes(),
+                    "Only finished archive parts contribute to reported bytes");
             try (var paths = Files.walk(output)) {
                 var archives = paths.filter(path -> path.toString().endsWith(".zip")).toList();
                 assertEquals(1, archives.size());
@@ -244,6 +273,7 @@ class RealPhotoRestorationTest {
         var charged = new java.util.concurrent.atomic.AtomicInteger();
         var committedFiles = new java.util.concurrent.atomic.AtomicLong();
         var filesAtStop = new java.util.concurrent.atomic.AtomicLong(-1);
+        var reportedCopies = new java.util.concurrent.atomic.AtomicInteger();
         String oldHome = System.getProperty("user.home");
         System.setProperty("user.home", tempDir.toString());
         NativeExifToolEngine engine = new NativeExifToolEngine();
@@ -260,7 +290,9 @@ class RealPhotoRestorationTest {
         service.addRestorationListener(new ExtractionService.RestorationListener() {
             @Override public void onLog(String level, String message) { if (message.startsWith("Added ")) service.cancel(); }
             @Override public void onProgress(int processed, int total, long bytes, String action) {}
-            @Override public void onStats(int scanned, int total, int restoredCount, int unmatched, int errors) {}
+            @Override public void onStats(int scanned, int total, int restoredCount, int unmatched, int errors) {
+                reportedCopies.accumulateAndGet(restoredCount + unmatched, Math::max);
+            }
             @Override public void onUsageCommitted(long files, long bytes) { committedFiles.addAndGet(files); }
             @Override public void onStopped() { filesAtStop.set(committedFiles.get()); }
         });
@@ -270,6 +302,8 @@ class RealPhotoRestorationTest {
             assertTrue(service.isCancelled());
             assertEquals(0, charged.get(), "An unfinished ZIP must not consume guest quota");
             assertEquals(0, committedFiles.get(), "An unfinished ZIP must not count as completed output");
+            assertEquals(0, reportedCopies.get(), "An unfinished ZIP must not appear in the results");
+            assertEquals(0, service.getProcessedBytes());
             assertEquals(0, filesAtStop.get(), "Cancellation must still notify the checkpoint listener");
         } finally {
             var field = ExtractionService.class.getDeclaredField("masterExecutor");

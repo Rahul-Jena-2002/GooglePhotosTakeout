@@ -4,6 +4,7 @@ import com.takeoutfix.restore.infrastructure.ExtractionService;
 import com.takeoutfix.task.BackgroundTask;
 
 import java.io.File;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.Future;
@@ -28,6 +29,9 @@ public class TakeoutRestoreTask extends BackgroundTask {
     private final boolean organizeYearMonth;
 
     private volatile Future<?> extractionFuture;
+    private volatile Path reportPath;
+
+    public Path getReportPath() { return reportPath; }
 
     public TakeoutRestoreTask(ExtractionService extractionService,
                               String inputPath,
@@ -61,6 +65,11 @@ public class TakeoutRestoreTask extends BackgroundTask {
         java.util.concurrent.atomic.AtomicInteger reportedErrors = new java.util.concurrent.atomic.AtomicInteger();
 
         ExtractionService.RestorationListener listener = new ExtractionService.RestorationListener() {
+            @Override
+            public void onRestoreLogCreated(Path path) {
+                reportPath = path.toAbsolutePath().normalize();
+            }
+
             @Override
             public void onLog(String level, String message) {
                 if ("WARN".equalsIgnoreCase(level) || "ERROR".equalsIgnoreCase(level)) {

@@ -18,8 +18,13 @@ export const isSuperAdminEmail = (email?: string | null): boolean => {
   return email.trim().toLowerCase() === getSuperAdminEmail();
 };
 
-export const isVerifiedSuperAdmin = (user?: { email?: string | null; emailVerified?: boolean } | null): boolean =>
+type AdminIdentity = { email?: string | null; emailVerified?: boolean };
+
+export const isVerifiedSuperAdmin = (user?: AdminIdentity | null): boolean =>
   user?.emailVerified === true && isSuperAdminEmail(user.email);
+
+export const isVerifiedAdmin = (user: AdminIdentity | null | undefined, hasStaffRecord: boolean): boolean =>
+  user?.emailVerified === true && (hasStaffRecord || isSuperAdminEmail(user.email));
 
 export const isEmulatorDevelopment = (env: { DEV?: boolean; PUBLIC_FIREBASE_USE_LIVE?: string } = import.meta.env): boolean =>
   env?.DEV === true && env.PUBLIC_FIREBASE_USE_LIVE !== 'true';

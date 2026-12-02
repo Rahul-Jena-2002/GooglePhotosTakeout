@@ -3,6 +3,7 @@ import { collection, query, orderBy, onSnapshot } from "firebase/firestore"
 import { db } from "../../firebase"
 import { ShieldAlert, Search, Download, Filter, FileText } from "lucide-react"
 import { AdminPagination, SortableHeader, sortItems, useAdminSort } from "../../components/admin/AdminPagination"
+import { downloadCsv } from "../../lib/csv"
 
 interface AuditLog {
   id: string;
@@ -90,18 +91,10 @@ export default function AdminAudit() {
         l.actorRole,
         l.action,
         l.target || "",
-        `"${l.description.replace(/"/g, '""')}"`
-      ]
+        l.description,
+      ].map(value => String(value ?? ""))
     })
-    const csvContent = "data:text/csv;charset=utf-8," 
-      + [headers.join(","), ...rows.map(e => e.join(","))].join("\n")
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement("a")
-    link.setAttribute("href", encodedUri)
-    link.setAttribute("download", `takeoutfix-audit-log.csv`)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    downloadCsv("takeoutfix-audit-log.csv", [headers, ...rows])
   }
 
   const formatLogTime = (ts: any) => {
@@ -157,7 +150,7 @@ export default function AdminAudit() {
             <option value="SUSPEND">Suspend User</option>
             <option value="REACTIVATE">Reactivate User</option>
             <option value="DELETE_USER">Delete User</option>
-            <option value="REFUND">Refund Payment</option>
+            <option value="REFUND">Locally recorded refund</option>
             <option value="TICKET_REPLY">Ticket Reply</option>
             <option value="SETTINGS_CHANGE">Settings Change</option>
             <option value="PLAN_THRESHOLDS_CHANGE">Plan Thresholds Change</option>

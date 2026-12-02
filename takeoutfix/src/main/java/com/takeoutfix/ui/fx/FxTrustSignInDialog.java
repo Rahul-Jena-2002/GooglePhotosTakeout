@@ -14,9 +14,7 @@ import javafx.stage.StageStyle;
 import java.util.prefs.Preferences;
 
 /**
- * Trust & Privacy Assurance Dialog for TakeoutFix.
- * Informs users that file restoration is 100% local and private,
- * with zero cloud uploads and optional Google sign-in.
+ * Explains the guest allowance and opens the existing Google sign-in flow.
  */
 public class FxTrustSignInDialog extends Stage {
 
@@ -36,51 +34,39 @@ public class FxTrustSignInDialog extends Stage {
         initOwner(owner);
         initModality(Modality.APPLICATION_MODAL);
         initStyle(StageStyle.DECORATED);
-        setTitle("TakeoutFix — Before you start");
+        setTitle(guestLimitReached ? "Guest allowance reached" : "Before you restore");
         setResizable(false);
 
-        VBox root = new VBox(14);
-        root.setAlignment(Pos.TOP_CENTER);
-        root.setPadding(new Insets(24, 28, 20, 28));
-        root.setPrefWidth(420);
+        VBox root = new VBox(16);
+        root.setAlignment(Pos.TOP_LEFT);
+        root.setPadding(new Insets(24));
+        root.setPrefWidth(440);
         root.getStyleClass().add("sign-in-modal");
 
-        // 1. Icon & Header
-        VBox headerBox = new VBox(6);
-        headerBox.setAlignment(Pos.CENTER);
-
-        var shieldIcon = UiIcons.createSvgIcon(UiIcons.LOCK, 32, "#10b981");
-        Label title = new Label(guestLimitReached ? "Guest allowance reached" : "Restore your photos with confidence");
+        Label title = new Label(guestLimitReached ? "You’ve used your guest allowance" : "Ready to restore your photos?");
         title.getStyleClass().add("page-title");
+        title.setWrapText(true);
 
         Label subtitle = new Label(guestLimitReached
-                ? "Sign in to continue restoring for free."
-                : "Your selected photos and videos are processed on this computer.");
+                ? "Sign in with Google to keep restoring for free. Sign-in opens in your browser."
+                : "Restore up to " + GuestQuotaStore.MAX_GUEST_FILES + " files as a guest, or sign in with Google to remove the limit.");
         subtitle.setWrapText(true);
         subtitle.getStyleClass().add("text-muted");
-        subtitle.setStyle("-fx-text-alignment: center;");
-
-        headerBox.getChildren().addAll(shieldIcon, title, subtitle);
-        root.getChildren().add(headerBox);
-
-        // 2. Trust Highlights Card
-        VBox highlightsBox = new VBox(8);
-        highlightsBox.setPadding(new Insets(12, 14, 12, 14));
-        highlightsBox.getStyleClass().add("card");
-
-        highlightsBox.getChildren().addAll(
-                createHighlightRow("Try up to 1 GB as a guest, then sign in to continue for free."),
-                createHighlightRow("Choose a separate output folder and keep your original export as a backup."),
-                createHighlightRow("Sign-in and account sync require an internet connection.")
-        );
-        root.getChildren().add(highlightsBox);
+        root.getChildren().addAll(title, subtitle);
+        if (!guestLimitReached) {
+            Label backup = new Label("Your photos stay on this computer. Save restored copies to a separate folder and keep your original export.");
+            backup.setWrapText(true);
+            backup.getStyleClass().add("text-muted");
+            root.getChildren().add(backup);
+        }
 
         // 3. Actions
-        VBox actionsBox = new VBox(10);
+        VBox actionsBox = new VBox(8);
         actionsBox.setAlignment(Pos.CENTER);
+        actionsBox.setMaxWidth(Double.MAX_VALUE);
 
         // Continue as Guest (Default / Quick proceed)
-        Button btnGuest = new Button("Continue as Guest (1 GB Free)");
+        Button btnGuest = new Button("Continue as guest");
         btnGuest.setMaxWidth(Double.MAX_VALUE);
         btnGuest.setPrefHeight(38);
         btnGuest.getStyleClass().add("btn-primary");
@@ -90,10 +76,10 @@ public class FxTrustSignInDialog extends Stage {
         });
 
         // Sign In with Google
-        Button btnGoogle = new Button("Sign In with Google (Unlock Unlimited)");
+        Button btnGoogle = new Button("Sign in with Google");
         btnGoogle.setMaxWidth(Double.MAX_VALUE);
         btnGoogle.setPrefHeight(36);
-        btnGoogle.getStyleClass().add("btn-secondary");
+        btnGoogle.getStyleClass().add(guestLimitReached ? "btn-primary" : "btn-secondary");
         btnGoogle.setGraphic(UiIcons.createGoogleIcon(16));
         btnGoogle.setGraphicTextGap(8);
         btnGoogle.setOnAction(e -> {
@@ -109,7 +95,7 @@ public class FxTrustSignInDialog extends Stage {
         root.getChildren().add(actionsBox);
 
         // 4. "Don't show again" Checkbox
-        CheckBox dontShowAgainCheck = new CheckBox("Don't show this trust reminder again");
+        CheckBox dontShowAgainCheck = new CheckBox("Skip this reminder next time");
         dontShowAgainCheck.selectedProperty().addListener((obs, oldVal, newVal) -> {
             Preferences prefs = Preferences.userNodeForPackage(TakeoutRestoreView.class);
             prefs.putBoolean("suppress_trust_popup", newVal);
@@ -127,15 +113,4 @@ public class FxTrustSignInDialog extends Stage {
         setScene(scene);
     }
 
-    private HBox createHighlightRow(String text) {
-        HBox row = new HBox(8);
-        row.setAlignment(Pos.TOP_LEFT);
-        var b = UiIcons.createSvgIcon(UiIcons.CHECK, 14, "#10b981");
-        Label t = new Label(text);
-        t.setWrapText(true);
-        t.getStyleClass().add("text-muted");
-        HBox.setHgrow(t, Priority.ALWAYS);
-        row.getChildren().addAll(b, t);
-        return row;
-    }
 }

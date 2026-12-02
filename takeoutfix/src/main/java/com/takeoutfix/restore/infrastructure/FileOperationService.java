@@ -8,6 +8,7 @@ import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -15,14 +16,25 @@ import java.util.UUID;
  */
 @Service
 public class FileOperationService {
-
-    public PrintWriter createRestoreLog(Path outputDirectory) throws IOException {
-        Path log = outputDirectory.resolve("restoration_log-" + UUID.randomUUID() + ".log");
-        return new PrintWriter(Files.newBufferedWriter(log, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE));
+    public static File resolveRestoreDirectory(File source, File destination) {
+        File base = destination.getName().equalsIgnoreCase("TakeoutFix Restore")
+                ? destination : new File(destination, "TakeoutFix Restore");
+        String name = source.getName();
+        if (name.isBlank()) return base;
+        if (name.toLowerCase(Locale.ROOT).endsWith(".zip")) name = name.substring(0, name.length() - 4);
+        return new File(base, name);
     }
 
-    private void prepareOutputDirectory(Path outputRoot, Path directory) throws IOException {
+
+    record RestoreLog(Path path, PrintWriter writer) {}
+
+    RestoreLog createRestoreLog(Path outputDirectory) throws IOException {
+        Path log = outputDirectory.resolve("restoration_log-" + UUID.randomUUID() + ".log");
+        return new RestoreLog(log, new PrintWriter(Files.newBufferedWriter(log, StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)));
+    }
+
+    void prepareOutputDirectory(Path outputRoot, Path directory) throws IOException {
         Path root = outputRoot.toAbsolutePath().normalize();
         Path target = directory.toAbsolutePath().normalize();
         if (!target.startsWith(root)) throw new IOException("Output path leaves the chosen restore folder.");
@@ -285,7 +297,7 @@ public class FileOperationService {
         // Safety boundary check: Never delete a filesystem root or top-level directory
         java.nio.file.Path normalized = directoryToBeDeleted.toPath().toAbsolutePath().normalize();
         if (normalized.getNameCount() <= 1) {
-            System.err.println("[SECURITY] Refusing to delete root or top-level directory: " + normalized);
+            System.err.println("[SECURITY] Refusing to delete a root or top-level directory.");
             return false;
         }
         File[] allContents = directoryToBeDeleted.listFiles();

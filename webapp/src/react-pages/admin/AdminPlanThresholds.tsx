@@ -7,7 +7,7 @@ import { useToastStore } from "../../store/useToastStore"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card"
 import { Button } from "../../components/ui/button"
 import { Input } from "../../components/ui/input"
-import { Sliders, Database, Save, Shield, Info, ArrowLeftRight, Zap, Bell, Clock, Sparkles } from "lucide-react"
+import { Sliders, Database, Save, Shield, Info, ArrowLeftRight, Zap, Bell, Clock } from "lucide-react"
 
 interface ThresholdCfg {
   maxFiles: string
@@ -158,7 +158,7 @@ export default function AdminPlanThresholds() {
 
         // 2. Broadcast notifications to all users
         const notifPayload = {
-          title: "🎉 Unlimited Restoration is FREE!",
+          title: "Unlimited restoration is free",
           message: `Special limited-time event: All file count and storage limits have been lifted for Free Tier users for the next ${displayDuration}! Enjoy unlimited photo restoration.`,
           type: "FREE_UNLIMITED_PROMO",
           href: "/tool",
@@ -447,7 +447,6 @@ export default function AdminPlanThresholds() {
                   <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/20">
                     <div className="pr-2">
                       <label className="text-[10px] font-bold uppercase tracking-wider block text-purple-400 flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-purple-400" />
                         Unlock Super Features
                       </label>
                       <p className="text-[10px] text-zinc-400 mt-0.5 leading-relaxed">

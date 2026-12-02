@@ -52,7 +52,6 @@ export function PhotoStudioPanel() {
 
   // Files state
   const [photos, setPhotos] = useState<QueuedPhoto[]>([])
-  const [sourceDir, setSourceDir] = useState<FileSystemDirectoryHandle | null>(null)
   const [destDir, setDestDir] = useState<FileSystemDirectoryHandle | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -184,7 +183,6 @@ export function PhotoStudioPanel() {
     }
     try {
       const handle = await (window as any).showDirectoryPicker({ mode: 'read' })
-      setSourceDir(handle)
       const queued: QueuedPhoto[] = []
       
       for await (const entry of (handle as any).values()) {
@@ -222,12 +220,6 @@ export function PhotoStudioPanel() {
     } catch (e: any) {
       if (e.name !== 'AbortError') console.error(e)
     }
-  }
-
-  // Format date to EXIF string: "YYYY:MM:DD HH:MM:SS"
-  const formatDateToExif = (d: Date): string => {
-    const pad = (n: number) => String(n).padStart(2, "0")
-    return `${d.getFullYear()}:${pad(d.getMonth() + 1)}:${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
   }
 
   // Process & Apply Batch Edits
@@ -960,7 +952,7 @@ export function PhotoStudioPanel() {
                         {/* Creator tag if set */}
                         {(creator.artist || creator.copyright) && (
                           <div className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate border-t border-zinc-100 dark:border-zinc-900 pt-1">
-                            {creator.artist && <span className="text-zinc-700 dark:text-zinc-300 mr-2">👤 {creator.artist}</span>}
+                            {creator.artist && <span className="text-zinc-700 dark:text-zinc-300 mr-2">{creator.artist}</span>}
                             {creator.copyright && <span className="text-zinc-500 truncate">© {creator.copyright}</span>}
                           </div>
                         )}

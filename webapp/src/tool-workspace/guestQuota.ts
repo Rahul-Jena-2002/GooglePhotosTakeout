@@ -1,21 +1,16 @@
 /**
  * Guest Quota Tracker
- * Tracks guest usage locally with a 1 GB storage limit and no file-count limit.
+ * Tracks a cumulative 100-file guest allowance locally.
  * Signed-in use has no product quota. Browser storage can be cleared or changed.
  */
 
 import { indexedDbService } from "../lib/indexedDbService.ts";
 
-export const GUEST_MAX_FILES = Infinity; // No file count limit
-export const GUEST_MAX_BYTES = 1024 * 1024 * 1024; // 1 GB free storage limit
+export const GUEST_MAX_FILES = 100;
 
-export function guestFileFits(usedBytes: number, reservedBytes: number, fileBytes: number): boolean {
-  return Number.isSafeInteger(fileBytes) && fileBytes >= 0 && usedBytes + reservedBytes + fileBytes <= GUEST_MAX_BYTES;
-}
-
-export function guestQuotaDecision(usedBytes: number, reservedBytes: number, fileBytes: number): 'fit' | 'wait' | 'limit' {
-  if (!guestFileFits(usedBytes, 0, fileBytes)) return 'limit';
-  return guestFileFits(usedBytes, reservedBytes, fileBytes) ? 'fit' : 'wait';
+export function guestQuotaDecision(usedFiles: number, reservedFiles: number): 'fit' | 'wait' | 'limit' {
+  if (usedFiles >= GUEST_MAX_FILES) return 'limit';
+  return usedFiles + reservedFiles >= GUEST_MAX_FILES ? 'wait' : 'fit';
 }
 
 const STORAGE_KEY = "takeoutfix_guest_usage_v1";
@@ -109,7 +104,7 @@ export function getGuestUsage(): GuestUsage {
       idbSync = null;
       throw error;
     });
-    void idbSync.catch(error => console.warn('Could not load saved guest usage:', error));
+    void idbSync.catch(() => console.warn('Could not load saved guest usage.'));
   }
 
   return memoryUsage;
@@ -141,16 +136,4 @@ export function recordGuestUsage(files: number, bytes: number): GuestUsage {
     } catch (_) {}
   }
   return next;
-}
-
-export function isGuestQuotaExhausted(): boolean {
-  return getGuestUsage().bytes >= GUEST_MAX_BYTES;
-}
-
-export function getRemainingGuestFiles(): number {
-  return Infinity;
-}
-
-export function getRemainingGuestBytes(): number {
-  return Math.max(0, GUEST_MAX_BYTES - getGuestUsage().bytes);
 }

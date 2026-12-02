@@ -5,8 +5,7 @@
  * exposure, aperture, ISO, timestamps, and GPS coordinates with map links.
  */
 import React, { useRef } from "react"
-import { Eye, MapPin, Camera, Info, UploadCloud, FileImage, ExternalLink } from "lucide-react"
-import { Button } from "../components/ui/button"
+import { Eye, MapPin, Camera, UploadCloud, FileImage, ExternalLink } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 
 interface ExifViewerPanelProps {

@@ -6,10 +6,9 @@ import { useAuth } from '../../contexts/AuthContext'
 
 export default function SupportWidget() {
   const [isOpen, setIsOpen] = useState(false)
-  const { user, userData } = useAuth()
+  const { user } = useAuth()
   const widgetRef = useRef<HTMLDivElement>(null)
 
-  const isPaid = userData?.plan && userData.plan !== 'free'
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -30,26 +29,26 @@ export default function SupportWidget() {
       
       {isOpen && (
         <div
-          className="mb-4 w-80 bg-black/80 backdrop-blur-3xl border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.5)] rounded-2xl overflow-hidden t-animate-support-widget"
+          className="mb-4 w-80 bg-zinc-950 border border-zinc-800 shadow-lg rounded-xl overflow-hidden t-animate-support-widget"
         >
-          <div className="p-4 bg-indigo-500/10 border-b border-white/10 flex justify-between items-center">
+          <div className="p-4 bg-zinc-900/80 border-b border-zinc-800 flex justify-between items-center">
             <div className="flex items-center gap-2">
-              <LifeBuoy className="w-5 h-5 text-indigo-400" />
+              <LifeBuoy className="w-5 h-5 text-zinc-200" />
               <h3 className="font-bold text-white">Help & Support</h3>
             </div>
-            <button onClick={() => setIsOpen(false)} className="text-white/50 hover:text-white transition-colors">
+            <button onClick={() => setIsOpen(false)} className="text-zinc-400 hover:text-white transition-colors">
               <X className="w-5 h-5" />
             </button>
           </div>
           
           <div className="p-4 space-y-3">
-            <Link to="/support?tab=faq" onClick={() => setIsOpen(false)} className="flex items-center gap-3 p-3 bg-white/5 hover:bg-white/10 rounded-lg transition-colors border border-white/5">
-              <div className="bg-indigo-500/20 p-2 rounded-md">
-                <ExternalLink className="w-4 h-4 text-indigo-400" />
+            <Link to="/support?tab=faq" onClick={() => setIsOpen(false)} className="flex items-center gap-3 p-3 bg-zinc-900 hover:bg-zinc-800 rounded-lg transition-colors border border-zinc-800">
+              <div className="bg-zinc-800 p-2 rounded-md">
+                <ExternalLink className="w-4 h-4 text-zinc-200" />
               </div>
               <div>
-                <div className="text-sm font-medium">Read FAQ</div>
-                <div className="text-xs text-white/50">Quick answers</div>
+                <div className="text-sm font-medium text-white">Read FAQ</div>
+                <div className="text-xs text-zinc-400">Quick answers</div>
               </div>
             </Link>
             
@@ -62,18 +61,18 @@ export default function SupportWidget() {
               </div>
             ) : (
               <div className="space-y-2">
-                <Link to="/support?tab=new" onClick={() => setIsOpen(false)} className="flex items-center gap-3 p-3 bg-white/5 hover:bg-white/10 rounded-lg transition-colors border border-white/5">
-                  <div className="bg-indigo-500/20 p-2 rounded-md">
-                    <MessageSquare className="w-4 h-4 text-indigo-400" />
+                <Link to="/support?tab=new" onClick={() => setIsOpen(false)} className="flex items-center gap-3 p-3 bg-zinc-900 hover:bg-zinc-800 rounded-lg transition-colors border border-zinc-800">
+                  <div className="bg-zinc-800 p-2 rounded-md">
+                    <MessageSquare className="w-4 h-4 text-zinc-200" />
                   </div>
                   <div>
-                    <div className="text-sm font-medium">Open a Ticket</div>
-                    <div className="text-xs text-white/50">We usually reply within 24h</div>
+                    <div className="text-sm font-medium text-white">Open a Ticket</div>
+                    <div className="text-xs text-zinc-400">We usually reply within 24h</div>
                   </div>
                 </Link>
-                <div className="p-2 bg-white/5 border border-white/10 rounded-lg text-center">
-                  <span className="text-[10px] text-white/40 block mb-0.5">Or email support directly:</span>
-                  <a href="mailto:takeoutfix.support@gmail.com" className="text-[10px] text-indigo-400 hover:text-indigo-300 underline font-semibold">
+                <div className="p-2 bg-zinc-900 border border-zinc-800 rounded-lg text-center">
+                  <span className="text-[10px] text-zinc-400 block mb-0.5">Or email support directly:</span>
+                  <a href="mailto:takeoutfix.support@gmail.com" className="text-[10px] text-zinc-200 hover:text-white underline font-semibold">
                     takeoutfix.support@gmail.com
                   </a>
                 </div>
@@ -85,9 +84,10 @@ export default function SupportWidget() {
 
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="w-14 h-14 bg-gradient-to-tr from-indigo-600 to-purple-600 hover:opacity-90 rounded-full flex items-center justify-center shadow-[0_0_20px_rgba(99,102,241,0.4)] text-white transition-all transform hover:scale-105 active:scale-95"
+        aria-label={isOpen ? "Close support widget" : "Open support widget"}
+        className="w-12 h-12 bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border border-zinc-800 dark:border-zinc-200 hover:opacity-90 rounded-lg flex items-center justify-center shadow-sm transition-colors"
       >
-        {isOpen ? <X className="w-6 h-6" /> : <LifeBuoy className="w-6 h-6" />}
+        {isOpen ? <X className="w-5 h-5" /> : <LifeBuoy className="w-5 h-5" />}
       </button>
     </div>
   )

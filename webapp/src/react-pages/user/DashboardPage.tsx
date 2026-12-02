@@ -1,19 +1,12 @@
 import { useState, useEffect } from "react"
-import { useAuth } from "../../contexts/AuthContext"
-import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card"
+import { AuthProvider, useAuth } from "../../contexts/AuthContext"
 import { Button } from "../../components/ui/button"
-// No react-router-dom imports
-import { collection, query, where, orderBy, onSnapshot } from "firebase/firestore"
+import { collection, query, where, orderBy, onSnapshot, type DocumentData } from "firebase/firestore"
 import { db } from "../../firebase"
-import { ShieldAlert, HardDrive, History, LifeBuoy, FileText, ArrowRight, ShieldCheck, Download, CreditCard } from "lucide-react"
-import { motion } from "framer-motion"
-
-const PLAN_LABELS: Record<string, string> = {
-  free: "Free",
-  recovery_pass: "Recovery Pass",
-  pro: "Pro",
-  super: "Super",
-}
+import { ToastContainer } from "../../components/ui/toast"
+import { useToastStore } from "../../store/useToastStore"
+import { transactionDisplay, transactionEnvironmentLabel, transactionStatusLabel } from "../../lib/billing/transactionDisplay"
+import { billingPlanLabel, downloadPaymentReceipt } from "../../lib/billing/paymentReceipt"
 
 const formatBytes = (bytes: number) => {
   if (bytes === 0) return '0 B'
@@ -23,81 +16,46 @@ const formatBytes = (bytes: number) => {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
 }
 
-import { AuthProvider } from "../../contexts/AuthContext"
-import { ToastContainer } from "../../components/ui/toast"
-import { useToastStore } from "../../store/useToastStore"
+export function DashboardLoading() {
+  return (
+    <div className="mx-auto min-h-[70vh] w-full max-w-5xl space-y-5 px-6 py-16">
+      <p role="status" className="text-sm text-muted-foreground">Loading your dashboard…</p>
+      <div aria-hidden="true" className="space-y-5 motion-safe:animate-pulse">
+        <div className="h-10 w-48 max-w-full rounded-md bg-muted" />
+        <div className="h-32 rounded-md border border-border bg-muted" />
+        <div className="h-64 rounded-md border border-border bg-muted" />
+      </div>
+    </div>
+  )
+}
 
 function DashboardPageContent() {
   const { user, userData, loading, logout, login } = useAuth()
-  // No react-router-dom hooks
-  const [activeTab, setActiveTab] = useState<"history" | "billing">("history")
-  const [transactions, setTransactions] = useState<any[]>([])
-  const [txLoading, setTxLoading] = useState(true)
-  const [history, setHistory] = useState<any[]>([])
-  const [historyLoading, setHistoryLoading] = useState(true)
-  useEffect(() => {
-    if (!user) return
-    const q = query(
-      collection(db, "transactions"),
-      where("uid", "==", user.uid),
-      orderBy("timestamp", "desc")
-    )
-    const unsubscribe = onSnapshot(q, (snap) => {
-      setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() })))
-      setTxLoading(false)
-    }, (err) => {
-      console.error("Failed to sync user transactions:", err)
-      setTxLoading(false)
-    })
-
-    const qHist = query(
-      collection(db, "recoveryHistory", user.uid, "sessions"),
-      orderBy("timestamp", "desc")
-    )
-    const unsubscribeHist = onSnapshot(qHist, (snap) => {
-      setHistory(snap.docs.map(d => ({ id: d.id, ...d.data() })))
-      setHistoryLoading(false)
-    }, (err) => {
-      console.error("Failed to sync recovery history:", err)
-      setHistoryLoading(false)
-    })
-
-    return () => {
-      unsubscribe()
-      unsubscribeHist()
-    }
-  }, [user])
 
   const handleSignIn = async () => {
     try {
       await login()
-    } catch (error) {
-      console.error("Sign-in failed:", error)
+    } catch {
       useToastStore.getState().addToast("Could not sign in. Please try again.", "error")
     }
   }
 
-  if (loading) return <div className="p-8 text-center text-white/50 mt-16">Loading dashboard...</div>
+  if (loading) return <DashboardLoading />
   
   if (!user) {
     return (
-      <div className="max-w-md mx-auto mt-24 p-8 bg-zinc-950 border border-white/10 rounded-2xl text-center shadow-2xl">
-        <ShieldAlert className="w-12 h-12 text-zinc-400 mx-auto mb-4" />
-        <h2 className="text-xl font-bold mb-2 text-white">Sign In to View Dashboard</h2>
-        <p className="text-zinc-400 text-sm mb-6 leading-relaxed">
-          Sign-in is optional on TakeoutFix. Your cloud history, billing receipts, and account sync live here. You can also use the Restore Tool directly without an account.
+      <section className="mx-auto min-h-[70vh] max-w-xl space-y-4 px-6 py-16">
+        <h1 className="text-2xl font-semibold">Sign in to view your dashboard</h1>
+        <p className="text-muted-foreground">
+          Sign in to see your restore history and receipts. You can restore files as a guest.
         </p>
-        <div className="space-y-3">
-          <Button onClick={handleSignIn} className="btn-monochrome-primary w-full h-11 font-bold rounded-xl flex items-center justify-center gap-2 border-0 cursor-pointer shadow-none">
-            Sign In with Google
+        <div className="flex flex-wrap items-center gap-4">
+          <Button onClick={handleSignIn} className="btn-monochrome-primary min-h-11 rounded-md">
+            Sign in with Google
           </Button>
-          <a href="/tool" className="block">
-            <Button variant="outline" className="w-full h-11 font-medium rounded-xl border-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-900">
-              Open Restore Tool (No Sign-In Required)
-            </Button>
-          </a>
+          <a href="/tool" className="inline-flex min-h-11 items-center underline underline-offset-4">Open restore tool</a>
         </div>
-      </div>
+      </section>
     )
   }
 
@@ -106,7 +64,6 @@ function DashboardPageContent() {
       await logout()
       if (typeof window !== 'undefined') window.location.href = "/"
     } catch (error) {
-      console.error("Sign-out failed:", error)
       const message = error instanceof Error && error.message.includes('restore is already open')
         ? 'Finish or cancel the active restore before signing out.'
         : 'Could not sign out. Check your connection and try again.'
@@ -114,335 +71,165 @@ function DashboardPageContent() {
     }
   }
 
-  if (userData?.suspended) {
+  const account = userData?.uid === user.uid ? userData : null
+  if (account?.suspended) {
     return (
-      <div className="min-h-screen bg-black flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-16 h-16 bg-red-500/10 border border-red-500/20 text-red-500 rounded-full flex items-center justify-center mb-6">
-          <ShieldAlert className="w-8 h-8" />
-        </div>
-        <h1 className="text-2xl font-bold tracking-tight text-white mb-2">Account Suspended</h1>
-        <p className="text-zinc-400 max-w-md mb-8">
-          Your account has been suspended for violating our terms of service or due to an administrative hold. If you believe this is a mistake, please contact our support team.
+      <section className="mx-auto min-h-[70vh] max-w-xl space-y-4 px-6 py-16">
+        <h1 className="text-2xl font-semibold">Account suspended</h1>
+        <p className="text-muted-foreground">
+          This account cannot open the dashboard. Contact support for help with your account.
         </p>
-        <div className="flex gap-4">
-          <a href="/support" className="px-5 py-2 rounded-full bg-zinc-900 border border-zinc-800 text-sm text-zinc-300 hover:text-white transition-all">
-            Contact Support
-          </a>
-          <button onClick={handleSignOut} className="px-5 py-2 rounded-full bg-red-600 hover:bg-red-700 text-sm font-semibold text-white transition-all">
-            Sign Out
-          </button>
+        <div className="flex flex-wrap items-center gap-4">
+          <a href="/support" className="inline-flex min-h-11 items-center underline underline-offset-4">Contact support</a>
+          <Button onClick={handleSignOut} variant="outline" className="min-h-11">Sign out</Button>
         </div>
-      </div>
+      </section>
     )
   }
 
-  
-  // Lifetime Stats (for Pro/Super users who don't have quotas but want to track their total usage)
+  return <AccountDashboard key={user.uid} uid={user.uid} userData={account} />
+}
+
+type AccountData = ReturnType<typeof useAuth>
+type Records = DocumentData[] | "loading" | "error"
+
+function AccountDashboard({ uid, userData }: { uid: string; userData: AccountData["userData"] }) {
+  const [activeTab, setActiveTab] = useState<"history" | "billing">("history")
+  const [transactions, setTransactions] = useState<Records>("loading")
+  const [history, setHistory] = useState<Records>("loading")
+  useEffect(() => {
+    const transactionQuery = query(collection(db, "transactions"), where("uid", "==", uid), orderBy("timestamp", "desc"))
+    const historyQuery = query(collection(db, "recoveryHistory", uid, "sessions"), orderBy("timestamp", "desc"))
+    const stopTransactions = onSnapshot(transactionQuery, snap => {
+      setTransactions(snap.docs.map(doc => ({ ...doc.data(), id: doc.id })))
+    }, () => setTransactions("error"))
+    const stopHistory = onSnapshot(historyQuery, snap => {
+      setHistory(snap.docs.map(doc => ({ ...doc.data(), id: doc.id })))
+    }, () => setHistory("error"))
+    return () => {
+      stopTransactions()
+      stopHistory()
+    }
+  }, [uid])
+
   const totalBytesVal = Math.max(
     userData?.usedBytes || 0,
     userData?.totalBytesProcessed || 0,
-    (userData as any)?.lifetimeBytes || 0
+    userData?.lifetimeBytes || 0
   )
   const totalFilesVal = Math.max(
     userData?.usedFiles || 0,
     userData?.totalFilesProcessed || 0,
-    (userData as any)?.lifetimeFiles || 0
+    userData?.lifetimeFiles || 0
   )
 
-  // Receipt builder
-  const downloadInvoice = (tx: any) => {
-    const invoiceText = `
-========================================
-             TAKEOUTFIX INVOICE
-========================================
-Receipt ID: ${tx.txId}
-Date: ${new Date(tx.timestamp).toLocaleString("en-IN")}
-User Name: ${tx.displayName}
-User Email: ${tx.email}
-----------------------------------------
-Billing Item: TakeoutFix ${PLAN_LABELS[tx.plan] || tx.plan}
-Payment Method: ${tx.paymentMethod}
-Status: Paid / Succeeded
-Total Charged: INR ₹${tx.amount}.00
-========================================
-Thank you for using TakeoutFix!
-Your EXIF metadata recovery tools are active.
-========================================
-`;
-    const blob = new Blob([invoiceText], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `Invoice-${tx.txId}.txt`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
-  // Framer Motion Animation Variants
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    show: {
-      opacity: 1,
-      transition: {
-        staggerChildren: 0.1,
-        delayChildren: 0.05
-      }
-    }
-  }
-  const itemVariants = {
-    hidden: { opacity: 0, y: 15 },
-    show: { opacity: 1, y: 0, transition: { type: "spring" as const, stiffness: 100, damping: 15 } }
-  }
+  const records = activeTab === "history" ? history : transactions
+  const recordLabel = activeTab === "history" ? "restore history" : "billing records"
 
   return (
-    <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-8 mt-16 relative">
-      
-      <motion.div 
-        variants={containerVariants}
-        initial="hidden"
-        animate="show"
-        className="space-y-8"
-      >
-        <motion.div variants={itemVariants} className="flex justify-between items-center border-b border-white/5 pb-4">
+    <div className="mx-auto min-h-[70vh] max-w-5xl space-y-8 px-6 py-16">
+      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-5">
+        <h1 className="min-w-0 break-words text-3xl font-semibold tracking-tight">Account dashboard</h1>
+        <a href="/profile" className="inline-flex min-h-11 items-center underline underline-offset-4">Profile settings</a>
+      </header>
+
+      <section aria-labelledby="restore-usage-heading" className="space-y-4">
+        <h2 id="restore-usage-heading" className="text-xl font-semibold">Restore usage</h2>
+        <dl className="flex flex-wrap gap-x-10 gap-y-3">
           <div>
-            <h1 className="text-3xl font-bold tracking-tighter">Welcome back, {userData?.firstName || user?.displayName?.split(" ")[0] || "there"}</h1>
-            <p className="text-sm text-white/50 mt-1">Your account overview for restoration activity, billing, and support.</p>
+            <dt className="text-sm text-muted-foreground">Files processed</dt>
+            <dd className="text-xl font-semibold tabular-nums">{totalFilesVal.toLocaleString()}</dd>
           </div>
-          <a href="/profile">
-            <Button variant="outline" className="border-white/10 hover:bg-white/5 text-xs rounded-full">
-              Profile Settings &rarr;
-            </Button>
-          </a>
-        </motion.div>
-        {/* RESTORATION STUDIO & LIFETIME STATS */}
-        <motion.div variants={itemVariants}>
-          <Card className="bg-black/40 border-white/10 backdrop-blur-md shadow-xl overflow-hidden">
-            <CardHeader className="border-b border-white/5 py-4">
-              <CardTitle className="text-base font-semibold flex justify-between items-center">
-                <span className="flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-emerald-400" />
-                  Restoration Studio
-                </span>
-                  <span className="text-xs bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 px-2.5 py-1 rounded-md font-bold">
-                  Processed on your device
-                </span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-6 space-y-6">
-              <div className="grid md:grid-cols-2 gap-6">
-                <div className="bg-white/[0.01] border border-white/5 rounded-xl p-4 space-y-2">
-                  <div className="text-xs text-white/40 uppercase tracking-widest font-semibold flex items-center gap-1.5">
-                    <HardDrive className="w-3.5 h-3.5 text-emerald-400" /> Data Processed
-                  </div>
-                  <div className="text-2xl font-black text-white">{formatBytes(totalBytesVal)}</div>
-                </div>
-                <div className="bg-white/[0.01] border border-white/5 rounded-xl p-4 space-y-2">
-                  <div className="text-xs text-white/40 uppercase tracking-widest font-semibold flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-emerald-400" /> Files Processed
-                  </div>
-                  <div className="text-2xl font-black text-white">{totalFilesVal.toLocaleString()}</div>
-                </div>
-              </div>
-
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">Counts are reported by your devices and may be incomplete. Check downloaded ZIP files before relying on them.</p>
-
-              <div className="flex flex-col sm:flex-row gap-4 pt-2">
-                <a href="/tool" data-astro-reload className="flex-1">
-                  <Button className="w-full bg-zinc-950 dark:bg-zinc-50 text-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 font-bold rounded-lg border border-transparent">
-                    Launch Restoration Studio
-                  </Button>
-                </a>
-                <a href="/download" className="flex-1">
-                  <Button variant="outline" className="w-full border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 font-bold rounded-lg">
-                    Download Desktop App
-                  </Button>
-                </a>
-              </div>
-            </CardContent>
-          </Card>
-        </motion.div>
-
-        {/* BOTTOM SECTION GRID */}
-        <div className="grid md:grid-cols-2 gap-8">
-          {/* SUPPORT QUICK ACCESS */}
-          <motion.div variants={itemVariants}>
-            <Card className="bg-black/40 border-white/10 backdrop-blur-md shadow-xl h-full flex flex-col justify-between">
-              <div>
-                <CardHeader className="border-b border-white/5 py-4">
-                  <CardTitle className="text-base font-semibold flex items-center gap-2">
-                    <LifeBuoy className="w-4 h-4 text-zinc-500" />
-                    Support & Help Center
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="pt-6">
-                  <div className="space-y-3">
-                    <a href="/support" className="flex items-center justify-between p-3.5 rounded-lg bg-white/[0.02] hover:bg-white/5 border border-white/5 hover:border-white/10 transition-colors">
-                      <div className="flex items-center gap-3">
-                        <FileText className="w-4 h-4 text-white/50" />
-                        <span className="text-sm font-medium">FAQ & Documentation</span>
-                      </div>
-                      <ArrowRight className="w-4 h-4 text-white/30" />
-                    </a>
-                    
-                    <a href="/support?tab=new" className="flex items-center justify-between p-3.5 rounded-xl bg-white/[0.02] hover:bg-white/5 border border-white/5 hover:border-white/10 transition-colors">
-                      <div className="flex items-center gap-3">
-                        <LifeBuoy className="w-4 h-4 text-white/50" />
-                        <span className="text-sm font-medium">Raise a Support Ticket</span>
-                      </div>
-                      <ArrowRight className="w-4 h-4 text-white/30" />
-                    </a>
-                    <a href="/support?tab=tickets" className="flex items-center justify-between p-3.5 rounded-xl bg-white/[0.02] hover:bg-white/5 border border-white/5 hover:border-white/10 transition-colors">
-                      <div className="flex items-center gap-3">
-                        <History className="w-4 h-4 text-white/50" />
-                        <span className="text-sm font-medium">My Support Tickets</span>
-                      </div>
-                      <ArrowRight className="w-4 h-4 text-white/30" />
-                    </a>
-                  </div>
-                </CardContent>
-              </div>
-            </Card>
-          </motion.div>
-
-          {/* RECOVERY HISTORY & BILLING LOGS */}
-          <motion.div variants={itemVariants}>
-            <Card className="bg-black/40 border-white/10 backdrop-blur-md shadow-xl h-full flex flex-col justify-between">
-              <div>
-                <CardHeader className="border-b border-white/5 py-4">
-                  <div className="flex bg-zinc-950 border border-zinc-800 p-1 rounded-full text-xs font-semibold max-w-[280px]">
-                    <button 
-                      onClick={() => setActiveTab("history")}
-                      className={`flex-1 py-1.5 px-3 rounded-full transition-colors flex items-center justify-center gap-1.5 ${activeTab === "history" ? "bg-zinc-850 text-white" : "text-zinc-500 hover:text-zinc-350"}`}
-                    >
-                      <History className="w-3.5 h-3.5" /> Recovery History
-                    </button>
-                    <button 
-                      onClick={() => setActiveTab("billing")}
-                      className={`flex-1 py-1.5 px-3 rounded-full transition-colors flex items-center justify-center gap-1.5 ${activeTab === "billing" ? "bg-zinc-850 text-white" : "text-zinc-500 hover:text-zinc-350"}`}
-                    >
-                      <CreditCard className="w-3.5 h-3.5" /> Billing Logs
-                    </button>
-                  </div>
-                </CardHeader>
-                <CardContent className="pt-6">
-                  
-                  {activeTab === "history" ? (
-                    <div>
-                      {historyLoading ? (
-                        <div className="text-center py-8 text-xs text-zinc-500">Syncing history log...</div>
-                      ) : history.length === 0 ? (
-                        <div className="text-center py-8 text-xs text-zinc-500">No recovery history records found.</div>
-                      ) : (
-                        <div className="space-y-3">
-                          {/* Summary Bar */}
-                          <div className="flex justify-between items-center p-3.5 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg text-xs mb-1">
-                            <span className="font-semibold text-zinc-900 dark:text-zinc-100">Lifetime Recovery Stats</span>
-                            <span className="font-mono font-bold text-zinc-900 dark:text-zinc-100">
-                              {totalFilesVal.toLocaleString()} files • {formatBytes(totalBytesVal)}
-                            </span>
-                          </div>
-
-                          <div className="space-y-3 max-h-[220px] overflow-y-auto pr-1">
-                            {history.map((h: any, idx: number) => {
-                              const title = h.archiveName || h.title || 'Takeout Batch';
-                              const restored = h.matched ?? h.recovered ?? h.files ?? 0;
-                              const totalFiles = h.filesProcessed ?? h.files ?? restored;
-                              const bytes = h.bytesProcessed ?? h.bytes ?? 0;
-                              const dateStr = h.date ? `${h.date}, ${h.time}` : (h.timestamp || h.ts ? new Date(h.timestamp || h.ts).toLocaleString() : 'Recent Session');
-                              const isDesktop = (h.source || 'Desktop').toLowerCase().includes('desktop');
-
-                              return (
-                                <div key={h.id || idx} className="flex justify-between items-center p-3.5 bg-white/[0.02] rounded-xl border border-white/5">
-                                  <div>
-                                    <div className="font-mono text-xs font-semibold mb-0.5 text-zinc-200">{title}</div>
-                                    <div className="text-[11px] text-zinc-400 font-mono">
-                                      Restored {restored.toLocaleString()} / {totalFiles.toLocaleString()} files • {formatBytes(bytes)}
-                                    </div>
-                                    <div className="text-[9px] text-zinc-500 mt-1">{dateStr}</div>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${isDesktop ? 'text-purple-400 bg-purple-400/10 border-purple-500/20' : 'text-cyan-400 bg-cyan-400/10 border-cyan-500/20'}`}>
-                                      {isDesktop ? '🖥️ Desktop' : '🌐 Web Engine'}
-                                    </span>
-                                    <div className="text-[10px] font-bold text-green-400 bg-green-400/10 px-2.5 py-0.5 rounded-full border border-green-500/20 capitalize">
-                                      {h.status || 'completed'}
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="space-y-4 max-h-[180px] overflow-y-auto pr-1">
-                      {txLoading ? (
-                        <div className="text-center py-8 text-xs text-zinc-500">Syncing transaction log...</div>
-                      ) : transactions.length === 0 ? (
-                        <div className="text-center py-8 text-xs text-zinc-500">No transaction records found.</div>
-                      ) : (
-                        <div className="space-y-2">
-                          {transactions.map((tx) => (
-                            <div key={tx.id} className="flex items-center justify-between p-3 bg-zinc-900/40 border border-zinc-800 rounded-xl text-xs">
-                              <div>
-                                {tx.approvedByAdmin ? (
-                                  <>
-                                    <div className="font-bold text-zinc-200">TakeoutFix {PLAN_LABELS[tx.plan] || tx.plan} (Admin Approved)</div>
-                                    <div className="text-[10px] text-zinc-400">Approved by Admin: {tx.approvedByAdmin}</div>
-                                  </>
-                                ) : (
-                                  <>
-                                    <div className="font-bold text-zinc-250">TakeoutFix {PLAN_LABELS[tx.plan] || tx.plan}</div>
-                                  </>
-                                )}
-                                <div className="flex items-center gap-2 mt-1">
-                                  <span className="text-[9px] text-zinc-500">{new Date(tx.timestamp).toLocaleDateString()} • {tx.txId}</span>
-                                  <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold border capitalize ${
-                                    tx.status === "succeeded" ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" :
-                                    tx.status === "processing" ? "bg-amber-500/10 text-amber-400 border-amber-500/20" :
-                                    tx.status === "cancelled" ? "bg-zinc-500/10 text-zinc-400 border-zinc-500/20" :
-                                    "bg-red-500/10 text-red-400 border-red-500/20"
-                                  }`}>
-                                    <span className={`w-1 h-1 rounded-full ${
-                                      tx.status === "succeeded" ? "bg-emerald-400" :
-                                      tx.status === "processing" ? "bg-amber-400" :
-                                      tx.status === "cancelled" ? "bg-zinc-400" :
-                                      "bg-red-400"
-                                    }`} />
-                                    {tx.status || "succeeded"}
-                                  </span>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-3">
-                                <span className="font-bold text-white">
-                                  {tx.amount === 0 ? "Free Grant" : `₹${tx.amount}`}
-                                </span>
-                                {(tx.status === "succeeded" || !tx.status) && (
-                                  <button 
-                                    onClick={() => downloadInvoice(tx)}
-                                    title="Download Invoice Receipt"
-                                    className="p-1.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  
-                </CardContent>
-              </div>
-            </Card>
-          </motion.div>
+          <div>
+            <dt className="text-sm text-muted-foreground">Data processed</dt>
+            <dd className="text-xl font-semibold tabular-nums">{formatBytes(totalBytesVal)}</dd>
+          </div>
+        </dl>
+        <p className="text-sm text-muted-foreground">Your devices report these totals. Some activity may be missing.</p>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <a href="/tool" data-astro-reload className="btn-monochrome-primary inline-flex min-h-11 items-center rounded-md px-4 font-medium">Open restore tool</a>
+          <a href="/download" className="inline-flex min-h-11 items-center underline underline-offset-4">Download desktop app</a>
         </div>
-      </motion.div>
+      </section>
+
+      <section className="space-y-4 border-y border-border py-6" aria-labelledby="account-activity-heading">
+        <h2 id="account-activity-heading" className="text-xl font-semibold">Account activity</h2>
+        <div role="group" aria-label="Activity view" className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" aria-pressed={activeTab === "history"}
+            className={activeTab === "history" ? "btn-monochrome-primary" : "btn-monochrome-secondary"}
+            onClick={() => setActiveTab("history")}>Restore history</Button>
+          <Button type="button" variant="outline" aria-pressed={activeTab === "billing"}
+            className={activeTab === "billing" ? "btn-monochrome-primary" : "btn-monochrome-secondary"}
+            onClick={() => setActiveTab("billing")}>Billing</Button>
+        </div>
+
+        {records === "loading" ? (
+          <div className="space-y-3">
+            <p role="status" className="text-sm text-muted-foreground">Loading {recordLabel}…</p>
+            <div aria-hidden="true" className="h-16 rounded-md border border-border bg-muted motion-safe:animate-pulse" />
+          </div>
+        ) : records === "error" ? (
+          <p role="status" className="text-sm text-muted-foreground">Could not load {recordLabel}. Reload this page to try again.</p>
+        ) : records.length === 0 ? (
+          <p role="status" className="text-sm text-muted-foreground">No {recordLabel} yet.</p>
+        ) : activeTab === "history" ? (
+          <ul className="divide-y divide-border">
+            {records.map(record => {
+              const title = record.archiveName || record.title || "Takeout batch"
+              const restored = record.matched ?? record.recovered ?? record.files ?? 0
+              const totalFiles = record.filesProcessed ?? record.files ?? restored
+              const bytes = record.bytesProcessed ?? record.bytes ?? 0
+              const timestamp = record.timestamp || record.ts
+              const date = record.date ? [record.date, record.time].filter(Boolean).join(", ")
+                : timestamp ? new Date(timestamp).toLocaleString() : ""
+              const source = typeof record.source === "string"
+                ? record.source.toLowerCase().includes("desktop") ? "Desktop" : "Web" : undefined
+              return (
+                <li key={record.id} className="flex flex-wrap items-start justify-between gap-x-5 gap-y-1 py-3 text-sm">
+                  <div className="min-w-0 break-words">
+                    <p className="font-medium">{title}</p>
+                    <p className="text-muted-foreground">{restored.toLocaleString()} of {totalFiles.toLocaleString()} files restored · {formatBytes(bytes)}</p>
+                    {date && <p className="text-muted-foreground">{date}</p>}
+                  </div>
+                  <p className="min-w-0 break-words text-muted-foreground">
+                    {[source, record.status || "Status unavailable"].filter(Boolean).join(" · ")}
+                  </p>
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <ul className="divide-y divide-border">
+            {records.map(tx => {
+              const { amountLabel, canDownloadReceipt } = transactionDisplay(tx)
+              return (
+                <li key={tx.id} className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2 py-3 text-sm">
+                  <div className="min-w-0 break-words">
+                    <p className="font-medium">TakeoutFix {billingPlanLabel(tx.plan)}</p>
+                    {tx.approvedByAdmin && <p className="text-muted-foreground">Approved by {tx.approvedByAdmin}</p>}
+                    <p className="text-muted-foreground">{new Date(tx.timestamp).toLocaleDateString()} · {tx.txId || tx.id}</p>
+                    <p className="capitalize text-muted-foreground">
+                      {[transactionStatusLabel(tx.status), transactionEnvironmentLabel(tx)].filter(Boolean).join(" · ")}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="font-medium">{amountLabel}</span>
+                    {canDownloadReceipt && (
+                      <Button type="button" variant="outline" onClick={() => downloadPaymentReceipt(tx)}>Download receipt</Button>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+
+      <nav aria-label="Account help" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm underline underline-offset-4">
+        <a href="/support">Help center</a>
+        <a href="/support?tab=new">Open a support ticket</a>
+        <a href="/support?tab=tickets">My support tickets</a>
+      </nav>
     </div>
   )
 }

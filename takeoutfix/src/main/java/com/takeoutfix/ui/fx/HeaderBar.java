@@ -7,6 +7,7 @@ import com.takeoutfix.restore.SessionStatsService;
 import com.takeoutfix.shared.theme.AppTheme;
 import com.takeoutfix.shared.theme.ThemeManager;
 import javafx.application.Platform;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -16,7 +17,6 @@ import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
-import javafx.scene.shape.Circle;
 import javafx.stage.Stage;
 
 import java.awt.Desktop;
@@ -28,28 +28,25 @@ import java.util.function.Consumer;
  * Matches the production look of TakeoutFix Operations Center:
  * - Brand icon + TakeoutFix + v2.1.8 badge
  * - Navigation pills: Dashboard, Restore, MetaSync, Website
- * - Theme dropdown menu (All supported IDE & app themes)
- * - Network status indicator (ONLINE / OFFLINE)
+ * - Light and Dark theme menu
+ * - Offline status when connectivity is unavailable
  * - User Profile pill (Hi, <Name> [Avatar]) + Sign In / Sign Out button
  */
 public class HeaderBar extends HBox {
 
     private final Stage parentStage;
     private final UserSyncBridgeService userService;
-    private final NetworkMonitorService networkService;
     private final SessionStatsService statsService;
     private final Runnable onThemeToggled;
     private final Consumer<WorkspaceType> onWorkspaceSelected;
 
     // Theme dropdown state
-    private boolean isDark = true;
     private final MenuButton themeMenuBtn = new MenuButton();
+    private final ToggleGroup themeOptions = new ToggleGroup();
     private final Button sponsorBtn = new Button("Sponsor");
 
-    // Online Status Pill
-    private final HBox onlineBadge = new HBox(5);
-    private final Circle onlineDot = new Circle(4);
-    private final Label onlineLabel = new Label("ONLINE");
+    private final SimpleBooleanProperty offline = new SimpleBooleanProperty();
+    private final Label offlineLabel = new Label("Offline");
 
     // Profile & Auth
     private final HBox profileContainer = new HBox(8);
@@ -59,7 +56,10 @@ public class HeaderBar extends HBox {
     private final Button authActionBtn = new Button();
 
     private final Button versionBtn = new Button();
+    private final Button installUpdateBtn = new Button("Install update");
     private final com.takeoutfix.updates.UpdateCheckerService updateCheckerService;
+    private com.takeoutfix.updates.UpdateCheckerService.UpdateInfo offeredUpdate;
+    private FxOtaUpdateDialog updateDialog;
 
     // Nav Pills
     private Button btnWebsite;
@@ -73,7 +73,6 @@ public class HeaderBar extends HBox {
                      Consumer<WorkspaceType> onWorkspaceSelected) {
         this.parentStage = parentStage;
         this.userService = userService;
-        this.networkService = networkService;
         this.statsService = statsService;
         this.updateCheckerService = updateCheckerService;
         this.onThemeToggled = onThemeToggled;
@@ -97,33 +96,45 @@ public class HeaderBar extends HBox {
         setupThemeMenu();
         setupSponsorBtn();
 
-        // 4. Online Network Pill
-        setupOnlineBadge();
+        offlineLabel.getStyleClass().addAll("text-muted", "offline-status");
+        offlineLabel.setTooltip(new Tooltip("You can restore photos offline. Sign-in and sync need an internet connection."));
+        offlineLabel.visibleProperty().bind(offline.and(widthProperty().greaterThanOrEqualTo(900)));
+        offlineLabel.managedProperty().bind(offlineLabel.visibleProperty());
 
         // 5. User Profile / Sign-In controls
         setupProfileSection();
 
-        getChildren().addAll(brandBox, navPillsBox, spacer, sponsorBtn, themeMenuBtn, onlineBadge, profileContainer);
-        for (Node optional : new Node[] { navPillsBox, sponsorBtn, onlineBadge }) {
+        installUpdateBtn.getStyleClass().addAll("btn-primary", "install-update-btn");
+        installUpdateBtn.setVisible(false);
+        installUpdateBtn.managedProperty().bind(installUpdateBtn.visibleProperty());
+        installUpdateBtn.setTooltip(new Tooltip("Close TakeoutFix and open the verified installer"));
+        installUpdateBtn.setOnAction(event -> {
+            updateDialog.show();
+            updateDialog.installPreparedUpdate();
+        });
+
+        getChildren().addAll(brandBox, navPillsBox, spacer, installUpdateBtn, sponsorBtn, themeMenuBtn, offlineLabel, profileContainer);
+        for (Node optional : new Node[] { navPillsBox, sponsorBtn }) {
             optional.visibleProperty().bind(widthProperty().greaterThanOrEqualTo(900));
             optional.managedProperty().bind(optional.visibleProperty());
         }
 
         // Hook listeners
         if (networkService != null) {
-            networkService.addListener(online -> Platform.runLater(() -> updateOnlineState(online)));
+            networkService.addListener(online -> Platform.runLater(() -> offline.set(!online)));
         }
         if (userService != null) {
             userService.addListener(profile -> Platform.runLater(this::updateUserProfile));
         }
         if (updateCheckerService != null) {
-            updateCheckerService.addListener(info -> Platform.runLater(() -> updateVersionBadge(info)));
+            updateCheckerService.addListener(info -> Platform.runLater(() -> offerUpdate(info)));
         }
 
-        ThemeManager.addListener(theme -> Platform.runLater(() -> updateThemeMenu(theme)));
+        ThemeManager.addListener(this::updateThemeMenu);
 
         updateUserProfile();
-        updateVersionBadge(updateCheckerService != null ? updateCheckerService.getLatestUpdate() : null);
+        resetVersionBadge();
+        if (updateCheckerService != null) offerUpdate(updateCheckerService.getLatestUpdate());
     }
 
     public HeaderBar(Stage parentStage,
@@ -150,7 +161,7 @@ public class HeaderBar extends HBox {
         Label brandText = new Label("TakeoutFix");
         brandText.setStyle("-fx-font-size: 17px; -fx-font-weight: 800;");
 
-        versionBtn.setOnAction(e -> handleVersionClick());
+        versionBtn.setOnAction(e -> checkForUpdates());
 
         if (logoView != null) {
             brand.getChildren().addAll(logoView, brandText, versionBtn);
@@ -161,23 +172,43 @@ public class HeaderBar extends HBox {
         return brand;
     }
 
-    private void updateVersionBadge(com.takeoutfix.updates.UpdateCheckerService.UpdateInfo info) {
-        if (info != null && info.isUpdateAvailable()) {
-            versionBtn.setText("⚡ Update: " + info.versionTag());
-            versionBtn.setStyle("-fx-font-size: 11.5px; -fx-font-weight: 600; -fx-text-fill: #10b981; -fx-background-color: rgba(16, 185, 129, 0.18); -fx-padding: 3 8 3 8; -fx-background-radius: 4; -fx-border-color: rgba(16, 185, 129, 0.4); -fx-border-radius: 4; -fx-cursor: hand;");
-            Tooltip.install(versionBtn, new Tooltip("New update " + info.versionTag() + " available! Click to review and install OTA."));
-        } else {
-            versionBtn.setText("v" + com.takeoutfix.shared.util.AppVersion.getVersion());
-            versionBtn.getStyleClass().setAll("button", "version-badge");
-            versionBtn.setStyle("-fx-font-size: 11.5px; -fx-font-weight: 600; -fx-padding: 3 8 3 8; -fx-background-radius: 4; -fx-cursor: hand; -fx-border-color: transparent;");
-            Tooltip.install(versionBtn, new Tooltip("TakeoutFix Studio v" + com.takeoutfix.shared.util.AppVersion.getVersion() + " (Click to check for updates)"));
-        }
+    private void resetVersionBadge() {
+        versionBtn.setText("v" + com.takeoutfix.shared.util.AppVersion.getVersion());
+        versionBtn.getStyleClass().setAll("button", "version-badge");
+        versionBtn.setStyle("-fx-font-size: 11.5px; -fx-font-weight: 600; -fx-padding: 3 8 3 8; -fx-background-radius: 4; -fx-cursor: hand; -fx-border-color: transparent;");
+        versionBtn.setTooltip(new Tooltip("Check for updates"));
     }
 
-    private void handleVersionClick() {
-        if (updateCheckerService != null && updateCheckerService.getLatestUpdate() != null && updateCheckerService.getLatestUpdate().isUpdateAvailable()) {
-            FxOtaUpdateDialog dlg = new FxOtaUpdateDialog(parentStage, updateCheckerService.getLatestUpdate(), null);
-            dlg.showAndWait();
+    private void offerUpdate(com.takeoutfix.updates.UpdateCheckerService.UpdateInfo info) {
+        if (info == null || !info.isUpdateAvailable()) return;
+        if (offeredUpdate != null && offeredUpdate.versionTag().equals(info.versionTag())
+                && java.util.Objects.equals(offeredUpdate.downloadUrl(), info.downloadUrl())
+                && java.util.Objects.equals(offeredUpdate.sha256(), info.sha256())) return;
+        discardUpdate();
+        offeredUpdate = info;
+        updateDialog = new FxOtaUpdateDialog(parentStage, info,
+                () -> installUpdateBtn.setVisible(updateDialog != null && updateDialog.isReadyToInstall()));
+        updateDialog.prepareInBackground();
+    }
+
+    public void showUpdate(com.takeoutfix.updates.UpdateCheckerService.UpdateInfo info) {
+        offerUpdate(info);
+        if (updateDialog != null) updateDialog.show();
+    }
+
+    public void discardUpdate() {
+        if (updateDialog != null) {
+            updateDialog.discardDownload();
+            updateDialog.close();
+            updateDialog = null;
+        }
+        offeredUpdate = null;
+        installUpdateBtn.setVisible(false);
+    }
+
+    public void checkForUpdates() {
+        if (updateDialog != null) {
+            updateDialog.show();
         } else {
             versionBtn.setText("Checking...");
             if (updateCheckerService != null) {
@@ -185,16 +216,14 @@ public class HeaderBar extends HBox {
                     updateCheckerService.checkForUpdates();
                     Platform.runLater(() -> {
                         var latest = updateCheckerService.getLatestUpdate();
-                        updateVersionBadge(latest);
+                        resetVersionBadge();
                         if (latest != null && latest.isUpdateAvailable()) {
-                            FxOtaUpdateDialog dlg = new FxOtaUpdateDialog(parentStage, latest, null);
-                            dlg.showAndWait();
+                            showUpdate(latest);
                         } else {
-                            versionBtn.setText("✓ Up to date");
-                            new Thread(() -> {
-                                try { Thread.sleep(2500); } catch (Exception ignored) {}
-                                Platform.runLater(() -> updateVersionBadge(null));
-                            }).start();
+                            versionBtn.setText(latest == null ? "Check failed" : "Up to date");
+                            var reset = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(2.5));
+                            reset.setOnFinished(event -> resetVersionBadge());
+                            reset.play();
                         }
                     });
                 }).start();
@@ -231,44 +260,36 @@ public class HeaderBar extends HBox {
     private void setupThemeMenu() {
         themeMenuBtn.getStyleClass().addAll("btn-ghost", "theme-menu-btn");
         themeMenuBtn.setStyle("-fx-font-size: 13px; -fx-font-weight: 600; -fx-padding: 5 10 5 10; -fx-background-radius: 6; -fx-cursor: hand;");
-        updateThemeMenu(ThemeManager.getCurrentTheme());
-    }
-
-    private void updateThemeMenu(AppTheme theme) {
-        if (theme == null) theme = ThemeManager.getCurrentTheme();
-        this.isDark = theme.isDark();
-        themeMenuBtn.setGraphic(createThemeIcon(theme, 13));
+        themeMenuBtn.setTooltip(new Tooltip("Change appearance"));
+        themeMenuBtn.setFocusTraversable(true);
         themeMenuBtn.setGraphicTextGap(6);
-        themeMenuBtn.setText(theme.getDisplayName());
-        Tooltip.install(themeMenuBtn, new Tooltip("Active Theme: " + theme.getDisplayName() + "\nClick to switch theme"));
-
-        themeMenuBtn.getItems().clear();
-        for (AppTheme t : java.util.List.of(AppTheme.TAKEOUTFIX_DARK, AppTheme.TAKEOUTFIX_LIGHT)) {
-            String prefix = (t == theme) ? "✓  " : "    ";
-            MenuItem item = new MenuItem(prefix + t.getDisplayName());
-            Node itemIcon = createThemeIcon(t, 13);
-            if (itemIcon != null) item.setGraphic(itemIcon);
-            if (t == theme) {
-                item.setStyle("-fx-font-weight: bold;");
-            }
-            final AppTheme target = t;
-            item.setOnAction(e -> {
-                ThemeManager.setTheme(target);
+        for (AppTheme theme : java.util.List.of(AppTheme.TAKEOUTFIX_DARK, AppTheme.TAKEOUTFIX_LIGHT)) {
+            RadioMenuItem item = new RadioMenuItem(theme.getDisplayName());
+            item.setGraphic(createThemeIcon(theme, 13));
+            item.setUserData(theme);
+            item.setToggleGroup(themeOptions);
+            item.setOnAction(event -> {
+                ThemeManager.setTheme(theme);
                 if (onThemeToggled != null) onThemeToggled.run();
             });
             themeMenuBtn.getItems().add(item);
         }
+        updateThemeMenu(ThemeManager.getCurrentTheme());
+    }
+
+    private void updateThemeMenu(AppTheme theme) {
+        themeMenuBtn.setGraphic(createThemeIcon(theme, 13));
+        themeMenuBtn.setText(theme.getDisplayName());
+        themeMenuBtn.setAccessibleText("Appearance, " + theme.getDisplayName() + " selected");
+        themeOptions.getToggles().stream()
+                .filter(item -> item.getUserData() == theme)
+                .findFirst()
+                .ifPresent(themeOptions::selectToggle);
     }
 
     private Node createThemeIcon(AppTheme theme, double size) {
-        if (theme == AppTheme.CATPPUCCIN_FOREST) {
-            return UiIcons.createSvgIcon(UiIcons.FOREST, size, "#4EBA87");
-        } else if (theme == AppTheme.INTELLIJ_DARK) {
-            return UiIcons.createSvgIcon(UiIcons.TERMINAL, size, "#3574F0");
-        } else if (theme == AppTheme.INTELLIJ_LIGHT) {
-            return UiIcons.createSvgIcon(UiIcons.TERMINAL, size, "#3574F0");
-        } else if (theme != null && theme.isDark()) {
-            return UiIcons.createSvgIcon(UiIcons.MOON, size, "#BD93F9");
+        if (theme.isDark()) {
+            return UiIcons.createSvgIcon(UiIcons.MOON, size, "currentColor");
         } else {
             return UiIcons.createSvgIcon(UiIcons.SUN, size, "#EAB308");
         }
@@ -283,35 +304,10 @@ public class HeaderBar extends HBox {
         sponsorBtn.setOnAction(e -> openUrl("https://github.com/sponsors/Rahul-Jena-2002"));
     }
 
-    private void setupOnlineBadge() {
-        onlineBadge.setAlignment(Pos.CENTER);
-        onlineBadge.setStyle("-fx-background-color: rgba(16, 185, 129, 0.10); -fx-border-color: rgba(16, 185, 129, 0.20); -fx-border-radius: 12; -fx-background-radius: 12; -fx-padding: 3 10 3 10;");
-
-        onlineDot.setFill(javafx.scene.paint.Color.web("#10b981"));
-        onlineLabel.setText("Connected");
-        onlineLabel.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 500; -fx-text-fill: #10b981;");
-
-        onlineBadge.getChildren().addAll(onlineDot, onlineLabel);
-    }
-
-    private void updateOnlineState(boolean online) {
-        if (online) {
-            onlineBadge.setStyle("-fx-background-color: rgba(16, 185, 129, 0.10); -fx-border-color: rgba(16, 185, 129, 0.20); -fx-border-radius: 12; -fx-background-radius: 12; -fx-padding: 3 10 3 10;");
-            onlineDot.setFill(javafx.scene.paint.Color.web("#10b981"));
-            onlineLabel.setText("Connected");
-            onlineLabel.setStyle("-fx-font-size: 12.5px; -fx-font-weight: 500; -fx-text-fill: #10b981;");
-        } else {
-            onlineBadge.setStyle("-fx-background-color: rgba(113, 113, 122, 0.10); -fx-border-color: rgba(113, 113, 122, 0.20); -fx-border-radius: 12; -fx-background-radius: 12; -fx-padding: 3 10 3 10;");
-            onlineDot.setFill(javafx.scene.paint.Color.web("#71717a"));
-            onlineLabel.setText("Offline");
-            onlineLabel.setStyle("-fx-font-size: 12px; -fx-font-weight: 500; -fx-text-fill: #9299A8;");
-        }
-    }
-
     private void setupProfileSection() {
         profileContainer.setAlignment(Pos.CENTER_LEFT);
 
-        avatarCircle.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-text-fill: #ffffff; -fx-background-color: #7C3AED; -fx-padding: 3 7 3 7; -fx-background-radius: 12;");
+        avatarCircle.setStyle("-fx-font-size: 12px; -fx-font-weight: 600; -fx-text-fill: -color-accent-fg; -fx-background-color: -color-accent-emphasis; -fx-padding: 3 7 3 7; -fx-background-radius: 12;");
         userPill.setStyle("-fx-font-size: 13.5px; -fx-font-weight: 500;");
 
         profilePillBox.setAlignment(Pos.CENTER_LEFT);
@@ -336,18 +332,9 @@ public class HeaderBar extends HBox {
 
     private void showProfileDashboard() {
         ProfileDashboardDialog dlg = new ProfileDashboardDialog(parentStage, userService, statsService, () -> {
-            if (com.takeoutfix.task.TaskManager.getInstance().getActiveTaskCount() > 0) {
-                Alert warning = new Alert(Alert.AlertType.INFORMATION, "Finish or cancel background work before signing out.");
-                warning.initOwner(parentStage);
-                warning.showAndWait();
-                return;
+            if (userService != null) {
+                FxSignOutDialog.show(parentStage, userService::signOut, this::updateUserProfile);
             }
-            if (userService != null && !userService.signOut()) {
-                Alert warning = new Alert(Alert.AlertType.WARNING, "Signed out, but some account information could not be removed from this device. Check your system credential store and local TakeoutFix account files.");
-                warning.initOwner(parentStage);
-                warning.showAndWait();
-            }
-            updateUserProfile();
         });
         dlg.showAndWait();
     }
@@ -366,7 +353,7 @@ public class HeaderBar extends HBox {
             String initial = name.substring(0, 1).toUpperCase();
 
             userPill.setText("Hi, " + firstName);
-            userPill.setStyle("-fx-font-size: 12px; -fx-font-weight: 700; -fx-text-fill: #7C3AED;");
+            userPill.setStyle("-fx-font-size: 12px; -fx-font-weight: 700; -fx-text-fill: -color-accent-emphasis;");
             profilePillBox.setVisible(true);
             profilePillBox.setManaged(true);
 

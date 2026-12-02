@@ -185,7 +185,7 @@ public final class StorageDetector {
                 parsePhysicalDiskJson(diskJson);
             }
         } catch (Throwable t) {
-            log.warn("Storage auto-detection failed, using safe fallback defaults: {}", t.getMessage());
+            log.warn("Storage auto-detection failed, using safe fallback defaults: {}", t.getClass().getSimpleName());
         }
     }
 
@@ -202,7 +202,7 @@ public final class StorageDetector {
                 }
             }
         } catch (Exception e) {
-            log.debug("Failed to parse partition JSON: {}", e.getMessage());
+            log.debug("Failed to parse partition JSON: {}", e.getClass().getSimpleName());
         }
     }
 
@@ -229,7 +229,7 @@ public final class StorageDetector {
                 }
             }
         } catch (Exception e) {
-            log.debug("Failed to parse physical disk JSON: {}", e.getMessage());
+            log.debug("Failed to parse physical disk JSON: {}", e.getClass().getSimpleName());
         }
     }
 

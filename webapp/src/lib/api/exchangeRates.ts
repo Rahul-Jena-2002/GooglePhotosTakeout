@@ -19,20 +19,21 @@ export async function fetchUsdExchangeRates(): Promise<ExchangeRates> {
   }
 
   try {
-    const res = await fetch('https://open.er-api.com/v6/latest/USD');
+    const res = await fetch('https://open.er-api.com/v6/latest/USD', {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(5_000),
+    });
     if (res.ok) {
-      const parsed: any = await res.json();
-      if (parsed?.result === 'success' && parsed?.rates) {
-        cachedRates = {
-          JPY: parsed.rates.JPY ? Number(parsed.rates.JPY) : FALLBACK_RATES.JPY,
-          CNY: parsed.rates.CNY ? Number(parsed.rates.CNY) : FALLBACK_RATES.CNY
-        };
-        lastFetchTime = now;
+      const parsed = await res.json();
+      const { JPY, CNY } = parsed?.rates ?? {};
+      if (parsed?.result === 'success' && Number.isFinite(JPY) && JPY > 0 && Number.isFinite(CNY) && CNY > 0) {
+        cachedRates = { JPY, CNY };
+        lastFetchTime = Date.now();
         return cachedRates;
       }
     }
-  } catch (err: any) {
-    console.warn('Failed to fetch exchange rates, using fallback:', err.message);
+  } catch {
+    console.warn('Could not fetch exchange rates. Using saved or default rates.');
   }
 
   return cachedRates || FALLBACK_RATES;

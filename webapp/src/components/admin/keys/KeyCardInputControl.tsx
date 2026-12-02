@@ -1,4 +1,3 @@
-import React from "react"
 import { Lock, Eye, EyeOff } from "lucide-react"
 import { type KeyEntry } from "./types"
 
@@ -30,7 +29,7 @@ export function KeyCardInputControl({
       <div className="flex gap-2 w-full">
         <div className="flex-grow border rounded-lg px-4 py-2.5 text-xs font-mono flex items-center gap-2 h-10 select-none t-surface-dim">
           <Lock className="w-3.5 h-3.5 t-text-faint" />
-          🔒 Encrypted — Enter MEK to unlock or click Overwrite
+          Enter the MEK to unlock or select Overwrite
         </div>
         <button
           type="button"

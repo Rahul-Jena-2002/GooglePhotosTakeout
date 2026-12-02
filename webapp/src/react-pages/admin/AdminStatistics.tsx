@@ -3,8 +3,8 @@ import { collection, onSnapshot, doc, type DocumentData } from "firebase/firesto
 import { db } from "../../firebase"
 import { Chart } from "../../components/ui/chart"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../../components/ui/card"
-import { BarChart3, Users, RefreshCw } from "lucide-react"
 import { accountGrowth, dailyRecoveries } from "./statisticsDates"
+import AdminLoading from "../../components/admin/layout/AdminLoading"
 
 // Helper to format bytes to human-readable size
 const formatBytes = (bytes: number) => {
@@ -21,39 +21,59 @@ export default function AdminStatistics() {
   const [globalStats, setGlobalStats] = useState<DocumentData | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
 
   useEffect(() => {
-    const handleLoadError = (error: unknown) => {
-      console.error("Could not load platform statistics:", error)
+    let active = true
+    const pending = new Set(["users", "recoveries", "global"])
+    const markLoaded = (source: string) => {
+      pending.delete(source)
+      if (pending.size === 0) setLoading(false)
+    }
+    const handleLoadError = () => {
+      if (!active) return
       setLoadError(true)
       setLoading(false)
     }
-    // 1. Listen to users
     const unsubUsers = onSnapshot(collection(db, "users"), (snap) => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-      setUsers(list)
+      if (!active) return
+      setUsers(snap.docs.map(d => d.data()))
+      markLoaded("users")
     }, handleLoadError)
 
-    // 2. Listen to recoveries
     const unsubRecoveries = onSnapshot(collection(db, "recoveries"), (snap) => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-      setRecoveries(list)
+      if (!active) return
+      setRecoveries(snap.docs.map(d => d.data()))
+      markLoaded("recoveries")
     }, handleLoadError)
 
-    // 3. Listen to global platform stats
     const unsubGlobal = onSnapshot(doc(db, "platform_stats", "global"), (snap) => {
-      if (snap.exists()) {
-        setGlobalStats(snap.data())
-      }
-      setLoading(false)
+      if (!active) return
+      setGlobalStats(snap.data() ?? null)
+      markLoaded("global")
     }, handleLoadError)
 
     return () => {
+      active = false
       unsubUsers()
       unsubRecoveries()
       unsubGlobal()
     }
-  }, [])
+  }, [loadAttempt])
+
+  if (loading) return <AdminLoading message="Loading platform statistics…" />
+
+  if (loadError) return (
+    <div className="space-y-3">
+      <h1 className="text-2xl font-bold text-foreground">Platform Statistics</h1>
+      <p role="alert" className="text-sm text-muted-foreground">Could not load platform statistics.</p>
+      <button type="button" className="rounded-md border border-border px-3 py-2 text-sm font-medium text-foreground hover:bg-muted" onClick={() => {
+        setLoading(true)
+        setLoadError(false)
+        setLoadAttempt(attempt => attempt + 1)
+      }}>Retry</button>
+    </div>
+  )
 
   // --- Calculations ---
 
@@ -65,14 +85,12 @@ export default function AdminStatistics() {
   const avgBytes = sizes.length ? sizes.reduce((sum, bytes) => sum + bytes, 0) / sizes.length : 0
   const avgScanSizeStr = sizes.length ? formatBytes(avgBytes) : "—"
 
-  // 3. JSON Exif Match Rate
-  const matchRate = Number.isSafeInteger(globalStats?.filesScanned) && globalStats.filesScanned > 0
-    && Number.isSafeInteger(globalStats?.filesRestored) && globalStats.filesRestored >= 0
-    ? (globalStats.filesRestored / globalStats.filesScanned) * 100
-    : null
-
-  // 4. Total Files Injected
-  const totalFiles = globalStats?.filesRestored
+  const filesScanned: unknown = globalStats?.filesScanned
+  const filesRestored: unknown = globalStats?.filesRestored
+  const totalFiles = typeof filesRestored === 'number' && Number.isSafeInteger(filesRestored) && filesRestored >= 0
+    ? filesRestored : null
+  const matchRate = typeof filesScanned === 'number' && Number.isSafeInteger(filesScanned) && filesScanned > 0 && totalFiles != null
+    ? (totalFiles / filesScanned) * 100 : null
 
   // 5. Aggregate Cards Data
   const statsSummary = [
@@ -86,30 +104,24 @@ export default function AdminStatistics() {
   const userGrowthChartData = accountGrowth(users)
 
   return (
-    <div className="space-y-8 font-sans text-zinc-100">
+    <div className="space-y-8 text-foreground">
       
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
-          <BarChart3 className="w-6 h-6 text-indigo-400" /> Platform Statistics
-        </h1>
-        <p className="text-zinc-400 text-sm mt-1">Review operational trends, customer acquisition metrics, and restoration history graphs.</p>
+        <h1 className="text-2xl font-bold tracking-tight">Platform Statistics</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Account growth and reported restoration activity.</p>
       </div>
-
-      {loadError && <p role="alert" className="text-sm text-amber-300">Some statistics could not be loaded. Check your connection and refresh this page.</p>}
 
       {/* Aggregate Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {statsSummary.map((stat, i) => (
-          <Card key={i} className="bg-zinc-900 border-zinc-800 shadow-none">
+        {statsSummary.map(stat => (
+          <Card key={stat.label} className="shadow-none">
             <CardHeader className="p-4 pb-2">
-              <CardTitle className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">{stat.label}</CardTitle>
+              <CardTitle className="text-sm font-medium text-muted-foreground">{stat.label}</CardTitle>
             </CardHeader>
             <CardContent className="p-4 pt-0">
-              <div className="text-2xl font-bold text-white">
-                {loading && i === 3 ? "..." : stat.val}
-              </div>
-              <div className="text-[10px] text-zinc-500 mt-1">{stat.desc}</div>
+              <div className="text-2xl font-semibold tabular-nums">{stat.val}</div>
+              <div className="mt-1 text-xs text-muted-foreground">{stat.desc}</div>
             </CardContent>
           </Card>
         ))}
@@ -119,28 +131,24 @@ export default function AdminStatistics() {
       <div className="grid lg:grid-cols-2 gap-6">
         
         {/* Recoveries Chart */}
-        <Card className="bg-zinc-900 border-zinc-800 shadow-none flex flex-col">
+        <Card className="flex min-w-0 flex-col shadow-none">
           <CardHeader>
-            <CardTitle className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-              <RefreshCw className="w-4 h-4 text-emerald-400" /> Recoveries (Daily)
-            </CardTitle>
-            <CardDescription className="text-zinc-500 text-xs">Client-reported recovery records from the last seven days.</CardDescription>
+            <h2 className="text-base font-semibold">Daily recoveries</h2>
+            <CardDescription>Client-reported recovery records from the last seven days.</CardDescription>
           </CardHeader>
           <CardContent className="p-5 pt-0 flex-grow">
-            <Chart data={recoveriesChartData} color="emerald" suffix=" scans" height={180} />
+            <Chart data={recoveriesChartData} unit="Recoveries" />
           </CardContent>
         </Card>
 
         {/* User Signups Chart */}
-        <Card className="bg-zinc-900 border-zinc-800 shadow-none flex flex-col">
+        <Card className="flex min-w-0 flex-col shadow-none">
           <CardHeader>
-            <CardTitle className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-              <Users className="w-4 h-4 text-indigo-400" /> Registered Accounts
-            </CardTitle>
-            <CardDescription className="text-zinc-500 text-xs">Account records by creation date. Records without a valid date are omitted.</CardDescription>
+            <h2 className="text-base font-semibold">Registered accounts</h2>
+            <CardDescription>Cumulative account records by month. Records without a valid date are omitted.</CardDescription>
           </CardHeader>
           <CardContent className="p-5 pt-0 flex-grow">
-            <Chart data={userGrowthChartData} color="indigo" suffix=" users" height={180} />
+            <Chart data={userGrowthChartData} unit="Accounts" />
           </CardContent>
         </Card>
 

@@ -7,7 +7,8 @@ import React, { useRef, useEffect, useState } from "react"
 import { useAuth } from "../contexts/AuthContext"
 import { useToolStore } from "../store/useToolStore"
 import { useToastStore } from "../store/useToastStore"
-import { sanitizeFilename, findMatchingJsonName, safeParseJson, extractTimestamp, extractCoordinates, MAX_RESTORE_SIDECAR_BYTES } from "../services/restoration/MetadataMatcher"
+import { sanitizeFilename, findMatchingJsonName } from "../services/restoration/MetadataMatcher"
+import { safeParseJson, parseMediaSidecar, MAX_RESTORE_SIDECAR_BYTES } from "../services/restoration/TakeoutSidecar"
 // ZipMetadataMatcher is used via normalizeZipPath only (findMatchingJsonNameForZip resolved during scan phase)
 import { isSupportedImageFormat } from "../services/restoration/DeepExifRestorer"
 import { isVideoFilename } from "../services/restoration/VideoMetadataRestorer"
@@ -24,12 +25,12 @@ import type { ZipReader as ZipSourceReader } from "@zip.js/zip.js"
 import { useSettingsStore } from "../store/useSettingsStore";
 import { normalizeZipPath } from "../services/restoration/ZipMetadataMatcher"
 import { generateSyncBatContent, generateSyncShContent } from "../services/restoration/WindowsDateSyncScript"
-import { getGuestUsage, ensureGuestUsageLoaded, recordGuestUsage, guestQuotaDecision, GUEST_MAX_BYTES } from "./guestQuota"
-import { pendingUsageKey, flushUnstoredUsage, recoverAccountBatches, UsageCheckpoints, PendingZipUsage, type UnstoredUsage } from "./pendingUsage"
+import { getGuestUsage, ensureGuestUsageLoaded, recordGuestUsage, guestQuotaDecision, GUEST_MAX_FILES } from "./guestQuota"
+import { pendingUsageKey, pendingUsageKeys, flushUnstoredUsage, recoverAccountBatches, UsageCheckpoints, PendingZipUsage, type UnstoredUsage } from "./pendingUsage"
 import { applyUsageBatch } from "./usageBatch"
 import { restoreFileReservation, restoreMemoryBudget } from "./restoreMemoryBudget"
 import { useRestoreReports } from "./useRestoreReports"
-import { saveHandles } from "../lib/handleStore"
+import { queryHandlePermission, saveHandles } from "../lib/handleStore"
 
 // ---------------------------------------------------------------------------
 // Shared constants / helpers (also exported so RestorePanel can import them)
@@ -43,34 +44,17 @@ export type LogEntry = {
   output?: string;
 }
 
-export type ToolTab = 'restore' | 'photovault' | 'folderflow' | 'viewer' | 'comparison' | 'duplicates' | 'studio';
 
 // ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
+type TimestampCatalogEntry = { path: string; epoch: number };
+
 export function useToolPipeline() {
-  const wakeLockSentinelRef = useRef<any>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [speedMBs, setSpeedMBs] = useState<string>("0.0");
 
-  const requestWakeLock = async () => {
-    if (typeof navigator !== 'undefined' && 'wakeLock' in navigator) {
-      try {
-        wakeLockSentinelRef.current = await (navigator as any).wakeLock.request('screen');
-      } catch {}
-    }
-  };
-
-  const releaseWakeLock = () => {
-    if (wakeLockSentinelRef.current) {
-      try {
-        wakeLockSentinelRef.current.release();
-      } catch {}
-      wakeLockSentinelRef.current = null;
-    }
-  };
-
-  const { user, userData, refreshUserData } = useAuth()
+  const { user, userData, refreshUserData, enablePricingAndPayments, isFreePromoActive, tierThresholds } = useAuth()
   const currentUserUidRef = useRef<string | null>(null)
   currentUserUidRef.current = user?.uid || null
 
@@ -99,10 +83,16 @@ export function useToolPipeline() {
   const currentUsedFiles = !user ? guestUsage.files : getUserFiles(userData as unknown as Record<string, unknown>);
   const currentUsedBytes = !user ? guestUsage.bytes : getUserBytes(userData as unknown as Record<string, unknown>);
 
-  // Guests can sign in to continue after reaching the free guest limit.
-  const isFreeUnlimited = Boolean(user);
-  const limitFiles = Infinity;
-  const limitBytes = user ? Infinity : GUEST_MAX_BYTES;
+  // Enforce tierThresholds when enablePricingAndPayments is enabled (and no active free promo / admin override)
+  const unlimitedOverride = !enablePricingAndPayments || isFreePromoActive || Boolean((userData as any)?.unlimited) || Boolean((userData as any)?.isFreeUnlimited) || Boolean((userData as any)?.isAdmin);
+  const isFreeUnlimited = Boolean(user) && unlimitedOverride;
+  const activeTier = tierThresholds?.[plan] ?? tierThresholds?.free;
+  const limitFiles = !user
+    ? GUEST_MAX_FILES
+    : (unlimitedOverride || !activeTier || activeTier.maxFiles <= 0 ? Infinity : activeTier.maxFiles);
+  const limitBytes = !user || unlimitedOverride || !activeTier || activeTier.maxSizeMB <= 0
+    ? Infinity
+    : activeTier.maxSizeMB * 1024 * 1024;
 
   const formatByteSize = (bytes: number) => {
     if (bytes === Infinity) return "Unlimited";
@@ -125,8 +115,8 @@ export function useToolPipeline() {
     setIsProcessing,
     progress,
     setProgress,
-    currentFile,
-    setCurrentFile,
+    restoreStatus,
+    setRestoreStatus,
     stats,
     setStats,
     logs,
@@ -191,30 +181,11 @@ export function useToolPipeline() {
   const sessionIdRef = useRef<string | null>(null)
   const historySessionIdRef = useRef<string | null>(null)
   const totalSessionBytesRef = useRef<number>(0)
-  const lastActiveSessionUpdateRef = useRef<number>(0)
   const lastCommitTimeRef = useRef<number>(0)
   const currentSessionRef = useRef<ActiveSession | null>(null)
-  const { auditLogLinesRef, issuesLogLinesRef, resetReports, downloadAuditLog, downloadIssuesLog, finalizeReports } = useRestoreReports(currentSessionRef);
+  const { appendReportLine, resetReports, downloadAuditLog, downloadIssuesLog, finalizeReports } = useRestoreReports(currentSessionRef);
   const usageOwnerUidRef = useRef<string | null>(null)
   const cancelForAccountChangeRef = useRef<(() => Promise<void>) | null>(null)
-  const restoredTimestampsCatalogRef = useRef<{ path: string; epoch: number }[]>([])
-
-  const [activeToolTab, setActiveToolTabState] = useState<ToolTab>('restore')
-  useEffect(() => {
-    const param = new URLSearchParams(window.location.search).get('tab');
-    if (param && ['restore', 'studio', 'photovault', 'folderflow', 'viewer', 'comparison', 'duplicates'].includes(param)) {
-      setActiveToolTabState(param as ToolTab);
-    }
-  }, [])
-
-  const setActiveToolTab = (tab: ToolTab) => {
-    setActiveToolTabState(tab);
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      url.searchParams.set('tab', tab);
-      window.history.replaceState({}, '', url.toString());
-    }
-  };
 
   // local drag-and-drop / zip processing states
   const [zipFile, setZipFile] = useState<File | null>(null)
@@ -268,8 +239,8 @@ export function useToolPipeline() {
           }
         }
       }
-    } catch (err) {
-      console.error("Failed to resolve dropped item handle:", err)
+    } catch {
+      console.error("Could not open a dropped item.")
     }
   }
 
@@ -293,6 +264,7 @@ export function useToolPipeline() {
   const journalFlushRef = useRef<Promise<void> | null>(null)
   const usageRecoveryRunningRef = useRef(false)
   const usageRecoveryRequestedRef = useRef(false)
+  const syncingUsageKeysRef = useRef(new Set<string>())
 
   const releaseRestoreLock = () => {
     const release = restoreLockReleaseRef.current
@@ -349,7 +321,7 @@ export function useToolPipeline() {
         const active = await sessionManagerRef.current.getActiveSession();
         if (active) setPendingSession(active);
       } catch (error) {
-        console.error("Could not check for interrupted restores:", error);
+        console.error("Could not check for interrupted restores");
         useToastStore.getState().addToast("Could not check saved restores. Check browser storage before starting a new run.", "error", 10000);
       }
     };
@@ -359,7 +331,7 @@ export function useToolPipeline() {
       if (isProcessingRef.current) {
         e.preventDefault()
         e.returnValue = ''
-        void commitSessionUsageRef.current().catch(error => console.error('Could not save usage before leaving:', error))
+        void commitSessionUsageRef.current().catch(() => console.error('Could not save usage before leaving'))
       }
     }
 
@@ -370,7 +342,7 @@ export function useToolPipeline() {
     }
 
     // SW background sync: flush pending Firestore usage when reconnected after offline
-    const handleFlushUsage = () => { void commitSessionUsageRef.current().catch(error => console.error('Could not flush usage:', error)) }
+    const handleFlushUsage = () => { void commitSessionUsageRef.current().catch(() => console.error('Could not flush usage')) }
 
     window.addEventListener('beforeunload', handleBeforeUnload)
     window.addEventListener('takeoutfix-restore-output', handleRestoreOutput)
@@ -388,7 +360,7 @@ export function useToolPipeline() {
       const startup = startupTaskRef.current
       const heldLock = restoreLockReleaseRef.current
       void (async () => {
-        if (startup) await startup.catch(error => console.error('Restore startup cleanup failed:', error))
+        if (startup) await startup.catch(() => console.error('Restore startup cleanup failed'))
         await Promise.allSettled([...inFlightTasksRef.current])
         let timeout: number | undefined
         try {
@@ -399,7 +371,7 @@ export function useToolPipeline() {
             })
           ])
         } catch (error) {
-          console.error('Could not save usage during cleanup:', error)
+          console.error('Could not save usage during cleanup')
         } finally {
           if (timeout !== undefined) window.clearTimeout(timeout)
           if (heldLock && restoreLockReleaseRef.current === heldLock) releaseRestoreLock()
@@ -436,17 +408,20 @@ export function useToolPipeline() {
     }
     usageRecoveryRunningRef.current = true
     try {
+      const storedKeys = new Set(await indexedDbService.getAllKeys('telemetry'))
+      const keys = pendingUsageKeys(user.uid, [...storedKeys])
+        .filter(key => storedKeys.has(key) && !syncingUsageKeysRef.current.has(key))
+      if (!keys.length) return
       await withRestoreLock(Boolean(restoreLockReleaseRef.current), () => acquireRestoreLock(navigator.locks), async () => {
-        const keys = await indexedDbService.getAllKeys('telemetry')
         let recovered = false
         await recoverAccountBatches(user.uid, keys, () => currentUserUidRef.current === user.uid && !disposedRef.current,
           key => indexedDbService.get('telemetry', key),
           batch => applyUsageBatch(db, user.uid, batch.batchId, batch.bytes, batch.files),
           async key => { await indexedDbService.remove('telemetry', key); recovered = true })
-        if (recovered) await refreshUserData().catch(err => console.warn('Could not refresh account data after usage recovery:', err))
+        if (recovered) await refreshUserData().catch(() => console.warn('Could not refresh account data after usage recovery'))
       })
-    } catch (err) {
-      console.error("Failed to recover pending usage:", err)
+    } catch {
+      console.error("Failed to recover pending usage")
     } finally {
       usageRecoveryRunningRef.current = false
       if (usageRecoveryRequestedRef.current && !disposedRef.current) {
@@ -459,7 +434,7 @@ export function useToolPipeline() {
     if (disposedRef.current) return
     void checkpointsRef.current.settle().then(() => flushUnstoredJournal()).then(() => {
       if (user && currentUserUidRef.current === user.uid && navigator.onLine && !disposedRef.current) void recoverPendingUsage()
-    }).catch(error => console.warn('Could not save pending usage on this device:', error))
+    }).catch(() => console.warn('Could not save pending usage on this device'))
   }
 
   useEffect(() => {
@@ -487,18 +462,12 @@ export function useToolPipeline() {
   }, [])
 
   const updateActiveSession = async (status: 'initializing' | 'processing' | 'completed' | 'failed' | 'cancelled', fields: Record<string, unknown> = {}) => {
-    if (!user) return
+    if (!user || currentUserUidRef.current !== user.uid) return
     if (!sessionIdRef.current) {
       sessionIdRef.current = `${user.uid}_${Date.now()}`
     }
 
     const now = Date.now()
-    // Throttle progress updates to once every 2.5 seconds, unless it's a state transition
-    if (status === 'processing' && now - lastActiveSessionUpdateRef.current < 2500) {
-      return
-    }
-
-    lastActiveSessionUpdateRef.current = now
     const sessionRef = doc(db, 'active_sessions', sessionIdRef.current)
     const sessionId = sessionIdRef.current
     const historyId = historySessionIdRef.current
@@ -516,19 +485,41 @@ export function useToolPipeline() {
     try {
       await setDoc(sessionRef, {
         uid: user.uid,
-        email: user.email || 'Anonymous',
         status,
         lastUpdated: now,
         ...fields
       }, { merge: true })
 
       // Dynamically update the user's dashboard recovery history record in Firestore
-      if (historyId && sessionIdRef.current === sessionId && pipelineGenerationRef.current === generation && currentUserUidRef.current === user.uid) {
+      if ((status === 'initializing' || status === 'processing') &&
+        historyId && sessionIdRef.current === sessionId && pipelineGenerationRef.current === generation && currentUserUidRef.current === user.uid) {
         const historyRef = doc(db, 'recoveryHistory', user.uid, 'sessions', historyId)
-        await setDoc(historyRef, historyFields, { merge: true }).catch(err => console.error("Failed to update dynamic recovery history:", err))
+        await setDoc(historyRef, historyFields, { merge: true }).catch(() => console.error("Failed to update dynamic recovery history"))
       }
-    } catch (err) {
-      console.warn("Failed to update active session telemetry:", err)
+    } catch {
+      console.warn("Failed to update active session telemetry")
+    }
+  }
+
+  const saveFinalHistory = async (uid: string, status: 'completed' | 'failed' | 'cancelled') => {
+    const historyId = historySessionIdRef.current
+    const { scanned, matched, errors } = statsBuffer.current
+    if (currentUserUidRef.current !== uid || (!historyId && scanned === 0)) return
+
+    const history = collection(db, 'recoveryHistory', uid, 'sessions')
+    const summary = {
+      filesProcessed: scanned,
+      matched,
+      recovered: matched,
+      failed: errors,
+      bytesProcessed: totalSessionBytesRef.current,
+      duration: Date.now() - startTimeRef.current,
+      status
+    }
+    if (historyId) {
+      await setDoc(doc(history, historyId), summary, { merge: true })
+    } else {
+      await addDoc(history, { archiveName: 'Google Takeout export', timestamp: Date.now(), ...summary })
     }
   }
 
@@ -537,7 +528,6 @@ export function useToolPipeline() {
       const ownerUid = usageOwnerUidRef.current
       if (!ownerUid) return
       const sessionId = sessionIdRef.current
-      const historySessionId = historySessionIdRef.current
       const batchId = crypto.randomUUID()
       const pending = pendingZipUsageRef.current.snapshot()
       checkpointsRef.current.capture({
@@ -545,19 +535,18 @@ export function useToolPipeline() {
         files: sessionFilesRef.current - pending.files,
       }, async ({ bytes, files }) => {
         const key = pendingUsageKey(ownerUid, `${sessionId || 'unknown'}:${batchId}`)
-        const value = { uid: ownerUid, batchId, bytes, files, sessionId,
-          takeoutName: takeoutFolder?.name || 'Google Takeout Archive', historySessionId }
+        const value = { uid: ownerUid, batchId, bytes, files }
         try {
           await indexedDbService.set('telemetry', key, value)
         } catch (error) {
-          console.error('Could not checkpoint usage:', error)
+          console.error('Could not checkpoint usage')
           unstoredUsageRef.current.push({ key, value })
           useToastStore.getState().addToast('Usage could not be saved on this device. It may be lost if you close this page.', 'error', 10000)
           if (!disposedRef.current) window.setTimeout(() => retryPendingUsageRef.current?.(), 0)
         }
       })
     }
-  }, [takeoutFolder])
+  }, [])
 
   async function commitSessionUsage() {
     await checkpointsRef.current.settle()
@@ -583,21 +572,29 @@ export function useToolPipeline() {
       return
     }
 
-    const record = {
-      uid: ownerUid, batchId, bytes: bytesToSave, files: filesToSave, sessionId,
-      takeoutName: takeoutFolder?.name || 'Google Takeout Archive', historySessionId: historyId
-    }
-    let journalStored = false
+    const record = { uid: ownerUid, batchId, bytes: bytesToSave, files: filesToSave }
     try {
       await indexedDbService.set('telemetry', pendingKey, record)
-      journalStored = true
-      if (currentUserUidRef.current !== ownerUid) return
+    } catch {
+      console.error("Failed to journal usage")
+      unstoredUsageRef.current.push({ key: pendingKey, value: record })
+      useToastStore.getState().addToast('Usage could not be saved on this device. It may be lost if you close this page.', 'error', 10000)
+      if (!disposedRef.current) window.setTimeout(() => retryPendingUsageRef.current?.(), 0)
+      return
+    }
+    if (currentUserUidRef.current !== ownerUid || !navigator.onLine) return
+
+    const generation = pipelineGenerationRef.current
+    syncingUsageKeysRef.current.add(pendingKey)
+    void (async () => {
       await applyUsageBatch(db, ownerUid, batchId, bytesToSave, filesToSave)
-      await indexedDbService.remove('telemetry', pendingKey).catch(error => console.warn('Usage saved, but its local record could not be removed:', error))
-      await refreshUserData().catch(err => console.warn('Usage was saved, but account data could not be refreshed:', err))
+      await indexedDbService.remove('telemetry', pendingKey).catch(() => console.warn('Usage saved, but its local record could not be removed'))
+      if (disposedRef.current || currentUserUidRef.current !== ownerUid) return
+      await refreshUserData().catch(() => console.warn('Usage was saved, but account data could not be refreshed'))
 
       // Dynamically update user's live session history record in Firestore
-      if (historyId && sessionIdRef.current === sessionId && currentUserUidRef.current === ownerUid) {
+      if (historyId && isProcessingRef.current && sessionIdRef.current === sessionId &&
+        pipelineGenerationRef.current === generation && currentUserUidRef.current === ownerUid) {
         const historyRef = doc(db, 'recoveryHistory', ownerUid, 'sessions', historyId)
         await setDoc(historyRef, {
           filesProcessed: statsBuffer.current.scanned,
@@ -606,16 +603,10 @@ export function useToolPipeline() {
           failed: statsBuffer.current.errors,
           bytesProcessed: totalSessionBytesRef.current,
           duration: Date.now() - startTimeRef.current
-        }, { merge: true }).catch(err => console.error("Failed to update dynamic recovery history:", err))
+        }, { merge: true }).catch(() => console.error("Failed to update dynamic recovery history"))
       }
-    } catch (err) {
-      console.error("Failed to commit usage:", err)
-      if (!journalStored) {
-        unstoredUsageRef.current.push({ key: pendingKey, value: record })
-        useToastStore.getState().addToast('Usage could not be saved on this device. It may be lost if you close this page.', 'error', 10000)
-        if (!disposedRef.current) window.setTimeout(() => retryPendingUsageRef.current?.(), 0)
-      }
-    }
+    })().catch(() => console.warn("Account usage sync is pending"))
+      .finally(() => syncingUsageKeysRef.current.delete(pendingKey))
   }
 
   const getOrCreateDir = async (root: FileSystemDirectoryHandle, parts: string[]): Promise<FileSystemDirectoryHandle> => {
@@ -685,7 +676,7 @@ export function useToolPipeline() {
       proceedResume(session);
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      console.error("Resumption re-grant failed:", err);
+      console.error("Resumption re-grant failed");
       useToastStore.getState().addToast("Resumption failed: " + errMsg, "error");
     }
   };
@@ -731,7 +722,7 @@ export function useToolPipeline() {
         await sessionManagerRef.current.terminateSession('cancelled');
         setPendingSession(null);
       } catch (error) {
-        console.error("Could not discard interrupted restore:", error);
+        console.error("Could not discard interrupted restore");
         useToastStore.getState().addToast(error instanceof Error ? error.message : "Could not discard the saved restore.", "error");
       } finally {
         if (acquired) releaseRestoreLock();
@@ -776,16 +767,16 @@ export function useToolPipeline() {
 
     setStats({ ...statsBuffer.current });
     setProgress(Math.floor((session.scannedCount / session.totalFiles) * 100));
-    setCurrentFile("Resuming restoration...");
+    setRestoreStatus("Resuming restoration...");
     setLogs([]);
     logsBuffer.current = [{ level: 'info', msg: `Resuming restoration... Re-checking in-flight files.` }];
 
     try {
       await indexedDbService.resetProcessingToPending();
-    } catch (dbErr) {
-      console.error("Failed to reset in-flight files status:", dbErr);
+    } catch {
+      console.error("Failed to reset in-flight files status");
       setPendingSession(session);
-      setCurrentFile("Could not resume saved restore");
+      setRestoreStatus("Could not resume saved restore");
       setIsProcessing(false);
       isProcessingRef.current = false;
       useToastStore.getState().addToast("Could not prepare the saved files. Check browser storage and try again.", "error", 10000);
@@ -814,7 +805,8 @@ export function useToolPipeline() {
     try {
       await processRestorePipeline(session, sessionManagerRef.current);
     } catch (err: any) {
-      console.error("Resumption pipeline execution error:", err);
+      console.error("Resumption pipeline execution error");
+      setRestoreStatus("Saved restore could not resume");
       logsBuffer.current.push({ level: 'error', msg: `Resumption Error: ${err.message}` });
       flushLogs();
       setIsProcessing(false);
@@ -853,7 +845,7 @@ export function useToolPipeline() {
 
     if (session.zipFile && zipSourceTools) {
       const { ZipReader, BlobReader } = zipSourceTools;
-      zipReader = new ZipReader(new BlobReader(session.zipFile));
+      zipReader = new ZipReader(new BlobReader(session.zipFile), { checkSignature: true });
       zipEntries = await zipReader.getEntries();
       if (!isCurrentRun()) {
         await zipReader.close();
@@ -889,6 +881,34 @@ export function useToolPipeline() {
       return cached;
     };
 
+    const albumNames = new Map<string, Promise<string>>();
+    const isUserAlbum = (name: string) => {
+      const trimmed = name.trim();
+      return !!trimmed && !/^Photos from \d{4}$/i.test(trimmed)
+        && !['bin', 'archive', 'trash', 'locked folder', 'similar shots'].includes(trimmed.toLowerCase());
+    };
+    const getAlbumName = async (directory: string, folderName: string, readMetadata: () => Promise<string | undefined>) => {
+      if (!isUserAlbum(folderName)) return undefined;
+      let pending = albumNames.get(directory);
+      if (!pending) {
+        if (albumNames.size >= DIR_CACHE_MAX) {
+          const oldest = albumNames.keys().next().value;
+          if (oldest !== undefined) albumNames.delete(oldest);
+        }
+        pending = readMetadata().then(raw => {
+          const title = raw === undefined ? undefined : safeParseJson(raw)?.title;
+          return typeof title === 'string' && isUserAlbum(title) ? title.trim() : folderName;
+        });
+        albumNames.set(directory, pending);
+      }
+      try {
+        return await pending;
+      } catch {
+        if (albumNames.get(directory) === pending) albumNames.delete(directory);
+        return folderName;
+      }
+    };
+
     // 4. Retry in-flight files without deleting existing output.
     await sessionManager.revertInFlightFiles();
 
@@ -899,6 +919,8 @@ export function useToolPipeline() {
     // 6. Queue-based concurrency engine (prevents premature break / worker starvation freeze)
     const inflightLimit = (session.zipFile || zipModeRef.current) ? 1 : effectiveWorkers;
     const memoryBudget = restoreMemoryBudget((navigator as Navigator & { deviceMemory?: number }).deviceMemory);
+    const timestampCatalog: TimestampCatalogEntry[] | null =
+      !zipModeRef.current && useSettingsStore.getState().generateSyncScript ? [] : null;
     let inFlightCount = 0;
     let inFlightBytes = 0;
     const fileQueue: FileRecord[] = [];
@@ -907,13 +929,13 @@ export function useToolPipeline() {
     let lastPendingId: string | null = null;
     let outputReservation: Promise<void> = Promise.resolve();
     const usedZipPaths = new Set<string>();
-    let guestReservedBytes = 0;
+    let guestReservedFiles = 0;
     let guestQuotaWaiters: Array<() => void> = [];
     let finishing = false;
 
-    const failQueue = (error: unknown) => {
+    const failQueue = () => {
       if (!isCurrentRun()) return;
-      console.error("Restore queue failed:", error);
+      console.error("Restore queue failed");
       pipelineGenerationRef.current++;
       isProcessingRef.current = false;
       if (flushInterval.current) window.clearInterval(flushInterval.current);
@@ -923,7 +945,7 @@ export function useToolPipeline() {
       const message = zipModeRef.current
         ? "Restore stopped because local session data could not be read or updated. The current ZIP part may not have downloaded. Keep your originals and check your downloads before retrying."
         : "Restore stopped because local session data could not be read or updated. Keep your originals and check any partial output before retrying.";
-      setCurrentFile("Restore stopped");
+      setRestoreStatus("Restore stopped");
       flushLogs([{ level: 'error', msg: message }]);
       useToastStore.getState().addToast(message, "error", 10000);
       queueMicrotask(() => {
@@ -958,7 +980,7 @@ export function useToolPipeline() {
             }
           }
         } catch (err) {
-          console.error("Failed to load pending files batch:", err);
+          console.error("Failed to load pending files batch");
           throw err;
         } finally {
           isFetchingPage = false;
@@ -979,7 +1001,7 @@ export function useToolPipeline() {
           if (zipModeRef.current) {
             if (!await downloadCurrentZipChunk()) return;
           }
-          if (isCurrentRun()) await completeProcessing();
+          if (isCurrentRun()) await completeProcessing(timestampCatalog);
           return;
         } else if (remainingInDb > 0 && isProcessingRef.current && !isPausedRef.current) {
           noMorePending = false;
@@ -1013,7 +1035,7 @@ export function useToolPipeline() {
           let outputDescription = '';
           try {
             // Check quota limits
-            if (!user && getGuestUsage().bytes >= GUEST_MAX_BYTES) {
+            if (!user && getGuestUsage().files >= GUEST_MAX_FILES) {
               pipelineGenerationRef.current++;
               isProcessingRef.current = false;
               queueMicrotask(() => { void haltDueToQuota(); });
@@ -1037,8 +1059,8 @@ export function useToolPipeline() {
                 }
                 parentDirHandle = current;
                 fileHandle = await current.getFileHandle(fileRecord.filename);
-              } catch (err) {
-                console.warn("Failed to resolve handles from root takeoutHandle:", err);
+              } catch {
+                console.warn("Could not reopen a file from the Takeout folder.");
               }
             }
 
@@ -1077,7 +1099,7 @@ export function useToolPipeline() {
             }
             if (!user) {
               while (isCurrentRun()) {
-                const decision = guestQuotaDecision(getGuestUsage().bytes + pendingGuestZipUsageRef.current.snapshot().bytes, guestReservedBytes, size);
+                const decision = guestQuotaDecision(getGuestUsage().files + pendingGuestZipUsageRef.current.snapshot().files, guestReservedFiles);
                 if (decision === 'fit') break;
                 if (decision === 'limit') {
                   pipelineGenerationRef.current++;
@@ -1088,8 +1110,8 @@ export function useToolPipeline() {
                 await new Promise<void>(resolve => { guestQuotaWaiters.push(resolve); });
               }
               if (!isCurrentRun()) return;
-              guestReservation = size;
-              guestReservedBytes += size;
+              guestReservation = 1;
+              guestReservedFiles++;
             }
 
             let epochSec: number | null = null;
@@ -1107,44 +1129,24 @@ export function useToolPipeline() {
                 try {
                   const jsonHandle = await parentDirHandle.getFileHandle(jsonName);
                   const jsonFile = await jsonHandle.getFile();
-                  const parsed = jsonFile.size <= MAX_RESTORE_SIDECAR_BYTES ? safeParseJson(await jsonFile.text()) : null;
-                  if (parsed) {
-                    epochSec = extractTimestamp(parsed);
-                    const coordinates = extractCoordinates(parsed);
-                    lat = coordinates?.lat;
-                    lng = coordinates?.lng;
-                    if (typeof parsed.description === 'string' && parsed.description.trim()) {
-                      description = parsed.description.trim();
-                    }
-                    if (Array.isArray(parsed.people)) {
-                      people = parsed.people
-                        .map((p: any) => (typeof p === 'string' ? p : (p && typeof p.name === 'string' ? p.name : '')))
-                        .map((s: string) => s.trim())
-                        .filter(Boolean);
-                    }
+                  const metadata = jsonFile.size <= MAX_RESTORE_SIDECAR_BYTES ? parseMediaSidecar(await jsonFile.text()) : null;
+                  if (metadata) {
+                    ({ epochSec, description, people } = metadata);
+                    lat = metadata.lat ?? undefined;
+                    lng = metadata.lng ?? undefined;
                   }
                 } catch {}
               }
 
-              const isUserAlbum = (name?: string | null) => {
-                if (!name || !name.trim()) return false;
-                const trimmed = name.trim();
-                if (/^Photos from \d{4}$/i.test(trimmed)) return false;
-                const lower = trimmed.toLowerCase();
-                return !['bin', 'archive', 'trash', 'locked folder', 'similar shots'].includes(lower);
-              };
-
-              if (parentDirHandle.name && isUserAlbum(parentDirHandle.name)) {
-                albumName = parentDirHandle.name;
+              albumName = await getAlbumName(pathKey, parentDirHandle.name, async () => {
                 try {
                   const metaHandle = await parentDirHandle.getFileHandle('metadata.json');
                   const metaFile = await metaHandle.getFile();
-                  const metaParsed = metaFile.size <= MAX_RESTORE_SIDECAR_BYTES ? safeParseJson(await metaFile.text()) : null;
-                  if (metaParsed && typeof metaParsed.title === 'string' && metaParsed.title.trim() && isUserAlbum(metaParsed.title.trim())) {
-                    albumName = metaParsed.title.trim();
-                  }
-                } catch {}
-              }
+                  if (metaFile.size <= MAX_RESTORE_SIDECAR_BYTES) return await metaFile.text();
+                } catch (error) {
+                  if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error;
+                }
+              });
             } else if (fileRecord.zipPath) {
               epochSec = fileRecord.epochSec;
               if (fileRecord.lat != null && fileRecord.lng != null && (Math.abs(fileRecord.lat) > 0.0001 || Math.abs(fileRecord.lng) > 0.0001)) {
@@ -1156,37 +1158,19 @@ export function useToolPipeline() {
               }
               people = fileRecord.people;
 
-              const isUserAlbum = (name?: string | null) => {
-                if (!name || !name.trim()) return false;
-                const trimmed = name.trim();
-                if (/^Photos from \d{4}$/i.test(trimmed)) return false;
-                const lower = trimmed.toLowerCase();
-                return !['bin', 'archive', 'trash', 'locked folder', 'similar shots'].includes(lower);
-              };
-
               const normalizedPath = normalizeZipPath(fileRecord.zipPath);
               const parts = normalizedPath.split('/');
               parts.pop();
               const dirPath = parts.join('/');
               const folderName = parts[parts.length - 1] || '';
-              if (isUserAlbum(folderName)) {
-                albumName = folderName;
-                if (zipEntryMap) {
-                  const metaZipPath = (dirPath ? `${dirPath}/metadata.json` : 'metadata.json').normalize('NFC');
-                  const metaEntry = zipEntryMap.get(metaZipPath);
-                  if (metaEntry?.getData && metaEntry.uncompressedSize <= MAX_RESTORE_SIDECAR_BYTES) {
-                    try {
-                      const { TextWriter } = await loadZipTools();
-                      const textWriter = new TextWriter();
-                      const jsonText = await metaEntry.getData(textWriter);
-                      const metaParsed = safeParseJson(jsonText);
-                      if (metaParsed && typeof metaParsed.title === 'string' && metaParsed.title.trim() && isUserAlbum(metaParsed.title.trim())) {
-                        albumName = metaParsed.title.trim();
-                      }
-                    } catch {}
-                  }
+              albumName = await getAlbumName(dirPath, folderName, async () => {
+                const metaZipPath = `${dirPath}/metadata.json`.normalize('NFC');
+                const metaEntry = zipEntryMap.get(metaZipPath);
+                if (metaEntry?.getData && metaEntry.uncompressedSize <= MAX_RESTORE_SIDECAR_BYTES) {
+                  const { TextWriter } = await loadZipTools();
+                  return metaEntry.getData(new TextWriter());
                 }
-              }
+              });
             }
 
             let bufferOrBlob: any = null;
@@ -1300,10 +1284,10 @@ export function useToolPipeline() {
                 await writable.close();
                 writable = null;
                 bufferOrBlob = null;
-                outputDescription = `Output: ${[...outRelativePath, outHandle.name].join('/')}`;
-                if (epochSec && levelStr === 'success') {
-                  const relPath = [...outRelativePath, outHandle.name].join('/');
-                  restoredTimestampsCatalogRef.current.push({ path: relPath, epoch: epochSec });
+                const relPath = [...outRelativePath, outHandle.name].join('/');
+                outputDescription = `Output: ${relPath}`;
+                if (timestampCatalog && epochSec && levelStr === 'success') {
+                  timestampCatalog.push({ path: relPath, epoch: epochSec });
                 }
               }
             } else {
@@ -1368,8 +1352,8 @@ export function useToolPipeline() {
 
             try {
               await sessionManager.confirmFile(fileRecord.id, 'completed', size, epochSec, undefined, levelStr === 'success');
-            } catch (error) {
-              failQueue(error);
+            } catch {
+              failQueue();
               return;
             }
 
@@ -1395,7 +1379,7 @@ export function useToolPipeline() {
             }
             totalSessionBytesRef.current += size;
             if (!user) {
-              guestReservedBytes -= guestReservation;
+              guestReservedFiles -= guestReservation;
               guestReservation = 0;
               if (zipModeRef.current && !zipPartDownloaded) pendingGuestZipUsageRef.current.add(size);
               else recordGuestUsage(1, size);
@@ -1412,15 +1396,8 @@ export function useToolPipeline() {
             const logTs = new Date().toISOString().replace('T', ' ').substring(0, 19);
             const fullRel = fileRecord.relativePath.length > 0 ? '/' + fileRecord.relativePath.join('/') + '/' : '/';
             const logLine = fullRel + fileRecord.filename + ' | ' + actionStr + (outputDescription ? ' | ' + outputDescription : '');
-            if (levelStr === 'success') {
-              auditLogLinesRef.current.push('[' + logTs + '] WRITE REPORTED SUCCESSFUL: ' + logLine);
-            } else if (levelStr === 'warn') {
-              auditLogLinesRef.current.push('[' + logTs + '] REVIEW: ' + logLine);
-              issuesLogLinesRef.current.push('[' + logTs + '] REVIEW: ' + logLine);
-            } else {
-              auditLogLinesRef.current.push('[' + logTs + '] ERROR: ' + logLine);
-              issuesLogLinesRef.current.push('[' + logTs + '] ERROR: ' + logLine);
-            }
+            const reportLabel = levelStr === 'success' ? 'WRITE REPORTED SUCCESSFUL' : levelStr === 'warn' ? 'REVIEW' : 'ERROR';
+            appendReportLine(`[${logTs}] ${reportLabel}: ${logLine}`, levelStr !== 'success');
             fileBuffer.current = fileRecord.filename;
             progressBuffer.current = statsBuffer.current.total > 0
               ? Math.floor((statsBuffer.current.scanned / statsBuffer.current.total) * 100)
@@ -1449,14 +1426,13 @@ export function useToolPipeline() {
             const logTs = new Date().toISOString().replace('T', ' ').substring(0, 19);
             const fullRel = fileRecord.relativePath.length > 0 ? '/' + fileRecord.relativePath.join('/') + '/' : '/';
             const logLine = '[' + logTs + '] ERROR: ' + fullRel + fileRecord.filename + ' | ' + errorAction;
-            auditLogLinesRef.current.push(logLine);
-            issuesLogLinesRef.current.push(logLine);
+            appendReportLine(logLine, true);
             fileBuffer.current = fileRecord.filename;
             progressBuffer.current = statsBuffer.current.total > 0
               ? Math.floor((statsBuffer.current.scanned / statsBuffer.current.total) * 100)
               : 0;
           } finally {
-            guestReservedBytes -= guestReservation;
+            guestReservedFiles -= guestReservation;
             const waiters = guestQuotaWaiters;
             guestQuotaWaiters = [];
             waiters.forEach(resolve => resolve());
@@ -1485,7 +1461,7 @@ export function useToolPipeline() {
                   if (zipModeRef.current) {
                     if (!await downloadCurrentZipChunk()) return;
                   }
-                  if (isCurrentRun()) await completeProcessing();
+                  if (isCurrentRun()) await completeProcessing(timestampCatalog);
                 }
               } else if (remainingInDb > 0 && isCurrentRun() && !isPausedRef.current) {
                 noMorePending = false;
@@ -1498,7 +1474,7 @@ export function useToolPipeline() {
         inFlightTasksRef.current.add(task);
         task.then(
           () => inFlightTasksRef.current.delete(task),
-          error => { inFlightTasksRef.current.delete(task); failQueue(error); }
+          () => { inFlightTasksRef.current.delete(task); failQueue(); }
         );
       }
     };
@@ -1527,7 +1503,7 @@ export function useToolPipeline() {
 
     setUseDeepExif(false)
     useDeepExifRef.current = false
-    setCurrentFile("Halted: Quota Exceeded")
+    setRestoreStatus("Restore stopped at the guest limit")
 
     const quotaErrMsg = `Quota Exceeded! Halted after processing ${statsBuffer.current.scanned} files.`
     logsBuffer.current.push({ level: 'error', msg: quotaErrMsg })
@@ -1536,46 +1512,22 @@ export function useToolPipeline() {
     const finalBytes = sessionBytesRef.current
     await sessionManagerRef.current.terminateSession('failed')
     await commitSessionUsage()
-    await updateActiveSession('failed', {
+    void updateActiveSession('failed', {
       scanned: statsBuffer.current.scanned,
       bytesProcessed: finalBytes,
       currentFile: "Halted: Quota Exceeded"
     })
 
-    if (user && statsBuffer.current.scanned > 0) {
-      const duration = Date.now() - startTimeRef.current
-      if (historySessionIdRef.current) {
-        const historyRef = doc(db, 'recoveryHistory', user.uid, 'sessions', historySessionIdRef.current)
-        await setDoc(historyRef, {
-          filesProcessed: statsBuffer.current.scanned,
-          matched: statsBuffer.current.matched,
-          recovered: statsBuffer.current.matched,
-          failed: statsBuffer.current.errors,
-          bytesProcessed: totalSessionBytesRef.current,
-          duration,
-          status: 'failed'
-        }, { merge: true }).catch((err) => console.error("Failed to update dynamic recoveryHistory:", err))
-      } else {
-        await addDoc(collection(db, 'recoveryHistory', user.uid, 'sessions'), {
-          archiveName: takeoutFolder?.name || 'Google Takeout Archive',
-          timestamp: Date.now(),
-          filesProcessed: statsBuffer.current.scanned,
-          matched: statsBuffer.current.matched,
-          recovered: statsBuffer.current.matched,
-          failed: statsBuffer.current.errors,
-          bytesProcessed: totalSessionBytesRef.current,
-          duration,
-          status: 'failed'
-        }).catch((err) => console.error("Failed to write fallback recoveryHistory:", err))
-      }
+    if (user) {
+      void saveFinalHistory(user.uid, 'failed').catch(() => console.warn('Failed to sync the restore history'))
     }
 
     if (!user) {
       setQuotaAlert({
         open: true,
         message: hasPartialZip
-          ? "The next file would exceed the 1 GB guest limit. A ZIP containing files processed so far was prepared for download; check that your browser saved it. Sign in for free, then start a new restore and keep your originals."
-          : "The next file would exceed the 1 GB guest limit. Sign in for free, then start a new restore and check any files already saved."
+          ? "The next file would exceed the 100-file guest limit. A ZIP containing files processed so far was prepared for download; check that your browser saved it. Sign in for free, then start a new restore and keep your originals."
+          : "The next file would exceed the 100-file guest limit. Sign in for free, then start a new restore and check any files already saved."
       });
       return;
     }
@@ -1586,7 +1538,7 @@ export function useToolPipeline() {
     })
     } catch (error) {
       const message = `Could not finish stopping the restore: ${error instanceof Error ? error.message : String(error)}`
-      console.error(message, error)
+      console.error("Could not finish stopping the restore. See the local report for details.")
       setLogs(prev => [...prev, { level: 'error', msg: message }])
       useToastStore.getState().addToast(message, "error", 10000)
     } finally {
@@ -1603,7 +1555,7 @@ export function useToolPipeline() {
     currentZipBlobWriterRef.current = null
 
     try {
-      setCurrentFile("Packaging ZIP archive...")
+      setRestoreStatus("Packaging ZIP archive...")
       const zipBlob = await zipWriter.close()
       const url = URL.createObjectURL(zipBlob)
       const a = document.createElement('a')
@@ -1624,8 +1576,8 @@ export function useToolPipeline() {
       const guestUsage = pendingGuestZipUsageRef.current.take()
       if (guestUsage.files || guestUsage.bytes) recordGuestUsage(guestUsage.files, guestUsage.bytes)
       return true
-    } catch (err) {
-      console.error("Failed to close/download ZIP chunk:", err)
+    } catch {
+      console.error("Could not finish the ZIP download. See the local report for details.")
       pipelineGenerationRef.current++
       isProcessingRef.current = false
       if (flushInterval.current) window.clearInterval(flushInterval.current)
@@ -1633,7 +1585,7 @@ export function useToolPipeline() {
       workerPoolRef.current?.terminate()
       workerPoolRef.current = null
       const message = "ZIP packaging failed. The current archive may not have downloaded. Keep your originals and check your downloads before starting again."
-      setCurrentFile("ZIP packaging failed")
+      setRestoreStatus("ZIP packaging failed")
       flushLogs([{ level: 'error', msg: message }])
       useToastStore.getState().addToast(message, "error", 10000)
       queueMicrotask(() => { void finishZipFailure() })
@@ -1652,10 +1604,10 @@ export function useToolPipeline() {
       sessionBytesRef.current -= pending.bytes
       sessionFilesRef.current -= pending.files
       await commitSessionUsage()
-      if (sourceReader) await sourceReader.close().catch(error => console.warn("Could not close source ZIP:", error))
+      if (sourceReader) await sourceReader.close().catch(() => console.warn("Could not close the source ZIP."))
       await sessionManagerRef.current.terminateSession('failed')
-    } catch (error) {
-      console.error("Failed to finish restore failure cleanup:", error)
+    } catch {
+      console.error("Could not finish restore failure cleanup.")
       setLogs(prev => [...prev, { level: 'error', msg: 'Could not finish restore failure cleanup. Check the results before retrying.' }])
     } finally {
       setActiveWorkersCount(0)
@@ -1665,7 +1617,7 @@ export function useToolPipeline() {
     }
   }
 
-  const completeProcessing = async () => {
+  const completeProcessing = async (timestampCatalog: TimestampCatalogEntry[] | null) => {
     pipelineGenerationRef.current++
     isProcessingRef.current = false
     try {
@@ -1684,25 +1636,25 @@ export function useToolPipeline() {
 
     setStats({ ...statsBuffer.current })
     setProgress(100)
-    setCurrentFile("Finalizing results...")
+    setRestoreStatus("Finalizing results...")
 
     // Prepare reports for download and write copies for folder output.
     const outHandle = currentSessionRef.current?.outputMode === 'zip' ? null : currentSessionRef.current?.outputHandle || outputFolder;
-    const { auditText, issuesText } = finalizeReports(statsBuffer.current);
+    const { auditReport, issuesReport } = finalizeReports(statsBuffer.current);
 
     if (outHandle) {
       try {
         const aHandle = await getUniqueFileHandle(outHandle, "restoration_log.txt");
-        const aWritable = await (aHandle as any).createWritable();
-        await aWritable.write(auditText);
+        const aWritable = await aHandle.createWritable();
+        await aWritable.write(auditReport);
         await aWritable.close();
 
         const iHandle = await getUniqueFileHandle(outHandle, "restoration_issues.txt");
-        const iWritable = await (iHandle as any).createWritable();
-        await iWritable.write(issuesText);
+        const iWritable = await iHandle.createWritable();
+        await iWritable.write(issuesReport);
         await iWritable.close();
-      } catch (logErr) {
-        console.warn("Could not write logs to output folder:", logErr);
+      } catch {
+        console.warn("Could not save the reports to the output folder.");
         const message = "One or more reports could not be saved to the output folder. Use Download Log and Issues Report to save them separately.";
         logsBuffer.current.push({ level: 'warn', msg: message });
         useToastStore.getState().addToast(message, "error", 10000);
@@ -1710,7 +1662,7 @@ export function useToolPipeline() {
     }
 
     // Auto-generate sync scripts (.bat for Windows, .sh for Mac/Linux) in output folder if direct folder mode was used
-    if (outHandle && useSettingsStore.getState().generateSyncScript && restoredTimestampsCatalogRef.current.length > 0) {
+    if (outHandle && timestampCatalog?.length) {
       try {
         for (const name of ['file_timestamps.json', 'sync_windows_dates.bat', 'sync_macos_linux.sh']) {
           try {
@@ -1722,7 +1674,7 @@ export function useToolPipeline() {
         }
         const jsonHandle = await outHandle.getFileHandle('file_timestamps.json', { create: true });
         const jsonWritable = await jsonHandle.createWritable();
-        await jsonWritable.write(JSON.stringify(restoredTimestampsCatalogRef.current, null, 2));
+        await jsonWritable.write(JSON.stringify(timestampCatalog, null, 2));
         await jsonWritable.close();
 
         // 1. Windows batch script
@@ -1743,7 +1695,7 @@ export function useToolPipeline() {
           action: 'Generated in output folder — run to sync File Explorer / Finder Date Modified'
         });
       } catch (scriptErr) {
-        console.warn("Could not write sync scripts to destination folder:", scriptErr);
+        console.warn("Could not write the timestamp helper files to the output folder.");
         logsBuffer.current.push({ level: 'warn', msg: `Timestamp helper files were not generated: ${scriptErr instanceof Error ? scriptErr.message : String(scriptErr)}` });
       }
     }
@@ -1753,19 +1705,17 @@ export function useToolPipeline() {
     const finalBytes = sessionBytesRef.current
     await sessionManagerRef.current.terminateSession('completed')
     await commitSessionUsage()
-    await updateActiveSession('completed', {
+    void updateActiveSession('completed', {
       scanned: statsBuffer.current.scanned,
       matched: statsBuffer.current.matched,
       bytesProcessed: finalBytes,
       currentFile: 'Processing Complete'
     })
 
-    if (user && statsBuffer.current.scanned > 0) {
+    if (user && currentUserUidRef.current === user.uid && statsBuffer.current.scanned > 0) {
       const duration = Date.now() - startTimeRef.current
-      let historySaveFailed = false
-      await addDoc(collection(db, 'recoveries'), {
+      const recoveryWrite = addDoc(collection(db, 'recoveries'), {
         uid: user.uid,
-        email: user.email,
         timestamp: Date.now(),
         scanned: statsBuffer.current.scanned,
         matched: statsBuffer.current.matched,
@@ -1773,38 +1723,18 @@ export function useToolPipeline() {
         errors: statsBuffer.current.errors,
         bytesProcessed: totalSessionBytesRef.current,
         duration
-      }).catch((err) => { historySaveFailed = true; console.error("Failed to save recovery record:", err) })
+      })
 
-      // Save/update final run session to recoveryHistory/uid/sessions for user dashboards
-      if (historySessionIdRef.current) {
-        const historyRef = doc(db, 'recoveryHistory', user.uid, 'sessions', historySessionIdRef.current)
-        await setDoc(historyRef, {
-          filesProcessed: statsBuffer.current.scanned,
-          matched: statsBuffer.current.matched,
-          recovered: statsBuffer.current.matched,
-          failed: statsBuffer.current.errors,
-          bytesProcessed: totalSessionBytesRef.current,
-          duration,
-          status: 'completed'
-        }, { merge: true }).catch((err) => { historySaveFailed = true; console.error("Failed to update final recoveryHistory:", err) })
-      } else {
-        await addDoc(collection(db, 'recoveryHistory', user.uid, 'sessions'), {
-          archiveName: takeoutFolder?.name || 'Google Takeout Archive',
-          timestamp: Date.now(),
-          filesProcessed: statsBuffer.current.scanned,
-          matched: statsBuffer.current.matched,
-          recovered: statsBuffer.current.matched,
-          failed: statsBuffer.current.errors,
-          bytesProcessed: totalSessionBytesRef.current,
-          duration,
-          status: 'completed'
-        }).catch((err) => { historySaveFailed = true; console.error("Failed to write fallback recoveryHistory:", err) })
-      }
-      if (historySaveFailed) {
-        const message = "Local processing finished, but some account history could not be saved. Check your output and keep your reports."
-        setLogs(prev => [...prev, { level: 'warn', msg: message }])
-        useToastStore.getState().addToast(message, "error", 10000)
-      }
+      void Promise.all([recoveryWrite, saveFinalHistory(user.uid, 'completed')]).catch(() => {
+        console.warn("Failed to sync the completed restore summary")
+        if (!disposedRef.current && currentUserUidRef.current === user.uid) {
+          useToastStore.getState().addToast("Local processing finished, but some account history could not be saved.", "error", 10000)
+        }
+      })
+    }
+
+    if (user && statsBuffer.current.scanned === 0) {
+      void saveFinalHistory(user.uid, 'completed').catch(() => console.warn('Failed to sync the restore history'))
     }
 
     if (userData && statsBuffer.current.scanned > 0) {
@@ -1814,13 +1744,15 @@ export function useToolPipeline() {
         filesScanned: increment(statsBuffer.current.scanned),
         bytesProcessed: increment(finalBytes),
         ticketsResolved: increment(0)
-      }, { merge: true }).catch(console.error)
+      }, { merge: true }).catch(() => console.error("Could not update aggregate restore usage."))
     }
-    setCurrentFile("Processing Complete")
+    setRestoreStatus(statsBuffer.current.unmatched || statsBuffer.current.exifFailed || statsBuffer.current.errors
+      ? "Restore finished with issues"
+      : "Restore finished")
     } catch (error) {
       const message = `Could not finish the restore: ${error instanceof Error ? error.message : String(error)}`
-      console.error(message, error)
-      setCurrentFile("Finalization failed")
+      console.error("Could not finish the restore. See the local report for details.")
+      setRestoreStatus("Finalization failed")
       flushLogs([{ level: 'error', msg: message }])
       useToastStore.getState().addToast(message, "error", 10000)
     } finally {
@@ -1844,35 +1776,31 @@ export function useToolPipeline() {
     try {
       const dirHandle = (await (window as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker()) as FileSystemDirectoryHandle
 
-      const status = await (dirHandle as any).queryPermission({ mode: 'read' })
+      const status = await queryHandlePermission(dirHandle, 'read')
       if (status === 'prompt') {
         setPendingFolderHandle(dirHandle)
         setModalContext('source')
-      } else {
+      } else if (status === 'granted') {
         setTakeoutFolder(dirHandle)
         setZipFile(null)
         // Persist handle so it survives tab close
         saveHandles(dirHandle, outputFolder).catch(() => {})
-      }
-    } catch (err: any) {
-      if (err.name === 'AbortError') {
+      } else {
         useToastStore.getState().addToast(
-          "Oops! The selection prompt was closed by mistake. Try clicking again.",
+          "Read access is unavailable for this folder. Choose another folder or open a Takeout ZIP.",
           "error",
-          4500,
-          "Selection Cancelled"
+          6000,
+          "Cannot read this folder"
         )
-        return
       }
-      console.error('Error selecting takeout folder:', err)
-      const isNotAllowed = err.name === 'NotAllowedError'
+    } catch (error: unknown) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      console.error('Could not select the Takeout folder.')
       useToastStore.getState().addToast(
-        isNotAllowed
-          ? "TakeoutFix requires read clearance to search for photos and sidecar metadata files."
-          : `An internal filesystem tracking collision occurred. Please select again. (${err.message || err})`,
+        "Choose another folder or open a Takeout ZIP.",
         "error",
-        4500,
-        isNotAllowed ? "Permission Denied" : "Folder Selection Error"
+        6000,
+        "Could not open the Takeout folder"
       )
     } finally {
       setTakeoutLock(false)
@@ -1892,9 +1820,9 @@ export function useToolPipeline() {
     }
     setOutputLock(true)
     try {
-      const dirHandle = (await (window as unknown as { showDirectoryPicker: (options?: { mode?: 'read' | 'readwrite' }) => Promise<unknown> }).showDirectoryPicker()) as FileSystemDirectoryHandle
+      const dirHandle = (await (window as unknown as { showDirectoryPicker: (options?: { mode?: 'read' | 'readwrite' }) => Promise<unknown> }).showDirectoryPicker({ mode: 'readwrite' })) as FileSystemDirectoryHandle
 
-      const status = await (dirHandle as any).queryPermission({ mode: 'readwrite' })
+      const status = await queryHandlePermission(dirHandle, 'readwrite')
       if (status === 'prompt') {
         setPendingFolderHandle(dirHandle)
         setModalContext('destination')
@@ -1902,26 +1830,22 @@ export function useToolPipeline() {
         setOutputFolder(dirHandle)
         // Persist handle so it survives tab close
         saveHandles(takeoutFolder, dirHandle).catch(() => {})
-      }
-    } catch (err: any) {
-      if (err.name === 'AbortError') {
+      } else {
         useToastStore.getState().addToast(
-          "Oops! The selection prompt was closed by mistake. Try clicking again.",
+          "Write access is unavailable for this folder. Choose another folder or download the results as a ZIP.",
           "error",
-          4500,
-          "Selection Cancelled"
+          6000,
+          "Cannot save to this folder"
         )
-        return
       }
-      console.error('Error selecting output folder:', err)
-      const isNotAllowed = err.name === 'NotAllowedError'
+    } catch (error: unknown) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      console.error('Could not select the output folder.')
       useToastStore.getState().addToast(
-        isNotAllowed
-          ? "TakeoutFix requires read-write clearance to update missing EXIF time tags."
-          : `An internal filesystem tracking collision occurred. Please select again. (${err.message || err})`,
+        "Choose another folder or download the results as a ZIP.",
         "error",
-        4500,
-        isNotAllowed ? "Permission Denied" : "Folder Selection Error"
+        6000,
+        "Could not open the output folder"
       )
     } finally {
       setOutputLock(false)
@@ -1952,8 +1876,8 @@ export function useToolPipeline() {
           "warning"
         )
       }
-    } catch (err) {
-      console.error("Native authorization request failed", err)
+    } catch {
+      console.error("Native authorization request failed")
       useToastStore.getState().addToast("Native authorization request failed", "error")
     } finally {
       setPendingFolderHandle(null)
@@ -2007,26 +1931,26 @@ export function useToolPipeline() {
           return
         }
       }
-    } catch (err) {
-      console.warn("Failed to check directory handles:", err)
+    } catch {
+      console.warn("Could not verify the source and output folders.")
       useToastStore.getState().addToast("Could not verify the source and output folders. Please select them again.", "error")
       return
     }
 
-    let usedBytes = currentUsedBytes;
+    let usedFiles = currentUsedFiles;
     if (!user) {
       try {
-        usedBytes = (await ensureGuestUsageLoaded()).bytes;
+        usedFiles = (await ensureGuestUsageLoaded()).files;
       } catch (error) {
-        console.error('Could not load guest usage:', error);
+        console.error('Could not load guest usage');
         useToastStore.getState().addToast('Could not read saved guest usage. Check browser storage and try again.', 'error', 10000);
         return;
       }
     }
-    if (!user && usedBytes >= GUEST_MAX_BYTES) {
+    if (!user && usedFiles >= GUEST_MAX_FILES) {
       setQuotaAlert({
         open: true,
-        message: "You have reached the 1 GB guest limit. Sign in for free to remove this limit. Your browser and device may still limit large restores."
+        message: "You have reached the 100-file guest limit. Sign in for free to remove this limit. Your browser and device may still limit large restores."
       });
       return;
     }
@@ -2060,7 +1984,7 @@ export function useToolPipeline() {
     totalBytesRef.current = 0
     logsBuffer.current = []
     setLogs([])
-    setCurrentFile("Scanning input source...")
+    setRestoreStatus("Scanning input source...")
 
     sessionBytesRef.current = 0
     sessionFilesRef.current = 0
@@ -2092,7 +2016,7 @@ export function useToolPipeline() {
       })
 
       setDoc(historyRef, {
-        archiveName: sourceName,
+        archiveName: 'Google Takeout export',
         timestamp: Date.now(),
         filesProcessed: 0,
         matched: 0,
@@ -2101,7 +2025,7 @@ export function useToolPipeline() {
         bytesProcessed: 0,
         duration: 0,
         status: 'processing'
-      }).catch(err => console.error("Failed to initialize recoveryHistory session:", err))
+      }).catch(() => console.error("Failed to initialize recoveryHistory session"))
     }
 
     flushInterval.current = window.setInterval(() => {
@@ -2144,7 +2068,7 @@ export function useToolPipeline() {
       if (totalFiles === 0) {
         setIsProcessing(false)
         isProcessingRef.current = false
-        setCurrentFile("Finished: No files found")
+        setRestoreStatus("No supported media found")
         if (flushInterval.current) window.clearInterval(flushInterval.current)
         await sessionManagerRef.current.terminateSession('completed');
         releaseRestoreLock();
@@ -2156,7 +2080,8 @@ export function useToolPipeline() {
       // Use the byte sum collected during scan — no second getAll() needed
       totalBytesRef.current = scannedTotalBytes;
 
-      await updateActiveSession('processing', {
+      // Firestore can leave this write pending while offline.
+      void updateActiveSession('processing', {
         totalFiles: totalFiles,
         currentFile: 'Starting restoration pipeline...'
       });
@@ -2166,10 +2091,10 @@ export function useToolPipeline() {
 
     } catch (err: any) {
       if (cancellingRef.current || disposedRef.current) return;
-      console.error("Restoration start error:", err);
+      console.error("Could not start the restore. See the local report for details.");
       const message = `Could not start the restore: ${err instanceof Error ? err.message : String(err)}`
       flushLogs([{ level: 'error', msg: message }])
-      setCurrentFile("Restore could not start")
+      setRestoreStatus("Restore could not start")
       useToastStore.getState().addToast(message, "error", 10000)
       setIsProcessing(false)
       isProcessingRef.current = false
@@ -2183,8 +2108,8 @@ export function useToolPipeline() {
         try {
           const active = await sessionManagerRef.current.getActiveSession();
           if (active) setPendingSession(active);
-        } catch (lookupError) {
-          console.error("Could not check saved restores after startup failed:", lookupError);
+        } catch {
+          console.error("Could not check saved restores after startup failed");
         }
       }
       if (!cancellingRef.current) releaseRestoreLock()
@@ -2213,8 +2138,8 @@ export function useToolPipeline() {
     if (currentZipWriterRef.current) {
       try {
         await currentZipWriterRef.current.close()
-      } catch (error) {
-        console.error('Could not close the cancelled ZIP part:', error)
+      } catch {
+        console.error('Could not close the cancelled ZIP part.')
       }
       currentZipWriterRef.current = null
       currentZipBlobWriterRef.current = null
@@ -2227,7 +2152,7 @@ export function useToolPipeline() {
     useDeepExifRef.current = false
     setZipMode(false)
     zipModeRef.current = false
-    setCurrentFile("Cancelled")
+    setRestoreStatus(reason === "account-change" ? "Restore stopped after account change" : "Restore cancelled")
     setLogs(prev => [...prev, { level: 'error', msg: reason === 'account-change' ? 'Processing stopped because the signed-in account changed. Check your output and keep your originals.' : 'Processing cancelled by user.' }])
     if (wasZipOutput) {
       const pending = pendingZipUsageRef.current.take()
@@ -2246,43 +2171,19 @@ export function useToolPipeline() {
       await commitSessionUsage()
     }
     if (reason === 'account-change') return
-    await updateActiveSession('cancelled', {
+    void updateActiveSession('cancelled', {
       currentFile: 'Cancelled',
       scanned: statsBuffer.current.scanned,
       matched: statsBuffer.current.matched,
       bytesProcessed: finalBytes
     })
 
-    if (user && statsBuffer.current.scanned > 0) {
-      const duration = Date.now() - startTimeRef.current
-      if (historySessionIdRef.current) {
-        const historyRef = doc(db, 'recoveryHistory', user.uid, 'sessions', historySessionIdRef.current)
-        await setDoc(historyRef, {
-          filesProcessed: statsBuffer.current.scanned,
-          matched: statsBuffer.current.matched,
-          recovered: statsBuffer.current.matched,
-          failed: statsBuffer.current.errors,
-          bytesProcessed: totalSessionBytesRef.current,
-          duration,
-          status: 'cancelled'
-        }, { merge: true }).catch((err) => console.error("Failed to update final recoveryHistory:", err))
-      } else {
-        await addDoc(collection(db, 'recoveryHistory', user.uid, 'sessions'), {
-          archiveName: takeoutFolder?.name || 'Google Takeout Archive',
-          timestamp: Date.now(),
-          filesProcessed: statsBuffer.current.scanned,
-          matched: statsBuffer.current.matched,
-          recovered: statsBuffer.current.matched,
-          failed: statsBuffer.current.errors,
-          bytesProcessed: totalSessionBytesRef.current,
-          duration,
-          status: 'cancelled'
-        }).catch((err) => console.error("Failed to write fallback recoveryHistory:", err))
-      }
+    if (user) {
+      void saveFinalHistory(user.uid, 'cancelled').catch(() => console.warn('Failed to sync the restore history'))
     }
     } catch (error) {
       const message = `Could not finish cancellation: ${error instanceof Error ? error.message : String(error)}`
-      console.error(message, error)
+      console.error("Could not finish cancellation. See the local report for details.")
       setLogs(prev => [...prev, { level: 'error', msg: message }])
       useToastStore.getState().addToast(message, "error", 10000)
     } finally {
@@ -2330,7 +2231,7 @@ export function useToolPipeline() {
     setIsPaused(false)
     isPausedRef.current = false
     setProgress(0)
-    setCurrentFile('')
+    setRestoreStatus('')
     setStats({ scanned: 0, matched: 0, unmatched: 0, exifFailed: 0, errors: 0, total: 0 })
     setLogs([])
     setZipMode(false)
@@ -2339,90 +2240,23 @@ export function useToolPipeline() {
   }
 
   const getEstimatedRestoreTime = () => {
-    const totalFiles = stats.total || 0;
-    if (totalFiles <= 0) {
-      return "⏱️ Est. restoration time: Scan (a few seconds)";
-    }
+    if (isPaused) return "Paused";
+    if (!stats.total) return "Scanning files…";
 
-    if (isPaused) {
-      return "⏱️ Est. restoration time: Paused";
-    }
+    const remainingFiles = stats.total - stats.scanned;
+    if (remainingFiles <= 0) return "Finishing…";
+    if (stats.scanned < 5 || elapsedSeconds < 2) return "Estimating…";
 
-    const scannedFiles = stats.scanned || 0;
-    const remainingFiles = Math.max(0, totalFiles - scannedFiles);
+    const processedBytes = totalSessionBytesRef.current;
+    const remainingBytes = Math.max(0, totalBytesRef.current - processedBytes);
+    const secondsByFiles = (remainingFiles / stats.scanned) * elapsedSeconds;
+    const secondsByBytes = processedBytes > 0 ? (remainingBytes / processedBytes) * elapsedSeconds : 0;
+    const seconds = Math.ceil(Math.max(secondsByFiles, secondsByBytes));
 
-    if (remainingFiles <= 0) {
-      return "⏱️ Est. restoration time: Complete";
-    }
-
-    // Baseline speeds
-    let filesPerSec = 50;
-    let bytesPerSec = 100 * 1024 * 1024; // 100 MB/s
-
-    // Calculate real-time speed if we have processed a few files
-    if (scannedFiles > 5 && startTimeRef.current > 0) {
-      const elapsed = (Date.now() - startTimeRef.current) / 1000;
-      if (elapsed > 1) {
-        const calculatedFilesPerSec = scannedFiles / elapsed;
-        const calculatedBytesPerSec = totalSessionBytesRef.current / elapsed;
-
-        if (calculatedFilesPerSec > 2) {
-          filesPerSec = calculatedFilesPerSec;
-        }
-        if (calculatedBytesPerSec > 1024 * 1024) { // at least 1 MB/s
-          bytesPerSec = calculatedBytesPerSec;
-        }
-      }
-    }
-
-    // Determine remaining bytes (ZIP has exact size, directory is estimated dynamically)
-    let remainingBytes = 0;
-    const totalBytes = totalBytesRef.current || 0;
-    if (totalBytes > 0) {
-      remainingBytes = Math.max(0, totalBytes - totalSessionBytesRef.current);
-    } else if (scannedFiles > 0) {
-      const avgBytesPerFile = totalSessionBytesRef.current / scannedFiles;
-      remainingBytes = avgBytesPerFile * remainingFiles;
-    } else {
-      // 2MB per file average fallback
-      remainingBytes = remainingFiles * 2 * 1024 * 1024;
-    }
-
-    // Hybrid estimation formula: max of remaining files time and remaining bytes time
-    const timeFiles = remainingFiles / filesPerSec;
-    const timeBytes = remainingBytes / bytesPerSec;
-    const seconds = Math.ceil(Math.max(timeFiles, timeBytes));
-
-    // Rounding & approximations
-    let timeString = "";
-    if (seconds >= 300) { // 5 minutes or more: round to nearest minute
-      const mins = Math.round(seconds / 60);
-      timeString = `≈ ${mins} minutes`;
-    } else if (seconds >= 60) { // between 1 and 5 minutes: round to nearest 30 seconds
-      const halfMins = Math.round(seconds / 30);
-      if (halfMins % 2 === 0) {
-        const mins = halfMins / 2;
-        timeString = `≈ ${mins} minute${mins !== 1 ? 's' : ''}`;
-      } else {
-        timeString = `≈ ${Math.floor(halfMins / 2)}.5 minutes`;
-      }
-    } else if (seconds >= 15) { // between 15 seconds and 1 minute: round to nearest 5 seconds
-      const roundedSecs = Math.round(seconds / 5) * 5;
-      timeString = `≈ ${roundedSecs} seconds`;
-    } else { // under 15 seconds
-      timeString = "Less than 15 seconds";
-    }
-
-    let elapsedStr = "";
-    if (startTimeRef.current > 0) {
-      const elapsedSec = Math.max(0, Math.floor((Date.now() - startTimeRef.current) / 1000));
-      const mm = Math.floor(elapsedSec / 60).toString().padStart(2, '0');
-      const ss = (elapsedSec % 60).toString().padStart(2, '0');
-      elapsedStr = `${mm}:${ss} elapsed • `;
-    }
-
-    const speedText = bytesPerSec > 0 ? ` @ ${formatByteSize(bytesPerSec)}/s` : '';
-    return `⏱️ ${elapsedStr}${timeString}${scannedFiles > 0 ? ' remaining' : ''}${speedText}`;
+    if (seconds < 15) return "Less than 15 seconds remaining";
+    if (seconds < 60) return `About ${Math.round(seconds / 5) * 5} seconds remaining`;
+    const minutes = Math.round(seconds / 60);
+    return `About ${minutes} minute${minutes === 1 ? "" : "s"} remaining`;
   };
 
   const resetUserQuota = async () => {
@@ -2470,7 +2304,7 @@ export function useToolPipeline() {
       
       useToastStore.getState().addToast("Reset completed successfully.", "success");
     } catch (err: any) {
-      console.error("Failed to reset:", err);
+      console.error("Failed to reset");
       useToastStore.getState().addToast("Failed to reset: " + err.message, "error");
     }
   };
@@ -2494,7 +2328,7 @@ export function useToolPipeline() {
     setOutputFolder,
     isProcessing,
     progress,
-    currentFile,
+    restoreStatus,
     stats,
     logs,
     quotaAlert,
@@ -2530,9 +2364,6 @@ export function useToolPipeline() {
     speedMBs,
     downloadAuditLog,
     downloadIssuesLog,
-    // Active tool tab & feature unlocks
-    activeToolTab,
-    setActiveToolTab,
     // Refs
     logContainerRef,
     // Handlers

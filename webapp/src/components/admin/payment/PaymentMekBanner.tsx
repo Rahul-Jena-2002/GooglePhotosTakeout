@@ -1,14 +1,14 @@
 import { Lock, Check } from "lucide-react"
 
 export function PaymentMekBanner({
-  mek,
+  unlocked,
   mekInput,
   onMekInputChange,
   onMekInputKeyDown,
   onSubmit,
   onClear,
 }: Readonly<{
-  mek: string
+  unlocked: boolean
   mekInput: string
   onMekInputChange: (val: string) => void
   onMekInputKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void
@@ -17,7 +17,7 @@ export function PaymentMekBanner({
 }>) {
   return (
     <div className="p-5 rounded-2xl border transition-all t-callout-amber">
-      {!mek ? (
+      {!unlocked ? (
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 justify-between">
           <div className="flex gap-3">
             <Lock className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
@@ -26,7 +26,7 @@ export function PaymentMekBanner({
                 Credentials Locked (No Session Key)
               </h4>
               <p className="text-xs mt-0.5 t-amber-sub">
-                Enter your 32-byte hex MEK to decrypt and edit sensitive keys. Secrets will not be readable otherwise.
+                Enter your 32-byte hex master key to decrypt and edit sensitive keys. Leaving or reloading this page locks the key.
               </p>
             </div>
           </div>
@@ -34,6 +34,7 @@ export function PaymentMekBanner({
           <div className="flex gap-2">
             <input
               type="password"
+              autoComplete="off"
               placeholder="Enter 32-byte hex key..."
               className="px-3.5 py-1.5 rounded-lg border text-xs font-mono w-full sm:w-64 focus:outline-none t-input-pure"
               value={mekInput}

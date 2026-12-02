@@ -66,7 +66,7 @@ public class Mp4AtomRestorer {
                 offset += boxSize;
             }
         } catch (Exception e) {
-            System.err.println("Mp4AtomRestorer warning for " + mp4File.getName() + ": " + e.getMessage());
+            System.err.println("Failed to restore MP4 timestamps: " + e.getClass().getSimpleName());
         }
         return false;
     }

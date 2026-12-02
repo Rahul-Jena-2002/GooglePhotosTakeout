@@ -1,4 +1,5 @@
 import { REGIONS_CONFIG, PLANS_CONFIG } from './constants';
+import { readDodoCataloguePrice } from '../../../functions/lib/dodoCataloguePrice.mjs';
 import type { DodoRawProduct } from './types';
 
 export interface CatalogMappingResult {
@@ -17,7 +18,7 @@ export function mapDodoProductsToTiers(products: DodoRawProduct[]): CatalogMappi
   const mappedProductsFull: Record<string, Record<string, string>> = {};
   const mappedPrices: Record<string, Record<string, any>> = {};
   const unassignedProducts: any[] = [];
-  const globalPlanProducts: Record<string, { id: string; price: number; currency: string }> = {};
+  const globalPlanProducts: Record<string, { id: string; price: number | null; currency: string | null }> = {};
 
   for (const r of Object.keys(REGIONS_CONFIG)) {
     mappedProducts[r] = {};
@@ -42,15 +43,7 @@ export function mapDodoProductsToTiers(products: DodoRawProduct[]): CatalogMappi
     }
 
     // 2. Determine price and currency
-    let amount = 0;
-    let currency = 'USD';
-    if (item.price && typeof item.price === 'object') {
-      amount = Number(item.price.price || item.price.amount || 0) / 100;
-      currency = String(item.price.currency || 'USD').toUpperCase();
-    } else if (typeof item.price === 'number') {
-      amount = item.price / 100;
-      currency = String(item.currency || 'USD').toUpperCase();
-    }
+    const { amount, currency } = readDodoCataloguePrice(item) ?? { amount: null, currency: null };
 
     // 3. Determine region
     let matchedRegion = '';

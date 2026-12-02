@@ -1,10 +1,12 @@
 package com.takeoutfix.ui.fx;
 
+import com.takeoutfix.shared.history.OperationHistoryService;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
 import javafx.collections.transformation.SortedList;
+import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
@@ -13,11 +15,15 @@ import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
+import org.json.JSONObject;
 
 import java.awt.Desktop;
 import java.io.File;
-import java.io.PrintWriter;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
@@ -44,6 +50,7 @@ public class HistoryView extends VBox {
         private final String sizeText;
         private final long bytes;
         private final File file;
+        private Path restoreReport;
         private final Map<String, String> metrics = new LinkedHashMap<>();
         private String rawContent = "";
 
@@ -91,8 +98,10 @@ public class HistoryView extends VBox {
 
     // Filter controls
     private final TextField searchField = new TextField();
+    private final FlowPane filterBar = new FlowPane(6, 6);
     private String activeCategory = "ALL";
     private final Label recordsBadge = new Label("0 records");
+    private final Label emptyListMessage = new Label();
 
     // Master-Detail Data
     private final ObservableList<ActivityRecord> masterList = FXCollections.observableArrayList();
@@ -101,7 +110,7 @@ public class HistoryView extends VBox {
 
     // Detail Panel Components
     private final Label detailTitle = new Label("Select an operation record");
-    private final Label detailBadge = new Label("—");
+    private final Label detailBadge = new Label();
     private final Label detailMeta = new Label("Select an activity on the left to inspect structured metrics and logs.");
     private final VBox structuredSummaryPane = new VBox(12);
     private final TextArea rawLogArea = new TextArea();
@@ -156,11 +165,12 @@ public class HistoryView extends VBox {
 
         Label title = new Label("Activity History");
         title.getStyleClass().addAll("page-title", "header-title");
-        title.setStyle("-fx-font-size: 20px; -fx-font-weight: 700;");
+        title.setStyle("-fx-font-size: 24px; -fx-font-weight: 700;");
 
         titleRow.getChildren().add(title);
 
-        Label subtitle = new Label("Review and manage your recent operations.");
+        Label subtitle = new Label("Past runs and logs saved on this computer.");
+        subtitle.setWrapText(true);
         subtitle.getStyleClass().addAll("page-description", "header-subtitle");
         titleBox.getChildren().addAll(titleRow, subtitle);
 
@@ -172,7 +182,7 @@ public class HistoryView extends VBox {
         btnRefresh.setGraphic(UiIcons.createSvgIcon(UiIcons.RELOAD, 13, "currentColor"));
         btnRefresh.setOnAction(e -> loadActivityHistory());
 
-        Button btnOpenFolder = new Button("Open Log Directory");
+        Button btnOpenFolder = new Button("Open logs folder");
         btnOpenFolder.getStyleClass().add("btn-secondary");
         btnOpenFolder.setGraphic(UiIcons.createSvgIcon(UiIcons.OUTPUT_FOLDER, 13, "currentColor"));
         btnOpenFolder.setOnAction(e -> openLogsDirectory());
@@ -185,10 +195,10 @@ public class HistoryView extends VBox {
         HBox deck = new HBox(12);
         deck.setAlignment(Pos.CENTER_LEFT);
 
-        VBox card1 = createNeutralKpiCard("TOTAL OPERATIONS", kpiTotal, "Recorded sessions", null);
-        VBox card2 = createNeutralKpiCard("DATA PROCESSED", kpiDataProcessed, "Cumulative data volume", "#8b5cf6");
-        VBox card3 = createNeutralKpiCard("SUCCESSFUL", kpiSuccess, "Completed without errors", "#10B981");
-        VBox card4 = createNeutralKpiCard("NEEDS REVIEW", kpiReview, "Warnings or skipped items", "#F59E0B");
+        VBox card1 = createNeutralKpiCard("Operations", kpiTotal);
+        VBox card2 = createNeutralKpiCard("Data processed", kpiDataProcessed);
+        VBox card3 = createNeutralKpiCard("Completed", kpiSuccess);
+        VBox card4 = createNeutralKpiCard("Needs review", kpiReview);
 
         HBox.setHgrow(card1, Priority.ALWAYS);
         HBox.setHgrow(card2, Priority.ALWAYS);
@@ -199,42 +209,21 @@ public class HistoryView extends VBox {
         return deck;
     }
 
-    private VBox createNeutralKpiCard(String labelText, Label valLabel, String subText, String semanticColor) {
-        VBox card = new VBox(2);
-        card.getStyleClass().add("glass-card");
-        card.setPadding(new Insets(10, 14, 10, 14));
-        card.setMinHeight(88);
-        card.setPrefHeight(88);
-        card.setMaxHeight(88);
+    private VBox createNeutralKpiCard(String labelText, Label valLabel) {
+        VBox card = new VBox(4);
+        card.getStyleClass().add("inner-container");
+        card.setPadding(new Insets(12, 16, 12, 16));
+        card.setPrefWidth(180);
+        card.setMinWidth(0);
 
         Label lbl = new Label(labelText);
-        lbl.setStyle("-fx-font-size: 11px; -fx-font-weight: 600; -fx-letter-spacing: 0.5px;");
+        lbl.setWrapText(true);
         lbl.getStyleClass().add("text-secondary");
 
         valLabel.setStyle("-fx-font-size: 24px; -fx-font-weight: 700;");
         valLabel.getStyleClass().add("text-primary");
 
-        if (semanticColor != null && !semanticColor.isBlank()) {
-            valLabel.textProperty().addListener((obs, oldVal, newVal) -> {
-                try {
-                    String digits = newVal.replaceAll("[^0-9]", "");
-                    int v = digits.isEmpty() ? 0 : Integer.parseInt(digits);
-                    if (v > 0) {
-                        valLabel.setStyle(String.format("-fx-font-size: 24px; -fx-font-weight: 700; -fx-text-fill: %s;", semanticColor));
-                    } else {
-                        valLabel.setStyle("-fx-font-size: 24px; -fx-font-weight: 700;");
-                    }
-                } catch (Exception ignored) {
-                    valLabel.setStyle("-fx-font-size: 24px; -fx-font-weight: 700;");
-                }
-            });
-        }
-
-        Label sub = new Label(subText);
-        sub.setStyle("-fx-font-size: 12px; -fx-font-weight: 500;");
-        sub.getStyleClass().add("text-secondary");
-
-        card.getChildren().addAll(lbl, valLabel, sub);
+        card.getChildren().addAll(lbl, valLabel);
         return card;
     }
 
@@ -256,23 +245,16 @@ public class HistoryView extends VBox {
         recordsBadge.getStyleClass().add("badge-counter");
 
         searchField.setPromptText("Search operations...");
+        searchField.setAccessibleText("Search operations");
         searchField.setStyle("-fx-font-size: 12px;");
         searchField.setMaxWidth(Double.MAX_VALUE);
         searchField.textProperty().addListener((obs, oldVal, newVal) -> applyFilter());
 
         topRow.getChildren().addAll(title, recordsBadge);
 
-        // Filter Pills: All, Restore, Duplicate Finder, Metadata Sync, Vault
-        FlowPane filterBar = new FlowPane(6, 6);
         filterBar.setAlignment(Pos.CENTER_LEFT);
-        ToggleGroup filterGroup = new ToggleGroup();
-        filterBar.getChildren().addAll(
-                createCategoryPill("All", "ALL", filterGroup, true),
-                createCategoryPill("Restore", "RESTORE", filterGroup, false),
-                createCategoryPill("Duplicates", "DEDUP", filterGroup, false),
-                createCategoryPill("Metadata Sync", "METASYNC", filterGroup, false),
-                createCategoryPill("Vault", "VAULT", filterGroup, false)
-        );
+        filterBar.getStyleClass().add("operation-filters");
+        filterBar.managedProperty().bind(filterBar.visibleProperty());
 
         // Record List
         recordListView.setStyle("-fx-border-radius: 6; -fx-background-radius: 6;");
@@ -281,37 +263,51 @@ public class HistoryView extends VBox {
         VBox emptyListPlaceholder = new VBox(6);
         emptyListPlaceholder.setAlignment(Pos.CENTER);
         emptyListPlaceholder.setPadding(new Insets(20));
-        Label placeholderTitle = new Label("No operations recorded");
-        placeholderTitle.setStyle("-fx-font-size: 13px; -fx-font-weight: 600;");
-        Label placeholderSub = new Label("Completed tasks will be recorded here.");
-        placeholderSub.setStyle("-fx-font-size: 11px; -fx-text-fill: #6B7280;");
-        emptyListPlaceholder.getChildren().addAll(placeholderTitle, placeholderSub);
+        emptyListMessage.setWrapText(true);
+        emptyListMessage.getStyleClass().add("text-secondary");
+        emptyListPlaceholder.getChildren().add(emptyListMessage);
         recordListView.setPlaceholder(emptyListPlaceholder);
 
         recordListView.setCellFactory(lv -> new ListCell<>() {
             private final VBox card = new VBox(4);
             private final HBox headerRow = new HBox(8);
             private final Label titleLbl = new Label();
-            private final Region spacer = new Region();
             private final Label statusBadge = new Label();
             private final Label summaryLbl = new Label();
             private final Label metaLbl = new Label();
 
             {
+                // Let the list viewport determine the width, then wrap the row within it.
+                setPrefWidth(0);
+                setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+                card.setMinWidth(0);
                 card.setPadding(new Insets(8, 10, 8, 10));
                 headerRow.setAlignment(Pos.CENTER_LEFT);
-                HBox.setHgrow(spacer, Priority.ALWAYS);
+                HBox.setHgrow(titleLbl, Priority.ALWAYS);
 
+                titleLbl.setMinWidth(0);
+                titleLbl.setMaxWidth(Double.MAX_VALUE);
                 titleLbl.setStyle("-fx-font-size: 13px; -fx-font-weight: 700;");
                 titleLbl.getStyleClass().add("text-primary");
+                statusBadge.setMinWidth(Region.USE_PREF_SIZE);
                 statusBadge.setStyle("-fx-font-size: 10px; -fx-font-weight: 700; -fx-padding: 2 6 2 6; -fx-background-radius: 4;");
-                headerRow.getChildren().addAll(titleLbl, spacer, statusBadge);
+                headerRow.getChildren().addAll(titleLbl, statusBadge);
 
+                summaryLbl.setWrapText(true);
                 summaryLbl.setStyle("-fx-font-size: 12px;");
                 summaryLbl.getStyleClass().add("text-secondary");
+                metaLbl.setWrapText(true);
                 metaLbl.setStyle("-fx-font-size: 11px;");
 
                 card.getChildren().addAll(headerRow, summaryLbl, metaLbl);
+            }
+
+            @Override
+            protected double computePrefHeight(double width) {
+                if (isEmpty()) return super.computePrefHeight(width);
+                // The base theme's cell size does not account for wrapped labels.
+                double contentWidth = width < 0 ? -1 : Math.max(0, width - snappedLeftInset() - snappedRightInset());
+                return card.prefHeight(contentWidth) + snappedTopInset() + snappedBottomInset();
             }
 
             @Override
@@ -320,16 +316,19 @@ public class HistoryView extends VBox {
                 if (empty || item == null) {
                     setText(null);
                     setGraphic(null);
+                    setAccessibleText(null);
                 } else {
                     titleLbl.setText(item.getTitle());
                     statusBadge.setText(item.getStatus());
-                    statusBadge.setStyle(String.format("-fx-font-size: 10px; -fx-font-weight: 700; -fx-padding: 2 6 2 6; -fx-background-radius: 4; -fx-text-fill: %s; -fx-background-color: %s18;", item.getStatusColor(), item.getStatusColor()));
+                    statusBadge.setStyle("-fx-font-size: 10px; -fx-font-weight: 700; -fx-padding: 2 6 2 6; -fx-background-radius: 4; "
+                            + "-fx-background-color: -color-bg-default; -fx-text-fill: " + item.getStatusColor() + ";");
 
                     summaryLbl.setText(item.getSummary());
                     metaLbl.setText(item.getTimestamp() + " · " + item.getSizeText() + " · " + item.getDuration());
 
                     setGraphic(card);
                     setText(null);
+                    setAccessibleText(String.join(", ", item.getTitle(), item.getStatus(), item.getSummary(), metaLbl.getText()));
                 }
             }
         });
@@ -349,11 +348,32 @@ public class HistoryView extends VBox {
         return col;
     }
 
-    private ToggleButton createCategoryPill(String text, String category, ToggleGroup group, boolean selected) {
+    private void refreshCategoryFilters() {
+        var categories = new LinkedHashMap<String, String>();
+        categories.put("RESTORE", "Restore");
+        categories.put("DEDUP", "Duplicates");
+        categories.put("METASYNC", "Metadata Sync");
+        categories.put("VAULT", "Vault");
+        var recordedCategories = new HashSet<String>();
+        masterList.forEach(record -> recordedCategories.add(record.getCategory()));
+        categories.keySet().retainAll(recordedCategories);
+
+        filterBar.getChildren().clear();
+        boolean hasFilters = categories.size() > 1;
+        filterBar.setVisible(hasFilters);
+        if (!hasFilters || !categories.containsKey(activeCategory)) activeCategory = "ALL";
+        if (!hasFilters) return;
+
+        var group = new ToggleGroup();
+        filterBar.getChildren().add(createCategoryPill("All", "ALL", group));
+        categories.forEach((category, label) -> filterBar.getChildren().add(createCategoryPill(label, category, group)));
+    }
+
+    private ToggleButton createCategoryPill(String text, String category, ToggleGroup group) {
         ToggleButton btn = new ToggleButton(text);
         btn.setMinWidth(Region.USE_PREF_SIZE);
         btn.setToggleGroup(group);
-        btn.setSelected(selected);
+        btn.setSelected(category.equals(activeCategory));
         btn.setStyle("-fx-font-size: 11px; -fx-padding: 3 8 3 8; -fx-background-radius: 12;");
         btn.setOnAction(e -> {
             if (btn.isSelected()) {
@@ -379,7 +399,9 @@ public class HistoryView extends VBox {
             return activeCategory.equalsIgnoreCase(rec.getCategory());
         });
 
-        recordsBadge.setText(filteredList.size() + " records");
+        int count = filteredList.size();
+        recordsBadge.setText(count + (count == 1 ? " record" : " records"));
+        emptyListMessage.setText(masterList.isEmpty() ? "Restoration activity will appear here." : "No operations match your search or filter.");
     }
 
     private VBox buildDetailColumn() {
@@ -396,7 +418,8 @@ public class HistoryView extends VBox {
         titleSub.setAlignment(Pos.CENTER_LEFT);
         detailTitle.setStyle("-fx-font-size: 16px; -fx-font-weight: 700;");
         detailTitle.getStyleClass().add("card-title");
-        detailBadge.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-padding: 2 8 2 8; -fx-background-radius: 4; -fx-text-fill: #10B981; -fx-background-color: rgba(16, 185, 129, 0.12);");
+        detailBadge.visibleProperty().bind(detailBadge.textProperty().isNotEmpty());
+        detailBadge.managedProperty().bind(detailBadge.visibleProperty());
         titleSub.getChildren().addAll(detailTitle, detailBadge);
 
         detailMeta.setStyle("-fx-font-size: 12px;");
@@ -471,7 +494,8 @@ public class HistoryView extends VBox {
 
         detailTitle.setText(rec.getTitle());
         detailBadge.setText(rec.getStatus());
-        detailBadge.setStyle(String.format("-fx-font-size: 11px; -fx-font-weight: 700; -fx-padding: 2 8 2 8; -fx-background-radius: 4; -fx-text-fill: %s; -fx-background-color: %s18;", rec.getStatusColor(), rec.getStatusColor()));
+        detailBadge.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-padding: 2 8 2 8; -fx-background-radius: 4; "
+                + "-fx-background-color: -color-bg-default; -fx-text-fill: " + rec.getStatusColor() + ";");
         detailMeta.setText(String.format("Executed: %s · Size: %s · Duration: %s", rec.getTimestamp(), rec.getSizeText(), rec.getDuration()));
 
         // Populate Raw Log
@@ -497,15 +521,9 @@ public class HistoryView extends VBox {
         Label sumDesc = new Label(rec.getSummary());
         sumDesc.setStyle("-fx-font-size: 13px;");
         sumDesc.getStyleClass().add("text-primary");
+        sumDesc.setWrapText(true);
 
-        HBox tagRow = new HBox(8);
-        tagRow.getChildren().addAll(
-                createTag("Category: " + rec.getCategory(), "#8089B3"),
-                createTag("Local Operation", "#10B981"),
-                createTag("100% On-Device", "#8089B3")
-        );
-
-        sumCard.getChildren().addAll(sumTitle, sumDesc, tagRow);
+        sumCard.getChildren().addAll(sumTitle, sumDesc);
 
         // Metrics Deck (clean spacing with 1px divider)
         GridPane grid = new GridPane();
@@ -545,15 +563,91 @@ public class HistoryView extends VBox {
         Label filePath = new Label(rec.getFile().getAbsolutePath());
         filePath.setStyle("-fx-font-size: 12px;");
         filePath.getStyleClass().add("text-primary");
+        filePath.setWrapText(true);
         fileCard.getChildren().addAll(fileTitle, filePath);
 
+        if (rec.restoreReport != null) {
+            var viewReport = new Button("View restore report");
+            viewReport.getStyleClass().add("btn-secondary");
+            viewReport.setOnAction(event -> showRestoreReport(rec.restoreReport));
+            sumCard.getChildren().add(viewReport);
+        }
         structuredSummaryPane.getChildren().addAll(sumCard, new Separator(), grid, new Separator(), fileCard);
     }
 
-    private Label createTag(String text, String color) {
-        Label l = new Label(text);
-        l.setStyle(String.format("-fx-font-size: 11px; -fx-font-weight: 600; -fx-text-fill: %s; -fx-background-color: %s18; -fx-padding: 2 8 2 8; -fx-background-radius: 6;", color, color));
-        return l;
+    private void showRestoreReport(Path report) {
+        var dialog = new Dialog<Void>();
+        dialog.initOwner(getScene().getWindow());
+        dialog.setTitle("Restore report");
+        dialog.setResizable(true);
+        dialog.getDialogPane().setPrefSize(760, 480);
+        dialog.getDialogPane().getStylesheets().setAll(getScene().getStylesheets());
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+
+        var search = new TextField();
+        search.setPromptText("Search by filename or message");
+        search.setAccessibleText(search.getPromptText());
+        HBox.setHgrow(search, Priority.ALWAYS);
+        var severity = new ComboBox<>(FXCollections.observableArrayList("All entries", "Successes", "Warnings", "Errors"));
+        severity.setAccessibleText("Report severity");
+        severity.getSelectionModel().selectFirst();
+        var reportLines = FXCollections.<String>observableArrayList();
+        var entries = new FilteredList<>(reportLines);
+        var results = new ListView<>(entries);
+        results.setId("restore-report-entries");
+        results.setAccessibleText("Restore report entries");
+        results.setPlaceholder(new Label("No matching entries"));
+        VBox.setVgrow(results, Priority.ALWAYS);
+        var status = new Label("Loading restore report…");
+        status.setWrapText(true);
+        var location = new Label(report.toString());
+        location.setWrapText(true);
+        location.setTooltip(new Tooltip(report.toString()));
+        var controls = new HBox(8, search, severity);
+        controls.setDisable(true);
+        dialog.getDialogPane().setContent(new VBox(12, location, controls, results, status));
+        Runnable filter = () -> {
+            String level = switch (severity.getSelectionModel().getSelectedIndex()) {
+                case 1 -> "[SUCCESS] ";
+                case 2 -> "[WARN] ";
+                case 3 -> "[ERROR] ";
+                default -> "";
+            };
+            String query = search.getText().strip().toLowerCase(Locale.ROOT);
+            entries.setPredicate(line -> {
+                int timestampEnd = line.indexOf("] [");
+                return (level.isEmpty() || (line.startsWith("[") && timestampEnd > 0
+                        && line.startsWith(level, timestampEnd + 2)))
+                        && line.toLowerCase(Locale.ROOT).contains(query);
+            });
+        };
+        search.textProperty().addListener((observable, oldValue, newValue) -> filter.run());
+        severity.valueProperty().addListener((observable, oldValue, newValue) -> filter.run());
+
+        // shortcut: preview the first 4 MiB, use indexed log search if larger reports need in-app filtering.
+        int previewLimit = 4 * 1024 * 1024;
+        var load = new Task<byte[]>() {
+            @Override
+            protected byte[] call() throws IOException {
+                if (!Files.isRegularFile(report, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Report unavailable");
+                try (var stream = Files.newInputStream(report, LinkOption.NOFOLLOW_LINKS)) {
+                    return stream.readNBytes(previewLimit + 1);
+                }
+            }
+        };
+        load.setOnSucceeded(event -> {
+            byte[] bytes = load.getValue();
+            boolean truncated = bytes.length > previewLimit;
+            String preview = new String(bytes, 0, Math.min(bytes.length, previewLimit), StandardCharsets.UTF_8);
+            if (truncated) preview = preview.substring(0, Math.max(0, preview.lastIndexOf('\n')));
+            reportLines.setAll(preview.lines().filter(line -> !line.isBlank()).toList());
+            controls.setDisable(false);
+            status.setText(truncated ? "Showing the first 4 MiB. The full report is saved at the path above." : "");
+        });
+        load.setOnFailed(event -> status.setText("The report is unavailable. Check whether the output was moved or deleted."));
+        dialog.setOnHidden(event -> load.cancel());
+        dialog.show();
+        Thread.ofVirtual().name("restore-report-reader").start(load);
     }
 
     private void loadActivityHistory() {
@@ -603,7 +697,7 @@ public class HistoryView extends VBox {
         for (ActivityRecord rec : masterList) {
             if ("Completed".equalsIgnoreCase(rec.getStatus())) {
                 successCount++;
-            } else {
+            } else if ("Needs Review".equalsIgnoreCase(rec.getStatus()) || "Failed".equalsIgnoreCase(rec.getStatus())) {
                 reviewCount++;
             }
             totalDataBytes += rec.getBytes();
@@ -614,9 +708,10 @@ public class HistoryView extends VBox {
         kpiSuccess.setText(String.valueOf(successCount));
         kpiReview.setText(String.valueOf(reviewCount));
 
+        refreshCategoryFilters();
         applyFilter();
 
-        if (!masterList.isEmpty()) {
+        if (!filteredList.isEmpty()) {
             recordListView.getSelectionModel().select(0);
         } else {
             clearDetailPanel();
@@ -626,8 +721,7 @@ public class HistoryView extends VBox {
     private void clearDetailPanel() {
         this.currentSelectedRecord = null;
         detailTitle.setText("No operation selected");
-        detailBadge.setText("—");
-        detailBadge.setStyle("-fx-font-size: 11px; -fx-font-weight: 700; -fx-padding: 2 8 2 8; -fx-background-radius: 4; -fx-background-color: rgba(152, 155, 168, 0.12);");
+        detailBadge.setText("");
         detailMeta.setText("Select an activity on the left or run a tool to inspect structured metrics and logs.");
         structuredSummaryPane.getChildren().clear();
         rawLogArea.clear();
@@ -659,31 +753,38 @@ public class HistoryView extends VBox {
         }
 
         String status = "Completed";
-        String statusColor = "#10B981";
+        String statusColor = "-color-success-fg";
         if ("FAILED".equalsIgnoreCase(op.status())) {
             status = "Failed";
-            statusColor = "#EF4444";
+            statusColor = "-color-danger-fg";
         } else if ("NEEDS_REVIEW".equalsIgnoreCase(op.status()) || "CANCELLED".equalsIgnoreCase(op.status())) {
             status = "Needs Review";
-            statusColor = "#F59E0B";
+            statusColor = "-color-warning-fg";
         }
 
-        String summary = (op.summary() != null && !op.summary().isBlank()) ? op.summary() : "Operation completed successfully.";
+        String summary = (op.summary() != null && !op.summary().isBlank()) ? op.summary() : "No summary was recorded.";
         String timestamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
                 .withZone(ZoneId.systemDefault())
                 .format(op.startedAt());
 
-        long durationSec = Math.max(0, java.time.Duration.between(op.startedAt(), op.completedAt()).toSeconds());
-        String durationText = durationSec > 0 ? (durationSec + "s") : "< 1s";
-        long bytes = op.bytesProcessed();
-        if (bytes <= 0 && op.itemsProcessed() > 0) {
-            bytes = op.itemsProcessed() * 3500000L;
-        }
-        String sizeText = formatDataSize(bytes);
+        String durationText = OperationHistoryService.formatDuration(op.startedAt(), op.completedAt());
+        long bytes = Math.max(0, op.bytesProcessed());
+        String sizeText = bytes == 0 && op.itemsProcessed() > 0 ? "Not recorded" : formatDataSize(bytes);
 
         ActivityRecord rec = new ActivityRecord(
                 op.id(), cat, type, status, statusColor, summary, timestamp, durationText, sizeText, bytes, auditFile
         );
+        if (op.restoreLogPath() != null && !op.restoreLogPath().isBlank()) {
+            try {
+                Path report = Path.of(op.restoreLogPath());
+                if (report.isAbsolute() && report.getFileName() != null
+                        && report.getFileName().toString().matches("restoration_log-[0-9a-fA-F-]{36}\\.log")) {
+                    rec.restoreReport = report;
+                }
+            } catch (InvalidPathException invalid) {
+                System.err.println("Invalid restore report path in activity history");
+            }
+        }
 
         rec.getMetrics().put("Items Processed", String.valueOf(op.itemsProcessed()));
         rec.getMetrics().put("Data Processed", sizeText);
@@ -691,8 +792,16 @@ public class HistoryView extends VBox {
         rec.getMetrics().put("Started At", timestamp);
         rec.getMetrics().put("Status", status);
 
-        rec.setRawContent(String.format("{\n  \"id\": \"%s\",\n  \"operation\": \"%s\",\n  \"status\": \"%s\",\n  \"startedAt\": \"%s\",\n  \"completedAt\": \"%s\",\n  \"itemsProcessed\": %d,\n  \"bytesProcessed\": %d,\n  \"summary\": \"%s\"\n}",
-                op.id(), type, op.status(), op.startedAt(), op.completedAt(), op.itemsProcessed(), op.bytesProcessed(), summary.replace("\"", "\\\"")));
+        rec.setRawContent(new JSONObject()
+                .put("id", op.id())
+                .put("operation", type)
+                .put("status", op.status())
+                .put("startedAt", op.startedAt().toString())
+                .put("completedAt", op.completedAt().toString())
+                .put("itemsProcessed", op.itemsProcessed())
+                .put("bytesProcessed", op.bytesProcessed())
+                .put("summary", summary)
+                .toString(2));
 
         return rec;
     }
@@ -709,10 +818,10 @@ public class HistoryView extends VBox {
         String name = f.getName().toLowerCase();
         String cat = "RESTORE";
         String title = "Google Photos Restore";
-        String status = "Completed";
-        String statusColor = "#10B981";
-        String summary = "Operation finished successfully";
-        String duration = "—";
+        String status = "Log only";
+        String statusColor = "-color-fg-muted";
+        String summary = "This log has no structured restoration result.";
+        String duration = "Unknown";
         String sizeText = String.format("%.1f KB", f.length() / 1024.0);
         String dateText = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
                 .withZone(ZoneId.systemDefault())
@@ -721,42 +830,32 @@ public class HistoryView extends VBox {
         if (name.contains("quarantine") || name.contains("dedup")) {
             cat = "DEDUP";
             title = "Duplicate Scan & Quarantine";
-            summary = "Photos scanned and duplicate copies quarantined";
         } else if (name.contains("metasync") || name.contains("sync")) {
             cat = "METASYNC";
             title = "Metadata Synchronization";
-            summary = "RAW and JPEG metadata tags synchronized";
         } else if (name.contains("vault") || name.contains("verify") || name.contains("audit")) {
             cat = "VAULT";
             title = "PhotoVault Verification";
-            summary = "Bit-for-bit SHA-256 backup audit completed";
         }
 
-        long fileBytes = f.length();
-        ActivityRecord rec = new ActivityRecord(
-                f.getName(), cat, title, status, statusColor, summary, dateText, duration, sizeText, fileBytes, f
-        );
-
-        // Read preliminary lines for structured insights
-        try {
-            List<String> lines = Files.readAllLines(f.toPath());
-            rec.getMetrics().put("Log Lines", String.valueOf(lines.size()));
-            rec.getMetrics().put("File Size", sizeText);
-
-            long errCount = lines.stream().filter(l -> l.toLowerCase().contains("error") || l.toLowerCase().contains("failed")).count();
-            if (errCount > 0) {
+        Map<String, String> metrics = new LinkedHashMap<>();
+        metrics.put("Log file size", sizeText);
+        try (var lines = Files.lines(f.toPath())) {
+            long warnings = lines.map(line -> line.toLowerCase(Locale.ROOT))
+                    .filter(line -> line.startsWith("error:") || line.startsWith("[error]") || line.startsWith("failed:"))
+                    .count();
+            if (warnings > 0) {
                 status = "Needs Review";
-                statusColor = "#F59E0B";
-                rec.getMetrics().put("Warnings/Errors", String.valueOf(errCount));
-            } else {
-                rec.getMetrics().put("Errors", "0");
+                statusColor = "-color-warning-fg";
+                metrics.put("Error lines", String.valueOf(warnings));
             }
-
-            rec.getMetrics().put("Last Modified", dateText);
-        } catch (Exception ignored) {
-            rec.getMetrics().put("Log Lines", "—");
+        } catch (java.io.IOException | java.io.UncheckedIOException ex) {
+            summary = "The log could not be read.";
         }
 
+        ActivityRecord rec = new ActivityRecord(f.getName(), cat, title, status, statusColor,
+                summary, dateText, duration, "Not recorded", f);
+        rec.getMetrics().putAll(metrics);
         return rec;
     }
 
@@ -783,25 +882,8 @@ public class HistoryView extends VBox {
         fc.setInitialFileName(currentSelectedRecord.getId() + "_Report.txt");
         File target = fc.showSaveDialog(null);
         if (target != null) {
-            try (PrintWriter pw = new PrintWriter(target)) {
-                pw.println("=================================================");
-                pw.println("  TakeoutFix Operation Report");
-                pw.println("=================================================");
-                pw.println("Title:       " + currentSelectedRecord.getTitle());
-                pw.println("Status:      " + currentSelectedRecord.getStatus());
-                pw.println("Timestamp:   " + currentSelectedRecord.getTimestamp());
-                pw.println("Summary:     " + currentSelectedRecord.getSummary());
-                pw.println("Source Log:  " + currentSelectedRecord.getFile().getAbsolutePath());
-                pw.println("-------------------------------------------------");
-                pw.println("METRICS:");
-                for (Map.Entry<String, String> m : currentSelectedRecord.getMetrics().entrySet()) {
-                    pw.printf("• %s: %s%n", m.getKey(), m.getValue());
-                }
-                pw.println("-------------------------------------------------");
-                pw.println("RAW LOG CONTENT:");
-                pw.println(currentSelectedRecord.getRawContent());
-                pw.println("=================================================");
-
+            try {
+                writeReport(target.toPath(), currentSelectedRecord);
                 Alert alert = new Alert(Alert.AlertType.INFORMATION, "Report exported successfully to:\n" + target.getAbsolutePath(), ButtonType.OK);
                 alert.show();
             } catch (Exception ex) {
@@ -809,6 +891,22 @@ public class HistoryView extends VBox {
                 alert.show();
             }
         }
+    }
+
+    private static void writeReport(Path target, ActivityRecord record) throws IOException {
+        var report = new StringBuilder("""
+                TakeoutFix Operation Report
+
+                """);
+        report.append("Title: ").append(record.getTitle()).append('\n');
+        report.append("Status: ").append(record.getStatus()).append('\n');
+        report.append("Timestamp: ").append(record.getTimestamp()).append('\n');
+        report.append("Summary: ").append(record.getSummary()).append('\n');
+        report.append("Source log: ").append(record.getFile().getAbsolutePath()).append('\n');
+        report.append("\nMetrics\n");
+        record.getMetrics().forEach((name, value) -> report.append(name).append(": ").append(value).append('\n'));
+        report.append("\nRaw log\n").append(record.getRawContent()).append('\n');
+        Files.writeString(target, report);
     }
 
     private void openLogsDirectory() {

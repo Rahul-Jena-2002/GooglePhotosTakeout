@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import type {
   MonetizationPlacement,
   MonetizationConfig,
@@ -9,17 +9,14 @@ import type {
 import { getMonetizationContent } from "../../../services/monetization/monetizationEngine";
 import Monetization from "../../monetization/Monetization";
 import {
-  Play,
   RefreshCw,
   Cpu,
   CheckCircle2,
   AlertCircle,
   Eye,
-  Sliders,
   Code2,
   Smartphone,
   Monitor,
-  Sparkles,
 } from "lucide-react";
 
 interface SimulatorTabProps {

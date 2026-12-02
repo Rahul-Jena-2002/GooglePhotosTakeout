@@ -1,6 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { db, getDb } from "../../firebase";
-import { useAuth } from "../../contexts/AuthContext";
+import { useState, useEffect } from "react";
+import { getDb } from "../../firebase";
 import { useToastStore } from "../../store/useToastStore";
 import {
   fetchAllMonetizationData,
@@ -23,7 +22,6 @@ import {
   DEFAULT_CONFIGS,
   DEFAULT_AD_PROVIDERS,
   DEFAULT_AFFILIATE_PROVIDERS,
-  DEFAULT_AD_UNITS,
 } from "../../services/monetization/defaultData";
 
 import MonetizationOverviewTab from "../../components/admin/monetization/MonetizationOverviewTab";
@@ -44,7 +42,6 @@ import {
 type ActiveTab = "overview" | "placements" | "ads" | "affiliates" | "simulator";
 
 export default function AdminMonetization() {
-  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
   const [simulatorTarget, setSimulatorTarget] = useState<string>("ARTICLE_MIDDLE");
 

@@ -115,7 +115,7 @@ public abstract class BackgroundTask implements Runnable {
             failureError = t;
             setState(TaskState.FAILED);
             setStatusMessage("Failed: " + t.getMessage());
-            t.printStackTrace();
+            System.err.println("[BackgroundTask] Task failed: " + t.getClass().getSimpleName());
         } finally {
             endTimeMs = System.currentTimeMillis();
             onFinished();
@@ -144,7 +144,6 @@ public abstract class BackgroundTask implements Runnable {
         synchronized (pauseLock) {
             while (pauseRequested.get() && !cancelRequested.get()) {
                 setState(TaskState.PAUSED);
-                setStatusMessage("Paused");
                 pauseLock.wait(100);
             }
         }

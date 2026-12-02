@@ -1,6 +1,38 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractCoordinates, extractTimestamp, findMatchingJsonName } from '../src/services/restoration/MetadataMatcher.ts';
+import { readFileSync } from 'node:fs';
+import { findMatchingJsonName } from '../src/services/restoration/MetadataMatcher.ts';
+import { extractCoordinates, extractTimestamp, parseMediaSidecar } from '../src/services/restoration/TakeoutSidecar.ts';
+import { findMatchingJsonNameForZip } from '../src/services/restoration/ZipMetadataMatcher.ts';
+
+test('browser folder and ZIP matching agree with the desktop numbered sidecar cases', () => {
+  const fixture = new URL('../../takeoutfix/src/test/resources/sidecar-matching-cases.json', import.meta.url);
+  for (const { media, sidecars, expected } of JSON.parse(readFileSync(fixture, 'utf8'))) {
+    const names = new Set(sidecars);
+    assert.equal(findMatchingJsonName(media, names), expected, media);
+    assert.equal(findMatchingJsonNameForZip(media, names), expected, media);
+  }
+});
+
+test('normalizes media sidecar fields for both restore paths', () => {
+  const raw = JSON.stringify({
+    photoTakenTime: { timestamp: '1700000000' },
+    geoData: { latitude: 0, longitude: 0 },
+    geoDataExif: { latitude: 45, longitude: -73 },
+    description: '  From the sample export.  ',
+    people: ['  Alex  ', { name: ' Morgan ' }, { name: 5 }, ' ', null],
+  });
+  assert.deepEqual(parseMediaSidecar(raw), {
+    epochSec: 1700000000,
+    lat: 45,
+    lng: -73,
+    description: 'From the sample export.',
+    people: ['Alex', 'Morgan'],
+  });
+  assert.equal(parseMediaSidecar('{'), null);
+  assert.equal(parseMediaSidecar('[]'), null);
+  assert.equal(parseMediaSidecar('{"description":"  "}').description, undefined);
+});
 
 test('accepts valid coordinates and ignores missing or invalid locations', () => {
   assert.deepEqual(extractCoordinates({ geoData: { latitude: '51.5', longitude: -0.1 } }), { lat: 51.5, lng: -0.1 });

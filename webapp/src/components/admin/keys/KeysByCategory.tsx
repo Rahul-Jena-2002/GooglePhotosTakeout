@@ -2,29 +2,18 @@ import { CATEGORIES, type KeyEntry } from "./types"
 import { KeyCard } from "./KeyCard"
 
 export function KeysByCategory({
-  loading,
   activeCategory,
   entries,
   saving,
   mekKey,
   onSave,
 }: Readonly<{
-  loading: boolean
   activeCategory: string
   entries: KeyEntry[]
   saving: string | null
   mekKey: CryptoKey | null
   onSave: (id: string, value: string) => Promise<boolean>
 }>) {
-  if (loading) {
-    return (
-      <div className="flex items-center gap-3 text-zinc-500 py-12 justify-center">
-        <div className="w-4 h-4 border-2 border-zinc-700 border-t-zinc-400 rounded-full animate-spin" />
-        Loading keys from Firestore...
-      </div>
-    )
-  }
-
   const activeCategories = activeCategory === "All" ? CATEGORIES : [activeCategory]
 
   return (

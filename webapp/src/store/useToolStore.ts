@@ -13,7 +13,7 @@ interface ToolState {
   outputFolder: FileSystemDirectoryHandle | null;
   isProcessing: boolean;
   progress: number;
-  currentFile: string;
+  restoreStatus: string;
   stats: { scanned: number; matched: number; unmatched: number; exifFailed: number; errors: number; total: number };
   logs: LogEntry[];
   quotaAlert: { open: boolean; message: string } | null;
@@ -22,7 +22,7 @@ interface ToolState {
   setOutputFolder: (folder: FileSystemDirectoryHandle | null) => void;
   setIsProcessing: (val: boolean) => void;
   setProgress: (val: number) => void;
-  setCurrentFile: (file: string) => void;
+  setRestoreStatus: (status: string) => void;
   setStats: (stats: { scanned: number; matched: number; unmatched: number; exifFailed: number; errors: number; total: number }) => void;
   addLog: (log: LogEntry) => void;
   setLogs: (logs: LogEntry[] | ((prev: LogEntry[]) => LogEntry[])) => void;
@@ -35,7 +35,7 @@ export const useToolStore = create<ToolState>((set) => ({
   outputFolder: null,
   isProcessing: false,
   progress: 0,
-  currentFile: "Waiting to start...",
+  restoreStatus: "",
   stats: { scanned: 0, matched: 0, unmatched: 0, exifFailed: 0, errors: 0, total: 0 },
   logs: [],
   quotaAlert: null,
@@ -44,7 +44,7 @@ export const useToolStore = create<ToolState>((set) => ({
   setOutputFolder: (folder) => set({ outputFolder: folder }),
   setIsProcessing: (val) => set({ isProcessing: val }),
   setProgress: (val) => set({ progress: val }),
-  setCurrentFile: (file) => set({ currentFile: file }),
+  setRestoreStatus: (restoreStatus) => set({ restoreStatus }),
   setStats: (stats) => set({ stats }),
   addLog: (log) => set((state) => ({ logs: [...state.logs, log] })),
   setLogs: (updater) => set((state) => ({
@@ -53,7 +53,7 @@ export const useToolStore = create<ToolState>((set) => ({
   setQuotaAlert: (alert) => set({ quotaAlert: alert }),
   resetRun: () => set({
     progress: 0,
-    currentFile: "Ready",
+    restoreStatus: "",
     stats: { scanned: 0, matched: 0, unmatched: 0, exifFailed: 0, errors: 0, total: 0 },
     logs: [],
     quotaAlert: null

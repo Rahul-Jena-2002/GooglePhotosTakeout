@@ -3,6 +3,7 @@ package com.takeoutfix.auth;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
@@ -15,6 +16,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -31,6 +34,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Component
 @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
 public class AuthCallbackServer {
+
+    static final String WEB_ORIGIN = "https://takeoutfix.pages.dev";
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private HttpServer server;
     private ExecutorService executor;
@@ -86,65 +92,77 @@ public class AuthCallbackServer {
     private class CallbackHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            String origin = exchange.getRequestHeaders().getFirst("Origin");
-            if (origin != null && !origin.equals("https://takeoutfix.pages.dev")) {
+            String path = exchange.getRequestURI().getRawPath();
+            boolean webCallback = "/callback".equals(path);
+            if (!webCallback && !"/auth/callback".equals(path)) {
+                exchange.sendResponseHeaders(404, -1);
+                return;
+            }
+
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+            var origins = exchange.getRequestHeaders().get("Origin");
+            boolean trustedOrigin = java.util.List.of(WEB_ORIGIN).equals(origins);
+            if ((webCallback || origins != null) && !trustedOrigin) {
                 exchange.sendResponseHeaders(403, -1);
                 return;
             }
-            if (origin != null) {
-                exchange.getResponseHeaders().set("Access-Control-Allow-Origin", origin);
+            if (webCallback) {
+                exchange.getResponseHeaders().set("Access-Control-Allow-Origin", WEB_ORIGIN);
                 exchange.getResponseHeaders().set("Vary", "Origin");
             }
-            exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-            exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
-            exchange.getResponseHeaders().set("Access-Control-Allow-Private-Network", "true");
-            exchange.getResponseHeaders().set("Cache-Control", "no-store");
-            exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
 
-            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+            String method = exchange.getRequestMethod();
+            if (webCallback && "OPTIONS".equals(method)) {
+                if (!"POST".equals(exchange.getRequestHeaders().getFirst("Access-Control-Request-Method"))) {
+                    exchange.sendResponseHeaders(400, -1);
+                    return;
+                }
+                exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "POST");
+                exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
+                exchange.getResponseHeaders().set("Access-Control-Allow-Private-Network", "true");
                 exchange.sendResponseHeaders(204, -1);
                 return;
             }
-            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod()) && !"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+            if (!(webCallback ? "POST" : "GET").equals(method)) {
+                exchange.getResponseHeaders().set("Allow", webCallback ? "POST, OPTIONS" : "GET");
                 exchange.sendResponseHeaders(405, -1);
                 return;
             }
 
             Map<String, Object> params = new HashMap<>();
-
-            // 1. Query parameters
-            String query = exchange.getRequestURI().getQuery();
-            if (query != null && !query.isBlank()) {
-                parseQueryString(query, params);
-            }
-
-            // 2. Body parameters if POST
-            if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+            if (webCallback) {
+                String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+                if (contentType == null || !"application/json".equalsIgnoreCase(contentType.split(";", 2)[0].trim())) {
+                    exchange.sendResponseHeaders(415, -1);
+                    return;
+                }
                 byte[] bodyBytes = exchange.getRequestBody().readNBytes(65537);
                 if (bodyBytes.length > 65536) {
                     exchange.sendResponseHeaders(413, -1);
                     return;
                 }
-                String body = new String(bodyBytes, StandardCharsets.UTF_8);
-                if (!body.isBlank()) {
-                    if (body.startsWith("{")) {
-                        try {
-                            JSONObject json = new JSONObject(body);
-                            for (String key : json.keySet()) {
-                                params.put(key, json.get(key));
-                            }
-                        } catch (Exception ignored) {}
-                    } else {
-                        parseQueryString(body, params);
+                try {
+                    JSONObject json = new JSONObject(new String(bodyBytes, StandardCharsets.UTF_8));
+                    for (String key : json.keySet()) {
+                        params.put(key, json.get(key));
                     }
+                } catch (JSONException invalidJson) {
+                    exchange.sendResponseHeaders(400, -1);
+                    return;
                 }
+            } else {
+                String query = exchange.getRequestURI().getRawQuery();
+                if (query != null) {
+                    parseQueryString(query, params);
+                }
+                params.keySet().retainAll(java.util.Set.of("state", "code", "error"));
             }
 
             // Validate OAuth 2.0 State Parameter (Anti-CSRF)
             {
                 String state = expectedState;
-                String receivedState = String.valueOf(params.getOrDefault("state", ""));
-                if (state == null || !state.equals(receivedState)) {
+                if (state == null || !state.equals(params.get("state"))) {
                     String errorHtml = "<html><body style='background:#282a36;color:#ff5555;font-family:sans-serif;padding:40px;text-align:center;'><h2>Security Error: OAuth State Mismatch</h2><p>Authentication rejected due to invalid state token.</p></body></html>";
                     byte[] errBytes = errorHtml.getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
@@ -163,15 +181,23 @@ public class AuthCallbackServer {
                 params.put("token", params.get("idToken"));
             }
 
+            boolean hasCredential = webCallback
+                    ? hasText(params.get("idToken")) && hasText(params.get("refreshToken"))
+                    : hasText(params.get("code")) || hasText(params.get("error"));
+            if (!hasCredential) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
             if (!completed.compareAndSet(false, true)) {
                 exchange.sendResponseHeaders(409, -1);
                 return;
             }
 
-            // Render enterprise clean confirmation screen (Google Antigravity style)
-            String email = escHtml(String.valueOf(params.getOrDefault("email", "Google Account")));
-            String plan = escHtml(String.valueOf(params.getOrDefault("plan", "Free")).toUpperCase());
-            String theme = escHtml(String.valueOf(params.getOrDefault("theme", com.takeoutfix.shared.theme.ThemeColors.isDark() ? "dark" : "light")).toLowerCase());
+            String theme = com.takeoutfix.shared.theme.ThemeColors.isDark() ? "dark" : "light";
+            byte[] nonceBytes = new byte[16];
+            RANDOM.nextBytes(nonceBytes);
+            String nonce = Base64.getEncoder().encodeToString(nonceBytes);
 
             String template = """
                 <!DOCTYPE html>
@@ -180,10 +206,7 @@ public class AuthCallbackServer {
                     <meta charset="utf-8">
                     <meta name="viewport" content="width=device-width, initial-scale=1">
                     <title>TakeoutFix Sign-in</title>
-                    <link rel="preconnect" href="https://fonts.googleapis.com">
-                    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-                    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-                    <style>
+                    <style nonce="{{NONCE}}">
                         * { box-sizing: border-box; margin: 0; padding: 0; }
                         
                         :root {
@@ -231,7 +254,7 @@ public class AuthCallbackServer {
                         body {
                             background-color: var(--bg);
                             color: var(--text);
-                            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                            font-family: system-ui, "Segoe UI", sans-serif;
                             display: flex;
                             flex-direction: column;
                             align-items: center;
@@ -337,7 +360,7 @@ public class AuthCallbackServer {
                         </div>
                     </div>
 
-                    <script>
+                    <script nonce="{{NONCE}}">
                         function closeNow() {
                             try { window.close(); } catch(e) {}
                             try { window.open('', '_self', ''); window.close(); } catch(e) {}
@@ -351,11 +374,14 @@ public class AuthCallbackServer {
                 """;
             String html = template
                     .replace("{{THEME}}", theme)
-                    .replace("{{EMAIL}}", email)
-                    .replace("{{PLAN}}", plan);
+                    .replace("{{NONCE}}", nonce);
 
             byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+            exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+            exchange.getResponseHeaders().set("Content-Security-Policy",
+                    "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; "
+                            + "style-src 'nonce-" + nonce + "'; script-src 'nonce-" + nonce + "'");
             try {
                 exchange.sendResponseHeaders(200, bytes.length);
                 try (OutputStream os = exchange.getResponseBody()) {
@@ -377,13 +403,14 @@ public class AuthCallbackServer {
                     String key = URLDecoder.decode(pair.substring(0, idx), StandardCharsets.UTF_8);
                     String val = URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8);
                     target.put(key, val);
-                } catch (Exception ignored) {}
+                } catch (IllegalArgumentException invalidEncoding) {
+                    // Ignore malformed query fields.
+                }
             }
         }
     }
 
-    private static String escHtml(String s) {
-        if (s == null) return "";
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
+    private static boolean hasText(Object value) {
+        return value instanceof String text && !text.isBlank();
     }
 }

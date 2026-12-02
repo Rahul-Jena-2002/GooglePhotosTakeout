@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { SessionManager, canManageSession, hasCompleteSessionScan } from '../src/lib/SessionManager.ts';
 import { indexedDbService } from '../src/lib/indexedDbService.ts';
+import { MAX_RESTORE_SIDECAR_BYTES } from '../src/services/restoration/TakeoutSidecar.ts';
 
 test('saved restores are offered only to their account, while guest restores can be resumed after sign-in', () => {
   assert.equal(canManageSession({ uid: 'alice' }, 'alice'), true);
@@ -35,6 +37,34 @@ test('a completed scan saves the total source size for later resume', async () =
     assert.equal(saved.totalSourceBytes, 1234);
   } finally {
     indexedDbService.set = originalSet;
+  }
+});
+
+test('a ZIP scan reads a sidecar at the byte limit and skips a larger sidecar', async () => {
+  const json = JSON.stringify({ photoTakenTime: { timestamp: '1633168800' } });
+  const sidecar = json.padEnd(MAX_RESTORE_SIDECAR_BYTES, ' ');
+  const zip = new ZipWriter(new BlobWriter());
+  const options = { level: 0, useWebWorkers: false };
+  await zip.add('Album/at-limit.jpg', new TextReader('example media'), options);
+  await zip.add('Album/at-limit.jpg.supplemental-metadata.json', new TextReader(sidecar), options);
+  await zip.add('Album/over-limit.jpg', new TextReader('example media'), options);
+  await zip.add('Album/over-limit.jpg.supplemental-metadata.json', new TextReader(`${sidecar} `), options);
+
+  const manager = new SessionManager();
+  const zipFile = new File([await zip.close()], 'takeout.zip');
+  manager.setCurrentSession({ id: 'zip-run', status: 'initializing', zipFile });
+  const { set, setAll } = indexedDbService;
+  const files = [];
+  try {
+    indexedDbService.set = async () => {};
+    indexedDbService.setAll = async (_store, entries) => files.push(...entries.map(entry => entry.value));
+    await manager.scanAndRegister(() => {}, () => false);
+    assert.deepEqual(files.map(({ filename, epochSec }) => [filename, epochSec]), [
+      ['at-limit.jpg', 1633168800],
+      ['over-limit.jpg', null],
+    ]);
+  } finally {
+    Object.assign(indexedDbService, { set, setAll });
   }
 });
 

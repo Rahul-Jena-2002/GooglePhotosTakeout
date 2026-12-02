@@ -1,6 +1,8 @@
 package com.takeoutfix.ui.fx;
 
 import javafx.application.Platform;
+import javafx.beans.property.ReadOnlyIntegerProperty;
+import javafx.beans.property.ReadOnlyIntegerWrapper;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.geometry.Pos;
@@ -16,6 +18,7 @@ import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.BiConsumer;
 
 final class RestoreLogPanel extends VBox {
@@ -46,11 +49,16 @@ final class RestoreLogPanel extends VBox {
     private final VBox logEmptyStateBox = new VBox(8);
 
     private String currentLogFilter = "ALL";
+    private String searchQuery = "";
+    private int successCount;
+    private final ReadOnlyIntegerWrapper warningCount = new ReadOnlyIntegerWrapper();
+    private final ReadOnlyIntegerWrapper errorCount = new ReadOnlyIntegerWrapper();
     private final TextField logSearchField = new TextField();
     private final Button tabAll = new Button("All (0)");
-    private final Button tabRestored = new Button("Restored (0)");
-    private final Button tabNeedsReview = new Button("Needs Review (0)");
-    private final Button tabFailed = new Button("Failed (0)");
+    private final Button tabRestored = new Button("Success (0)");
+    private final Button tabNeedsReview = new Button("Warnings (0)");
+    private final Button tabFailed = new Button("Errors (0)");
+    private final Button tabIssues = new Button("Issues (0)");
 
     RestoreLogPanel(Stage stage, BiConsumer<String, String> showAlert) {
         super(6);
@@ -64,17 +72,14 @@ final class RestoreLogPanel extends VBox {
 
         HBox filterTabs = new HBox(4);
         filterTabs.setAlignment(Pos.CENTER_LEFT);
-        styleTabButton(tabAll, "ALL", true);
-        styleTabButton(tabRestored, "RESTORED", false);
-        styleTabButton(tabNeedsReview, "NEEDS REVIEW", false);
-        styleTabButton(tabFailed, "FAILED", false);
 
         tabAll.setOnAction(e -> setLogFilter("ALL"));
         tabRestored.setOnAction(e -> setLogFilter("RESTORED"));
         tabNeedsReview.setOnAction(e -> setLogFilter("NEEDS_REVIEW"));
         tabFailed.setOnAction(e -> setLogFilter("FAILED"));
+        tabIssues.setOnAction(e -> setLogFilter("ISSUES"));
 
-        filterTabs.getChildren().addAll(tabAll, tabRestored, tabNeedsReview, tabFailed);
+        filterTabs.getChildren().addAll(tabAll, tabRestored, tabNeedsReview, tabFailed, tabIssues);
 
         logSearchField.setPromptText("Filter logs...");
         logSearchField.getStyleClass().add("text-field");
@@ -104,21 +109,19 @@ final class RestoreLogPanel extends VBox {
         logEmptyStateBox.getStyleClass().add("empty-state-box");
         logEmptyStateBox.setStyle("-fx-background-radius: 6; -fx-border-radius: 6; -fx-border-width: 1; -fx-padding: 18 16 18 16; -fx-alignment: center;");
 
-        StackPane emptyIconCircle = new StackPane();
-        emptyIconCircle.setStyle("-fx-background-color: rgba(167, 139, 250, 0.08); -fx-background-radius: 20; -fx-min-width: 40px; -fx-min-height: 40px; -fx-max-width: 40px; -fx-max-height: 40px;");
-        emptyIconCircle.getChildren().add(UiIcons.createSvgIcon(UiIcons.TERMINAL, 18, "#A78BFA"));
-
         Label emptyTitle = new Label("No restoration activity yet");
         emptyTitle.getStyleClass().add("empty-state-title");
         emptyTitle.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 600;");
 
-        Label emptySub = new Label("Activity logs, file matching details, and processing status will appear here when restoration starts.");
+        Label emptySub = new Label("Run a scan or restore to see activity here.");
         emptySub.getStyleClass().add("empty-state-sub");
         emptySub.setStyle("-fx-font-size: 13px; -fx-text-alignment: center;");
 
-        logEmptyStateBox.getChildren().addAll(emptyIconCircle, emptyTitle, emptySub);
+        logEmptyStateBox.getChildren().addAll(emptyTitle, emptySub);
 
         logListView.getStyleClass().add("list-view");
+        logListView.setAccessibleText("Restoration activity");
+        logListView.setPlaceholder(new Label("No activity matches these filters."));
         logListView.setStyle("-fx-border-radius: 6; -fx-background-radius: 6;");
         logListView.setCellFactory(lv -> new ListCell<>() {
             @Override
@@ -127,6 +130,7 @@ final class RestoreLogPanel extends VBox {
                 if (empty || item == null) {
                     setText(null);
                     setGraphic(null);
+                    setAccessibleText(null);
                 } else {
                     HBox row = new HBox(10);
                     row.setAlignment(Pos.CENTER_LEFT);
@@ -154,6 +158,7 @@ final class RestoreLogPanel extends VBox {
                     row.getChildren().addAll(timeLabel, badge, msgLabel);
                     setGraphic(row);
                     setText(null);
+                    setAccessibleText(item.toString());
                 }
             }
         });
@@ -167,7 +172,7 @@ final class RestoreLogPanel extends VBox {
         VBox.setVgrow(contentStack, Priority.ALWAYS);
 
         getChildren().addAll(topRow, contentStack);
-        updateLogViewVisibility();
+        setLogFilter("ALL");
     }
 
     private void updateLogViewVisibility() {
@@ -178,7 +183,7 @@ final class RestoreLogPanel extends VBox {
         logListView.setManaged(hasLogs);
     }
 
-    private void styleTabButton(Button btn, String filterKey, boolean active) {
+    private void styleTabButton(Button btn, boolean active) {
         btn.getStyleClass().removeAll("log-tab-btn-active");
         if (!btn.getStyleClass().contains("log-tab-btn")) {
             btn.getStyleClass().add("log-tab-btn");
@@ -189,53 +194,61 @@ final class RestoreLogPanel extends VBox {
         btn.setStyle("");
     }
 
+    void showIssues() {
+        logSearchField.clear();
+        setLogFilter("ISSUES");
+    }
+
     private void setLogFilter(String filterKey) {
         this.currentLogFilter = filterKey;
-        styleTabButton(tabAll, "ALL", "ALL".equals(filterKey));
-        styleTabButton(tabRestored, "RESTORED", "RESTORED".equals(filterKey));
-        styleTabButton(tabNeedsReview, "NEEDS_REVIEW", "NEEDS_REVIEW".equals(filterKey));
-        styleTabButton(tabFailed, "FAILED", "FAILED".equals(filterKey));
+        styleTabButton(tabAll, "ALL".equals(filterKey));
+        styleTabButton(tabRestored, "RESTORED".equals(filterKey));
+        styleTabButton(tabNeedsReview, "NEEDS_REVIEW".equals(filterKey));
+        styleTabButton(tabFailed, "FAILED".equals(filterKey));
+        styleTabButton(tabIssues, "ISSUES".equals(filterKey));
         applyLogFilter();
     }
 
     private void applyLogFilter() {
-        String query = logSearchField.getText() != null ? logSearchField.getText().trim().toLowerCase() : "";
-        filteredLogs.clear();
-        for (LogEntry e : allLogs) {
-            boolean matchesCategory = switch (currentLogFilter) {
-                case "RESTORED" -> "SUCCESS".equalsIgnoreCase(e.level);
-                case "NEEDS_REVIEW" -> "WARN".equalsIgnoreCase(e.level);
-                case "FAILED" -> "ERROR".equalsIgnoreCase(e.level);
-                default -> true;
-            };
-
-            boolean matchesSearch = query.isEmpty() || e.message.toLowerCase().contains(query);
-            if (matchesCategory && matchesSearch) {
-                filteredLogs.add(e);
-            }
-        }
+        searchQuery = logSearchField.getText() == null ? "" : logSearchField.getText().trim().toLowerCase(Locale.ROOT);
+        filteredLogs.setAll(allLogs.stream().filter(this::matchesFilter).toList());
         updateLogViewVisibility();
+    }
+
+    private boolean matchesFilter(LogEntry entry) {
+        boolean matchesCategory = switch (currentLogFilter) {
+            case "RESTORED" -> "SUCCESS".equals(entry.level);
+            case "NEEDS_REVIEW" -> "WARN".equals(entry.level);
+            case "FAILED" -> "ERROR".equals(entry.level);
+            case "ISSUES" -> "WARN".equals(entry.level) || "ERROR".equals(entry.level);
+            default -> true;
+        };
+        return matchesCategory && (searchQuery.isEmpty() || entry.message.toLowerCase(Locale.ROOT).contains(searchQuery));
+    }
+
+    ReadOnlyIntegerProperty warningCountProperty() {
+        return warningCount.getReadOnlyProperty();
+    }
+
+    ReadOnlyIntegerProperty errorCountProperty() {
+        return errorCount.getReadOnlyProperty();
     }
 
     void appendLog(String level, String message) {
         Platform.runLater(() -> {
-            LogEntry entry = new LogEntry(level, message);
+            LogEntry entry = new LogEntry(level.toUpperCase(Locale.ROOT), message);
             allLogs.add(entry);
-
-            applyLogFilter();
-            if (!filteredLogs.isEmpty()) {
+            if (matchesFilter(entry)) {
+                filteredLogs.add(entry);
                 logListView.scrollTo(filteredLogs.size() - 1);
             }
-
-            int allCount = allLogs.size();
-            long succCount = allLogs.stream().filter(l -> "SUCCESS".equalsIgnoreCase(l.level)).count();
-            long warnCount = allLogs.stream().filter(l -> "WARN".equalsIgnoreCase(l.level)).count();
-            long errCount = allLogs.stream().filter(l -> "ERROR".equalsIgnoreCase(l.level)).count();
-
-            tabAll.setText("All (" + allCount + ")");
-            tabRestored.setText("Restored (" + succCount + ")");
-            tabNeedsReview.setText("Needs Review (" + warnCount + ")");
-            tabFailed.setText("Failed (" + errCount + ")");
+            switch (entry.level) {
+                case "SUCCESS" -> successCount++;
+                case "WARN" -> warningCount.set(warningCount.get() + 1);
+                case "ERROR" -> errorCount.set(errorCount.get() + 1);
+            }
+            updateCounts();
+            updateLogViewVisibility();
         });
     }
 
@@ -272,10 +285,18 @@ final class RestoreLogPanel extends VBox {
     private void clearLogs() {
         allLogs.clear();
         filteredLogs.clear();
-        tabAll.setText("All (0)");
-        tabRestored.setText("Restored (0)");
-        tabNeedsReview.setText("Needs Review (0)");
-        tabFailed.setText("Failed (0)");
+        successCount = 0;
+        warningCount.set(0);
+        errorCount.set(0);
+        updateCounts();
         updateLogViewVisibility();
+    }
+
+    private void updateCounts() {
+        tabAll.setText("All (" + allLogs.size() + ")");
+        tabRestored.setText("Success (" + successCount + ")");
+        tabNeedsReview.setText("Warnings (" + warningCount.get() + ")");
+        tabFailed.setText("Errors (" + errorCount.get() + ")");
+        tabIssues.setText("Issues (" + (warningCount.get() + errorCount.get()) + ")");
     }
 }

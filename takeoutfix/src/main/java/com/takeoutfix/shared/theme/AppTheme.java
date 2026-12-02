@@ -4,11 +4,11 @@ package com.takeoutfix.shared.theme;
  * Top IDE & Application Themes supported natively across Google Takeout Restorer.
  */
 public enum AppTheme {
-    TAKEOUTFIX_DARK("Dark", true, "/css/takeoutfix-dark.css", "Modern dark slate aesthetic with purple highlights"),
+    TAKEOUTFIX_DARK("Dark", true, "/css/takeoutfix-dark.css", "Charcoal surfaces with the TakeoutFix purple accent"),
     TAKEOUTFIX_LIGHT("Light", false, "/css/takeoutfix-light.css", "Clean, high-contrast daylight theme"),
     CATPPUCCIN_FOREST("Catppuccin Forest", true, "/css/theme-catppuccin-forest.css", "Deep evergreen & pine palette with soothing sage accents"),
     INTELLIJ_DARK("IntelliJ Dark", true, "/css/theme-intellij-dark.css", "JetBrains Darcula / New UI Dark with IntelliJ blue"),
-    INTELLIJ_LIGHT("IntelliJ Light", false, "/css/theme-intellij-light.css", "JetBrains New UI Light with clean white cards and blue accent");
+    INTELLIJ_LIGHT("IntelliJ Light", false, "/css/theme-intellij-light.css", "JetBrains New UI Light with softly tinted surfaces and a blue accent");
 
     private final String displayName;
     private final boolean dark;

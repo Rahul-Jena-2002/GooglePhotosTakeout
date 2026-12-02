@@ -7,10 +7,10 @@ import { isVerifiedSuperAdmin } from '../lib/adminAuth';
 /** Refresh the public account-record snapshot from Firestore once per admin session. */
 export function useTelemetrySync(enabled: boolean = true) {
   const { user, adminData } = useAuth();
-  const isAdmin = !!adminData || isVerifiedSuperAdmin(user);
+  const canPublishAccountCount = adminData?.role === 'ADMIN' || adminData?.role === 'SUPER_ADMIN' || isVerifiedSuperAdmin(user);
 
   useEffect(() => {
-    if (!user || !isAdmin || !enabled) return;
+    if (!user || !canPublishAccountCount || !enabled) return;
 
     // Run at most once per admin session to avoid burning Firestore reads on every navigation
     if (typeof window !== 'undefined' && sessionStorage.getItem('takeoutfix_telemetry_synced')) {
@@ -29,11 +29,11 @@ export function useTelemetrySync(enabled: boolean = true) {
         if (typeof window !== 'undefined') {
           sessionStorage.setItem('takeoutfix_telemetry_synced', 'true');
         }
-      } catch (err) {
-        console.warn("Telemetry verification completed with notice:", err);
+      } catch {
+        console.warn("Could not refresh the account-count snapshot.");
       }
     };
 
     verifyTelemetry();
-  }, [user, isAdmin, enabled]);
+  }, [user, canPublishAccountCount, enabled]);
 }

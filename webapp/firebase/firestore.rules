@@ -10,10 +10,19 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return request.auth != null && (
+      return request.auth != null && request.auth.token.email_verified == true && (
         isSuperAdminEmail() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      ) && staffSessionAllowed();
+    }
+
+    function staffSessionAllowed() {
+      // This policy is set through Firebase administration. No client rule grants access to it.
+      let policy = /databases/$(database)/documents/securityPolicies/staff;
+      let provider = request.auth.token.get('firebase', {}).get('sign_in_second_factor', '');
+      return provider == 'totp'
+        || !exists(policy)
+        || get(policy).data.get('requireTotp', false) == false;
     }
 
     function getAdminDoc() {
@@ -40,16 +49,22 @@ service cloud.firestore {
       return isAdmin() && getRole() in ['SUPER_ADMIN', 'ADMIN', 'MODERATOR'];
     }
 
+    // Admin APIs check staff access by listing this intentionally empty collection.
+    match /adminApiAccess/{document} {
+      allow list: if isAdminOrAbove();
+    }
+
     // ─── User Collection ─────────────────────────────────────────────────────────
     match /users/{userId} {
       allow read: if request.auth != null && (request.auth.uid == userId || isAdmin());
       allow create: if request.auth != null && request.auth.uid == userId && (
-        isAdmin() || (
+        isAdminOrAbove() || (
           request.resource.data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'plan', 'usedBytes', 'usedFiles', 'totalBytesProcessed', 'totalFilesProcessed', 'expiresAt', 'isAdmin', 'firstName', 'lastName', 'username', 'suspended', 'createdAt', 'sessionIds'])
           && request.resource.data.get('uid', userId) == userId
           && request.resource.data.get('email', null) == request.auth.token.get('email', null)
           && request.resource.data.get('plan', 'free') == 'free'
-          && request.resource.data.get('isAdmin', false) == false
+          && (request.resource.data.get('isAdmin', false) == false
+            || (isAdmin() && request.resource.data.isAdmin == true))
           && request.resource.data.get('suspended', false) == false
           && request.resource.data.get('expiresAt', null) == null
           && request.resource.data.get('usedBytes', 0) == 0
@@ -59,9 +74,9 @@ service cloud.firestore {
         )
       );
       allow update: if request.auth != null && (request.auth.uid == userId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['firstName', 'lastName', 'username', 'displayName', 'email', 'photoURL', 'usedBytes', 'usedFiles', 'totalBytesProcessed', 'totalFilesProcessed', 'lifetimeFiles', 'lifetimeBytes', 'passExpiredAt', 'sessionIds'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['firstName', 'lastName', 'username', 'displayName', 'email', 'photoURL'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email']) || request.resource.data.email == request.auth.token.email)
-        || isAdmin());
+        || isAdminOrAbove());
       allow delete: if request.auth != null && request.auth.uid == userId;
 
       match /usageBatches/{batchId} {
@@ -80,10 +95,10 @@ service cloud.firestore {
       allow read: if request.auth != null && (request.auth.uid == adminId || isAdmin());
       // rahuljena.dev@gmail.com can create, update, delete any admin (including other super admins)
       // other super admins can remove/update admins, but CANNOT delete or modify rahuljena.dev@gmail.com
-      allow delete: if isSuperAdminEmail() || (
+      allow delete: if (isAdmin() && isSuperAdminEmail()) || (
         isSuperAdmin() && resource.data.email != 'rahuljena.dev@gmail.com'
       );
-      allow update: if isSuperAdminEmail() || (
+      allow update: if (isAdmin() && isSuperAdminEmail()) || (
         isSuperAdmin() && resource.data.email != 'rahuljena.dev@gmail.com'
       ) || (
         isAdmin() && request.auth.uid == adminId
@@ -141,17 +156,10 @@ service cloud.firestore {
 
     // ─── Feedback Collection ─────────────────────────────────────────────────────
     match /feedback/{feedbackId} {
-      allow create: if request.resource.data.keys().hasOnly(['uid', 'email', 'displayName', 'rating', 'category', 'message', 'createdAt'])
-        && request.resource.data.keys().hasAll(['uid', 'email', 'displayName', 'rating', 'category', 'message', 'createdAt'])
-        && request.resource.data.uid == (request.auth == null ? 'anonymous' : request.auth.uid)
-        && request.resource.data.email is string && request.resource.data.email.size() <= 320
-        && request.resource.data.displayName is string && request.resource.data.displayName.size() <= 200
-        && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
-        && request.resource.data.category in ['general', 'feature', 'bug', 'praise']
-        && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 4000
-        && request.resource.data.createdAt is int;
-      allow read: if isAdmin();
-      allow update, delete: if isSuperAdmin();
+      // New submissions go through the rate-limited feedback endpoint.
+      allow read: if isSupportOrAbove();
+      allow update: if isSupportOrAbove();
+      allow delete: if isSuperAdmin();
     }
 
     // ─── Admin Activity Feed ─────────────────────────────────────────────────────
@@ -168,17 +176,57 @@ service cloud.firestore {
     }
 
     // ─── Recovery History ─────────────────────────────────────────────────────────
+    function isNonnegativeInt(value) {
+      return value is int && value >= 0;
+    }
+
     match /recoveryHistory/{uid}/sessions/{sessionId} {
+      function isRunSummary(data) {
+        return data.keys().hasOnly(['archiveName', 'timestamp', 'filesProcessed', 'matched', 'recovered', 'failed', 'bytesProcessed', 'duration', 'status', 'recoveredFromCrash'])
+          && isNonnegativeInt(data.get('timestamp', 0))
+          && isNonnegativeInt(data.get('filesProcessed', 0))
+          && isNonnegativeInt(data.get('matched', 0))
+          && isNonnegativeInt(data.get('recovered', 0))
+          && isNonnegativeInt(data.get('failed', 0))
+          && isNonnegativeInt(data.get('bytesProcessed', 0))
+          && isNonnegativeInt(data.get('duration', 0))
+          && data.get('status', 'processing') in ['initializing', 'processing', 'completed', 'failed', 'cancelled']
+          && data.get('recoveredFromCrash', false) is bool;
+      }
+
+      function hasGenericArchiveLabel(data) {
+        return data.get('archiveName', 'Google Takeout export') == 'Google Takeout export';
+      }
+
       allow read, delete: if request.auth != null && request.auth.uid == uid;
-      allow create, update: if request.auth != null && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['archiveName', 'timestamp', 'filesProcessed', 'matched', 'recovered', 'failed', 'bytesProcessed', 'duration', 'status', 'recoveredFromCrash']);
-      allow read: if isAdmin();
+      allow create: if request.auth != null && request.auth.uid == uid
+        && isRunSummary(request.resource.data) && hasGenericArchiveLabel(request.resource.data);
+      allow update: if request.auth != null && request.auth.uid == uid
+        && isRunSummary(request.resource.data)
+        && (hasGenericArchiveLabel(request.resource.data)
+          || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['archiveName']));
+      allow read: if isAdminOrAbove();
     }
 
     // ─── Recoveries ──────────────────────────────────────────────────────────────
     match /recoveries/{recoveryId} {
-      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      function isRecoverySummary(data) {
+        // Older clients may still send the signed-in account's email.
+        return data.keys().hasOnly(['uid', 'email', 'timestamp', 'scanned', 'matched', 'unmatched', 'errors', 'bytesProcessed', 'duration'])
+          && data.uid == request.auth.uid
+          && (!data.keys().hasAny(['email']) || data.email == request.auth.token.get('email', null))
+          && isNonnegativeInt(data.timestamp)
+          && isNonnegativeInt(data.scanned)
+          && isNonnegativeInt(data.matched)
+          && isNonnegativeInt(data.unmatched)
+          && isNonnegativeInt(data.errors)
+          && isNonnegativeInt(data.bytesProcessed)
+          && isNonnegativeInt(data.duration);
+      }
+
+      allow create: if request.auth != null && isRecoverySummary(request.resource.data);
       allow read: if request.auth != null && (resource.data.uid == request.auth.uid || isAdminOrAbove());
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
     }
 
     // ─── Support Tickets ─────────────────────────────────────────────────────────
@@ -201,6 +249,7 @@ service cloud.firestore {
       }
       allow create: if request.auth != null && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly(['ticketId', 'uid', 'email', 'name', 'subject', 'message', 'status', 'createdAt', 'replies', 'category', 'rating'])
+        && request.resource.data.email == request.auth.token.get('email', 'anonymous')
         && request.resource.data.subject is string && request.resource.data.subject.size() > 0 && request.resource.data.subject.size() <= 160
         && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 4000
         && request.resource.data.createdAt is int
@@ -209,8 +258,6 @@ service cloud.firestore {
       allow read: if request.auth != null && resource.data.uid == request.auth.uid;
       allow update: if request.auth != null && resource.data.uid == request.auth.uid && isOwnerReply();
       allow update: if request.auth != null && resource.data.uid == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['message', 'messages', 'updatedAt', 'lastMessage', 'lastMessageAt']);
-      allow update: if request.auth != null && resource.data.uid == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
         && request.resource.data.status == 'CLOSED';
       allow read, write: if isAdmin();
@@ -218,15 +265,18 @@ service cloud.firestore {
 
     // ─── Reviews ─────────────────────────────────────────────────────────────────
     match /reviews/{reviewId} {
-      allow read: if resource.data.status == 'APPROVED' || isModeratorOrAbove();
+      allow read: if resource.data.status == 'APPROVED'
+        || (request.auth != null && resource.data.uid == request.auth.uid)
+        || isModeratorOrAbove();
       allow create: if request.auth != null
+        && reviewId == request.auth.uid
         && request.resource.data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'rating', 'message', 'status', 'createdAt'])
         && request.resource.data.keys().hasAll(['uid', 'displayName', 'photoURL', 'rating', 'message', 'status', 'createdAt'])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'PENDING'
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() <= 100
-        && (request.resource.data.photoURL == null || (request.resource.data.photoURL is string && request.resource.data.photoURL.size() <= 2048))
+        && request.resource.data.photoURL == null
         && request.resource.data.createdAt == request.time
         && request.resource.data.rating is int
         && request.resource.data.rating >= 1
@@ -234,15 +284,21 @@ service cloud.firestore {
         && request.resource.data.message is string
         && request.resource.data.message.size() > 0
         && request.resource.data.message.size() <= 2000;
-      allow update, delete: if isModeratorOrAbove();
+      allow update: if isModeratorOrAbove();
+      allow delete: if (request.auth != null && resource.data.uid == request.auth.uid)
+        || isModeratorOrAbove();
     }
 
     // ─── Transactions Collection ─────────────────────────────────────────────────
     match /transactions/{txId} {
-      allow create: if isAdminOrAbove();
+      allow create: if isAdminOrAbove()
+        && !('verifiedPaymentEnvironment' in request.resource.data);
       // Admins get full collection read access; regular users can only read their own
       allow read: if isAdminOrAbove() || (request.auth != null && resource.data.uid == request.auth.uid);
-      allow update, delete: if isSuperAdmin();
+      allow update: if isSuperAdmin()
+        && !('verifiedPaymentEnvironment' in resource.data)
+        && !('verifiedPaymentEnvironment' in request.resource.data);
+      allow delete: if isSuperAdmin();
     }
 
     // ─── Active Sessions ─────────────────────────────────────────────────────────
@@ -251,20 +307,27 @@ service cloud.firestore {
         && (resource == null || resource.data.uid == request.auth.uid)
         && request.resource.data.keys().hasOnly(['uid', 'deviceName', 'userAgent', 'createdAt', 'lastSeen', 'sessionId',
           'email', 'status', 'startedAt', 'lastUpdated', 'totalFiles', 'scanned', 'matched', 'bytesProcessed', 'currentFile']);
-      allow read, delete: if request.auth != null && (resource.data.uid == request.auth.uid || isAdmin());
+      allow read, delete: if request.auth != null && (resource.data.uid == request.auth.uid
+        || (isAdmin() && getRole() in ['SUPER_ADMIN', 'DEVELOPER']));
     }
 
     // ─── Platform Stats ───────────────────────────────────────────────────────────
     match /platform_stats/{document} {
+      function nondecreasingCounter(key) {
+        let next = request.resource.data.get(key, 0);
+        return next is int && next >= 0 && next >= resource.data.get(key, 0);
+      }
+
       allow read: if true;
-      allow update, create: if isAdmin() || (request.auth != null && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['filesRestored', 'filesScanned', 'bytesProcessed', 'ticketsResolved']));
+      allow create: if isAdminOrAbove();
+      allow update: if isAdminOrAbove();
     }
 
     // ─── Settings Collection ─────────────────────────────────────────────────────
     match /settings/{document} {
       // The system document can contain payment and gateway secrets.
       allow read: if document != 'secure' && document != 'system';
-      allow read: if document in ['secure', 'system'] && isAdminOrAbove();
+      allow read: if document in ['secure', 'system'] && isSuperAdmin();
       allow write: if isAdmin() && (!(document in ['secure', 'system', 'monetization', 'global']) || isAdminOrAbove());
     }
 
@@ -318,7 +381,7 @@ service cloud.firestore {
     // ─── Purchase Logs Collection ───────────────────────────────────────────────
     match /purchase_logs/{logId} {
       allow read: if request.auth != null && resource.data.userId == request.auth.uid;
-      allow read: if isAdmin();
+      allow read: if isAdminOrAbove();
     }
 
     // ─── Monetization Architecture Collections ────────────────────────────────────

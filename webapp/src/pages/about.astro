@@ -51,40 +51,23 @@ const aboutPageSchema = {
       </p>
     </div>
 
-    <!-- Core Philosophy Bento Grid (3 Cards Full-Width) -->
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-8 mb-16">
-      
-      <div class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 hover:border-zinc-400 dark:hover:border-zinc-600 transition-all flex flex-col shadow-sm">
-        <div class="w-12 h-12 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center mb-6 text-zinc-900 dark:text-white">
-          <Icon name="shield-check" class="w-6 h-6" />
+    <section class="mx-auto mb-16 max-w-4xl" aria-labelledby="restore-basics">
+      <h2 id="restore-basics" class="mb-5 text-2xl font-bold text-foreground">Before you restore</h2>
+      <dl class="divide-y divide-zinc-200 border-y border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+        <div class="grid gap-2 py-4 sm:grid-cols-[14rem_1fr]">
+          <dt class="font-semibold text-foreground">Your photos stay on your device</dt>
+          <dd class="text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">The browser tool processes selected photos on your device. Read the <a href="/privacy" class="font-semibold underline underline-offset-4">privacy policy</a> for details about account and website data.</dd>
         </div>
-        <h3 class="text-xl font-bold text-zinc-900 dark:text-white mb-3">Your photos stay on your device</h3>
-        <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed font-normal">
-          The restore tool works in your browser. The photos you select are not uploaded to our servers.
-        </p>
-      </div>
-
-      <div class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 hover:border-zinc-400 dark:hover:border-zinc-600 transition-all flex flex-col shadow-sm">
-        <div class="w-12 h-12 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center mb-6 text-zinc-900 dark:text-white">
-          <Icon name="cpu" class="w-6 h-6" />
+        <div class="grid gap-2 py-4 sm:grid-cols-[14rem_1fr]">
+          <dt class="font-semibold text-foreground">Keep an original backup</dt>
+          <dd class="text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">TakeoutFix is designed to write supported metadata without re-encoding the photo. Keep your original download and check a few restored copies before importing the rest.</dd>
         </div>
-        <h3 class="text-xl font-bold text-zinc-900 dark:text-white mb-3">Keep an original backup</h3>
-        <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed font-normal">
-          TakeoutFix is designed to update supported details without re-encoding your photo. Keep your original download and check a few output files before moving the rest.
-        </p>
-      </div>
-
-      <div class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 hover:border-zinc-400 dark:hover:border-zinc-600 transition-all flex flex-col shadow-sm">
-        <div class="w-12 h-12 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center mb-6 text-zinc-900 dark:text-white">
-          <Icon name="zap" class="w-6 h-6" />
+        <div class="grid gap-2 py-4 sm:grid-cols-[14rem_1fr]">
+          <dt class="font-semibold text-foreground">Choose how to restore</dt>
+          <dd class="text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">Use the <a href="/tool" class="font-semibold underline underline-offset-4">browser tool</a> or <a href="/download" class="font-semibold underline underline-offset-4">download the desktop app</a>.</dd>
         </div>
-        <h3 class="text-xl font-bold text-zinc-900 dark:text-white mb-3">Choose how to restore</h3>
-        <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed font-normal">
-          Use the browser tool for everyday restores. A desktop app is available for people who prefer a separate application.
-        </p>
-      </div>
-
-    </div>
+      </dl>
+    </section>
 
     <!-- The problem TakeoutFix solves -->
     <div class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 sm:p-12 mb-16 shadow-sm">
@@ -134,30 +117,15 @@ const aboutPageSchema = {
 
       <div class="lg:col-span-7 bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 sm:p-10 space-y-6 shadow-sm">
         <h3 class="text-2xl font-bold text-zinc-900 dark:text-white">What to expect</h3>
-        <ul class="space-y-5 text-sm text-zinc-600 dark:text-zinc-400 font-normal">
-          <li class="flex items-start gap-4">
-            <div class="w-7 h-7 rounded-full bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 flex-shrink-0 mt-0.5">
-              <Icon name="check" class="w-4 h-4" />
-            </div>
-            <span>
+        <ul class="list-disc space-y-5 pl-5 text-sm text-zinc-600 dark:text-zinc-400 font-normal">
+          <li>
               <strong class="text-zinc-900 dark:text-white">Supported files:</strong> The tool works with selected photo and video formats. Check the restore guide for the current supported file list.
-            </span>
           </li>
-          <li class="flex items-start gap-4">
-            <div class="w-7 h-7 rounded-full bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 flex-shrink-0 mt-0.5">
-              <Icon name="check" class="w-4 h-4" />
-            </div>
-            <span>
+          <li>
               <strong class="text-zinc-900 dark:text-white">Check the results:</strong> File names and available details can vary. Try a few photos first and review the report before restoring a large folder.
-            </span>
           </li>
-          <li class="flex items-start gap-4">
-            <div class="w-7 h-7 rounded-full bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 flex-shrink-0 mt-0.5">
-              <Icon name="check" class="w-4 h-4" />
-            </div>
-            <span>
+          <li>
               <strong class="text-zinc-900 dark:text-white">Private photo processing:</strong> The browser restore tool does not upload the selected photo or video files. Account and website information is explained in our <a href="/privacy" class="underline font-semibold">Privacy Policy</a>.
-            </span>
           </li>
         </ul>
       </div>

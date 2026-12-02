@@ -2,19 +2,32 @@ import { auth, db, signOut } from "../firebase";
 import type { User } from "firebase/auth";
 import { bindNotificationFetch, stopNotificationListeners } from "./browserNotifications";
 
-import { isVerifiedSuperAdmin } from "./adminAuth";
+import { isVerifiedAdmin } from "./adminAuth";
 import { renderAvatar } from "./renderAvatar";
 import { acquireRestoreLock } from "./restoreLock";
+import { serializeCachedUserProfile } from "./cachedUserProfile";
 let unsubUserDoc: any = null;
 let unsubAdminDoc: (() => void) | null = null;
 let isAuthListenerInitialized = false;
 let verifiedAdmin: { uid: string; role: string } | null = null;
+let navbarProfile: ReturnType<typeof JSON.parse> = null;
 let authGeneration = 0;
 const boundSignoutButtons = new WeakSet<Element>();
 let signoutInProgress = false;
 let usageRecoveryRunning = false;
 let usageRecoveryRequested = false;
 let usageRecoveryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function updateNavbarProfile(profile: Parameters<typeof serializeCachedUserProfile>[0] | null) {
+  const serialized = profile ? serializeCachedUserProfile(profile) : null;
+  navbarProfile = serialized ? JSON.parse(serialized) : null;
+  try {
+    if (serialized) localStorage.setItem("takeoutfix_user_data", serialized);
+    else localStorage.removeItem("takeoutfix_user_data");
+  } catch {
+    // The signed-in view can render from memory when browser storage is unavailable.
+  }
+}
 
 function scheduleUsageRecovery() {
   if (usageRecoveryTimer) return;
@@ -50,8 +63,8 @@ async function retryAccountUsage() {
       key => indexedDbService.get('telemetry', key),
       batch => applyUsageBatch(db, uid, batch.batchId, batch.bytes, batch.files),
       key => indexedDbService.remove('telemetry', key));
-  } catch (error) {
-    console.warn('Pending usage could not be synced; it remains on this device.', error);
+  } catch {
+    console.warn('Pending usage could not be synced; it remains on this device.');
     scheduleUsageRecovery();
   } finally {
     release?.();
@@ -64,6 +77,7 @@ async function retryAccountUsage() {
 }
 
 export const syncUserUI = () => {
+  if (auth && authGeneration === 0) return;
   const authLoading = document.getElementById("auth-loading");
   const loginBtn = document.getElementById("login-btn");
   const profileContainer = document.getElementById("profile-container");
@@ -95,10 +109,10 @@ export const syncUserUI = () => {
   const hamburgerBtn = document.getElementById("hamburger-btn");
   const mobileMenu = document.getElementById("mobile-menu");
 
-  const cachedUserStr = localStorage.getItem("takeoutfix_user_data");
-  if (cachedUserStr) {
+  const currentUser = auth?.currentUser;
+  const cachedUser = currentUser && navbarProfile?.uid === currentUser.uid ? navbarProfile : null;
+  if (cachedUser) {
     try {
-      const cachedUser = JSON.parse(cachedUserStr);
       const firstName = cachedUser.firstName || cachedUser.displayName?.split(" ")[0] || "User";
       
       loginBtn?.classList.add("hidden");
@@ -146,9 +160,7 @@ export const syncUserUI = () => {
           cachedUser.plan = "free";
           cachedUser.expiresAt = null;
           cachedUser.passExpiredAt = passExpires;
-          try {
-            localStorage.setItem("takeoutfix_user_data", JSON.stringify(cachedUser));
-          } catch (_) {}
+          updateNavbarProfile(cachedUser);
         }
       }
 
@@ -156,29 +168,14 @@ export const syncUserUI = () => {
       if (dropdownPlan) dropdownPlan.innerText = planLabel;
       if (mobileUserPlan) mobileUserPlan.innerText = planLabel;
       
-      const cachedAdminRole = verifiedAdmin?.uid === cachedUser.uid ? verifiedAdmin?.role ?? null : null;
-      const verifiedRoot = auth?.currentUser?.uid === cachedUser.uid && isVerifiedSuperAdmin(auth.currentUser);
-      const isAdmin = Boolean((auth?.currentUser?.uid === cachedUser.uid && cachedAdminRole) || verifiedRoot);
+      const isAdmin = currentUser?.uid === cachedUser.uid && isVerifiedAdmin(currentUser, verifiedAdmin?.uid === cachedUser.uid);
       if (isAdmin) {
         desktopDashboardLink?.classList.add("hidden");
         mobileDashboardLink?.classList.add("hidden");
         desktopAdminLink?.classList.remove("hidden");
         mobileAdminLink?.classList.remove("hidden");
         dropdownAdminLink?.classList.remove("hidden");
-        try {
-          const isSuper = verifiedRoot || cachedAdminRole === "SUPER_ADMIN";
-          sessionStorage.setItem("takeoutfix_admin_session", JSON.stringify({
-            uid: cachedUser.uid || auth.currentUser?.uid || "",
-            email: cachedUser.email || auth.currentUser?.email || "",
-            displayName: cachedUser.displayName || auth.currentUser?.displayName || "Admin",
-            photoURL: cachedUser.photoURL || auth.currentUser?.photoURL || "",
-            role: isSuper ? "SUPER_ADMIN" : cachedAdminRole,
-            isAdmin: true,
-            timestamp: Date.now()
-          }));
-        } catch (_) {}
       } else {
-        try { sessionStorage.removeItem("takeoutfix_admin_session"); } catch (_) {}
         desktopDashboardLink?.classList.remove("hidden");
         mobileDashboardLink?.classList.remove("hidden");
         desktopAdminLink?.classList.add("hidden");
@@ -235,6 +232,14 @@ export const setupAuthListeners = () => {
   if (isAuthListenerInitialized) return;
   isAuthListenerInitialized = true;
 
+  // Clear admin details saved by older versions. Current role state is kept in memory.
+  try {
+    localStorage.removeItem("takeoutfix_admin_data");
+    sessionStorage.removeItem("takeoutfix_admin_session");
+  } catch {
+    console.warn("Legacy admin cache could not be cleared.");
+  }
+
   // The public site and guest tool remain usable without local Firebase config.
   if (!auth) {
     syncUserUI();
@@ -248,10 +253,9 @@ export const setupAuthListeners = () => {
     if (unsubUserDoc) unsubUserDoc();
     if (unsubAdminDoc) unsubAdminDoc();
     verifiedAdmin = null;
-    localStorage.removeItem("takeoutfix_admin_data");
-    sessionStorage.removeItem("takeoutfix_admin_session");
     
     if (user) {
+      bindNotificationFetch(user.uid, user.email || undefined, user.emailVerified);
       void retryAccountUsage();
       const previewData = {
         uid: user.uid,
@@ -260,12 +264,9 @@ export const setupAuthListeners = () => {
         photoURL: user.photoURL,
         plan: "free"
       };
-      localStorage.setItem("takeoutfix_user_data", JSON.stringify(previewData));
+      updateNavbarProfile(previewData);
       syncUserUI();
       
-      // Bind on-demand notifications with email
-      bindNotificationFetch(user.uid, user.email || undefined, user.emailVerified);
-
       // Lazy load firestore
       import("firebase/firestore").then(({ doc, onSnapshot }) => {
         if (generation !== authGeneration || auth.currentUser?.uid !== user.uid) return;
@@ -275,16 +276,12 @@ export const setupAuthListeners = () => {
           if (generation !== authGeneration || auth.currentUser?.uid !== user.uid) return;
           if (snap.exists()) {
             const data = snap.data();
-            const saved = JSON.parse(localStorage.getItem("takeoutfix_user_data") || "{}");
             const fullData = {
-              uid: user.uid,
-              email: user.email,
-              displayName: user.displayName,
-              photoURL: user.photoURL,
-              ...saved,
-              ...data
+              ...navbarProfile,
+              ...data,
+              uid: user.uid
             };
-            localStorage.setItem("takeoutfix_user_data", JSON.stringify(fullData));
+            updateNavbarProfile(fullData);
             
             syncUserUI();
           }
@@ -296,27 +293,22 @@ export const setupAuthListeners = () => {
           if (adminSnap.exists()) {
             const adminDoc = adminSnap.data();
             verifiedAdmin = typeof adminDoc.role === "string" && adminDoc.role ? { uid: user.uid, role: adminDoc.role } : null;
-            localStorage.setItem("takeoutfix_admin_data", JSON.stringify({ ...adminDoc, uid: user.uid }));
           } else {
             verifiedAdmin = null;
-            localStorage.removeItem("takeoutfix_admin_data");
-            sessionStorage.removeItem("takeoutfix_admin_session");
           }
           syncUserUI();
-        }, (error) => {
+        }, () => {
           if (generation !== authGeneration || auth.currentUser?.uid !== user.uid) return;
           verifiedAdmin = null;
-          localStorage.removeItem("takeoutfix_admin_data");
-          sessionStorage.removeItem("takeoutfix_admin_session");
           syncUserUI();
-          console.warn("Admin status unavailable:", error);
+          console.warn("Admin status unavailable");
         });
-      }).catch(err => {
-        console.error("Failed to load firestore dynamically:", err);
+      }).catch(() => {
+        console.error("Failed to load firestore dynamically");
       });
     } else {
-      localStorage.removeItem("takeoutfix_user_data");
       stopNotificationListeners();
+      updateNavbarProfile(null);
       syncUserUI();
     }
   });
@@ -339,13 +331,17 @@ export const setupAuthEvents = () => {
       try {
         if (navigator.locks) releaseRestoreLock = await acquireRestoreLock(navigator.locks);
         await signOut(auth);
-        localStorage.removeItem("takeoutfix_user_data");
-        localStorage.removeItem("takeoutfix_admin_data");
-        localStorage.removeItem("takeoutfix_device_session_id");
-        sessionStorage.removeItem("takeoutfix_admin_session");
+        updateNavbarProfile(null);
+        try {
+          localStorage.removeItem("takeoutfix_admin_data");
+          localStorage.removeItem("takeoutfix_device_session_id");
+          sessionStorage.removeItem("takeoutfix_admin_session");
+        } catch {
+          console.warn("Legacy account cache could not be cleared.");
+        }
         window.location.href = "/";
       } catch (err) {
-        console.error("Sign out failed:", err);
+        console.error("Sign out failed");
         const message = err instanceof Error && err.message.includes("restore is already open")
           ? "Finish or cancel the active restore before signing out."
           : "Could not sign out. Please try again.";

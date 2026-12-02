@@ -1,4 +1,3 @@
-import React from 'react'
 
 export default function BrandLogo({ className = "w-6 h-6" }: { className?: string }) {
   return (

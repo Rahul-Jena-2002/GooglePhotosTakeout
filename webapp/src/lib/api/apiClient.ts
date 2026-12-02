@@ -3,7 +3,7 @@ import { getApiUrl } from "./apiUrl";
 
 /**
  * Pre-configured Axios instance for TakeoutFix API calls.
- * Automatically resolves relative paths (e.g. `/api/dev-log`) to the Cloudflare backend.
+ * Automatically resolves relative API paths to the Cloudflare backend.
  */
 export const apiClient = axios.create({
   headers: {

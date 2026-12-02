@@ -4,6 +4,8 @@ import { useAuth, type AdminRole } from "../../../contexts/AuthContext"
 import { db } from "../../../firebase"
 import { collection, query, where, onSnapshot, doc, updateDoc, Timestamp } from "firebase/firestore"
 import { UserAvatar } from "../../common/UserAvatar"
+import { isSafeInternalRedirect } from "../../../lib/safeRedirect"
+import { getBrowserTheme, setBrowserTheme } from "../../../lib/browserTheme"
 import {
   Search,
   Bell,
@@ -17,7 +19,7 @@ import {
   LifeBuoy,
   MessageSquareQuote,
   Users2,
-  Sparkles,
+  Tag,
   CheckCheck,
   Inbox
 } from "lucide-react"
@@ -68,27 +70,7 @@ export default function AdminTopbar({ onMenuClick }: { onMenuClick?: () => void 
   const [notificationOpen, setNotificationOpen] = useState(false)
   const notifRef = useRef<HTMLDivElement>(null)
 
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem("takeoutfix_theme")
-      return (saved === 'dark' || saved === 'light') ? saved : 'light'
-    }
-    return 'light'
-  })
-
-  // Synchronize theme with class on HTML element
-  useEffect(() => {
-    const root = window.document.documentElement
-    if (theme === 'light') {
-      root.classList.add('light')
-      root.classList.remove('dark')
-    } else {
-      root.classList.add('dark')
-      root.classList.remove('light')
-    }
-    localStorage.setItem("takeoutfix_theme", theme)
-    window.dispatchEvent(new CustomEvent("takeoutfix-theme-changed", { detail: theme }))
-  }, [theme])
+  const [theme, setTheme] = useState(getBrowserTheme)
 
   // Listen for outer theme changes
   useEffect(() => {
@@ -253,8 +235,8 @@ export default function AdminTopbar({ onMenuClick }: { onMenuClick?: () => void 
         await updateDoc(doc(db, "notifications", notif.id), { read: true })
       } catch { /* ignore */ }
     }
-    const dest = notif.href || notif.adminLink || "/admin/support"
-    navigate(dest)
+    const dest = notif.href || notif.adminLink
+    navigate(typeof dest === "string" && isSafeInternalRedirect(dest) ? dest : "/admin/support")
   }
 
   const role = adminData?.role ?? "ADMIN"
@@ -262,16 +244,20 @@ export default function AdminTopbar({ onMenuClick }: { onMenuClick?: () => void 
   const unreadCount = notifications.length
 
   return (
-    <header className="h-16 border-b border-zinc-800 bg-zinc-950/40 backdrop-blur-md sticky top-0 z-40 flex items-center justify-between px-6 admin-topbar">
+    <header className="admin-topbar sticky top-0 z-40 flex h-16 items-center justify-between border-b border-border bg-background px-3 sm:px-6">
       
       {/* ─── BREADCRUMBS ─── */}
       <div className="flex items-center gap-2 text-sm font-semibold font-sans">
         {onMenuClick && (
           <button
+            type="button"
             onClick={onMenuClick}
-            className="md:hidden p-1.5 mr-1 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white transition-colors focus:outline-none"
+            aria-label="Open admin navigation"
+            aria-haspopup="dialog"
+            aria-controls="admin-navigation"
+            className="mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring md:hidden"
           >
-            <Menu className="w-4 h-4" />
+            <Menu aria-hidden="true" className="h-4 w-4" />
           </button>
         )}
         <span className="hidden sm:inline text-zinc-500 hover:text-zinc-400 transition-colors cursor-pointer">TakeoutFix</span>
@@ -309,7 +295,7 @@ export default function AdminTopbar({ onMenuClick }: { onMenuClick?: () => void 
             <span className="capitalize hidden sm:inline">{currentStatus}</span>
             <ChevronDown className="w-3 h-3 text-zinc-500 hidden sm:inline" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent className="bg-zinc-900 border-zinc-800 text-zinc-200 min-w-[120px] p-1 shadow-2xl">
+          <DropdownMenuContent className="bg-zinc-900 border-zinc-800 text-zinc-200 min-w-[120px] p-1 shadow-md">
             <DropdownMenuLabel className="text-[10px] text-zinc-500 uppercase tracking-wider px-2 py-1">Set Status</DropdownMenuLabel>
             <DropdownMenuSeparator className="bg-zinc-800" />
             <DropdownMenuItem onClick={() => handleStatusChange('online')} className="flex items-center gap-2 px-2 py-1.5 text-xs focus:bg-zinc-800 rounded cursor-pointer">
@@ -329,7 +315,7 @@ export default function AdminTopbar({ onMenuClick }: { onMenuClick?: () => void 
 
         {/* Theme Toggle Button */}
         <button 
-          onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+          onClick={() => setBrowserTheme(theme === 'light' ? 'dark' : 'light')}
           className={`btn-theme-toggle-navbar hidden sm:flex p-1.5 rounded-full border hover:scale-[1.02] focus:outline-none transition-all items-center justify-center ${
             theme === 'light'
               ? 'bg-zinc-100 border-zinc-200 text-zinc-800 hover:bg-zinc-200 hover:text-zinc-900'
@@ -361,7 +347,7 @@ export default function AdminTopbar({ onMenuClick }: { onMenuClick?: () => void 
 
           {/* Real-time Notification Dropdown Popover */}
           {notificationOpen && (
-            <div className="absolute right-0 top-full mt-2 w-80 max-w-[90vw] bg-zinc-950 border border-zinc-800 rounded-xl py-2 shadow-2xl backdrop-blur-2xl z-[100] animate-in fade-in slide-in-from-top-2 duration-200 text-left">
+            <div className="absolute right-0 top-full mt-2 w-80 max-w-[90vw] bg-zinc-950 border border-zinc-800 rounded-xl py-2 shadow-md z-[100] animate-in fade-in slide-in-from-top-2 duration-200 text-left">
               <div className="px-4 py-2 border-b border-zinc-800/80 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-white uppercase tracking-wider">Alerts & Queue</span>
@@ -413,7 +399,7 @@ export default function AdminTopbar({ onMenuClick }: { onMenuClick?: () => void 
                     } else if (isPromo) {
                       badgeColor = "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
                       badgeLabel = "Global Offer"
-                      IconComponent = Sparkles
+                      IconComponent = Tag
                     }
 
                     return (
@@ -462,7 +448,7 @@ export default function AdminTopbar({ onMenuClick }: { onMenuClick?: () => void 
             <UserAvatar src={adminData?.photoURL} name={adminData?.displayName} className="w-7 h-7" />
             <ChevronDown className="w-3 h-3 text-zinc-500 hidden sm:inline" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent className="bg-zinc-900 border-zinc-800 text-zinc-200 min-w-[200px] p-1 shadow-2xl mr-2">
+          <DropdownMenuContent className="bg-zinc-900 border-zinc-800 text-zinc-200 min-w-[200px] p-1 shadow-md mr-2">
             <div className="px-3 py-2 border-b border-zinc-800">
               <div className="text-xs font-semibold text-zinc-200 truncate">{adminData?.displayName || "Admin"}</div>
               <div className="text-[10px] text-zinc-500 truncate mt-0.5">{adminData?.email}</div>

@@ -23,3 +23,14 @@ test('does not retry the original name when creating a candidate fails', async (
   await assert.rejects(getUniqueFileHandle(dir, 'photo.jpg'), { name: 'NotFoundError' });
   assert.deepEqual(created, ['photo (1).jpg']);
 });
+
+test('skips names occupied by directories and does not hide other lookup errors', async () => {
+  const dir = { async getFileHandle(name, options) {
+    if (name === 'photo.jpg') throw new DOMException('existing directory', 'TypeMismatchError');
+    if (name === 'blocked.jpg') throw new DOMException('denied', 'NotAllowedError');
+    if (options?.create) return { name };
+    throw new DOMException('missing', 'NotFoundError');
+  } };
+  assert.equal((await getUniqueFileHandle(dir, 'photo.jpg')).name, 'photo (1).jpg');
+  await assert.rejects(getUniqueFileHandle(dir, 'blocked.jpg'), { name: 'NotAllowedError' });
+});

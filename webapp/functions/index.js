@@ -2,12 +2,19 @@ const admin = require("firebase-admin");
 const { getFirestore } = require("firebase-admin/firestore");
 const { onRequest } = require("firebase-functions/v2/https");
 const express = require("express");
-const cors = require("cors");
 const crypto = require("crypto");
+const { calculateUpgradeBasisPoints, reserveUpgradeAttempt } = require("./lib/upgradeDiscount");
+const { requireEnabledCheckout } = require("./lib/checkoutAvailability");
+const { isGatewayAuthorized, requirePaymentAdmin, findGatewayUser, limitGatewayActions } = require("./lib/gatewayAuth");
+const { requestDodo, fetchDodoCatalogue } = require("./lib/dodoRequest");
+const { readDodoCataloguePrice } = require("./lib/dodoCataloguePrice.mjs");
+const { fetchUsdExchangeRates } = require("./lib/exchangeRates");
+const { hasDodoWebhookEnvelope, verifyDodoWebhook } = require("./lib/verifyDodoWebhook");
 
 // Initialize Firebase Admin SDK
 admin.initializeApp();
 const db = getFirestore();
+const authorizePaymentAdmin = requirePaymentAdmin(admin.auth());
 
 // Decrypt sensitive keys stored in Firestore using AES-256-GCM
 const decryptFirestoreValue = (val) => {
@@ -35,7 +42,7 @@ const decryptFirestoreValue = (val) => {
     decrypted += decipher.final("utf8");
     return decrypted;
   } catch (err) {
-    console.error("❌ Failed to decrypt Firestore value:", err.message);
+    console.error("❌ Failed to decrypt Firestore value.");
     return "";
   }
 };
@@ -66,7 +73,7 @@ const resolveDodoCredentials = async (db) => {
         }
       }
     } catch (e) {
-      console.error("Failed to read Dodo API key from Firestore:", e);
+      console.error("Failed to read Dodo API key from Firestore.");
     }
   } else {
     isTestMode = dodoApiKey.startsWith("sk_test_") || dodoApiKey.startsWith("test_");
@@ -108,7 +115,7 @@ const getBackendPlanPriceValue = async (db, planKey, regionKey) => {
     if (!tierDoc.exists) throw new Error("Pricing tier is not configured.");
     firestoreConfig = tierDoc.data();
   } catch (err) {
-    console.error("Failed to read pricing_tiers:", err);
+    console.error("Failed to read pricing_tiers.");
     throw err;
   }
 
@@ -146,9 +153,10 @@ const getBackendPlanPriceValue = async (db, planKey, regionKey) => {
       }
 
       if (timeOk && capOk) {
+        // Admin panel writes discounts to campaigns/{id}/discounts/{planCode} with regionCode+discountValue fields
         const targetsSnap = await db.collection("campaigns")
           .doc(campaignDoc.id)
-          .collection("targets")
+          .collection("discounts")
           .where("regionCode", "==", regionKey)
           .where("planCode", "==", planKey)
           .limit(1)
@@ -163,7 +171,7 @@ const getBackendPlanPriceValue = async (db, planKey, regionKey) => {
       }
     }
   } catch (err) {
-    console.error("Failed to lookup active campaign discount on backend:", err);
+    console.error("Failed to lookup active campaign discount on backend.");
     throw err;
   }
 
@@ -180,11 +188,9 @@ const getBackendPlanPriceValue = async (db, planKey, regionKey) => {
 
 const app = express();
 
-// Enable CORS for all origins (useful when called from AI platforms or local test environments)
-app.use(cors({ origin: true }));
 app.use(express.json({
   verify: (req, res, buf) => {
-    req.rawBody = buf.toString();
+    req.rawBody = buf;
   }
 }));
 
@@ -192,17 +198,7 @@ app.use(express.json({
  * Security Middleware: Validates API Key header to prevent abuse.
  */
 const authenticateApiKey = (req, res, next) => {
-  const customSecretKey = String(process.env.GATEWAY_API_KEY || "").trim();
-
-  const headerKey = req.headers["x-api-key"];
-  let bearerKey = "";
-  if (req.headers.authorization && req.headers.authorization.startsWith("Bearer ")) {
-    bearerKey = req.headers.authorization.split("Bearer ")[1];
-  }
-
-  const providedKey = String(headerKey || bearerKey || "").trim();
-
-  if (!providedKey || providedKey !== customSecretKey) {
+  if (!isGatewayAuthorized(req.headers, process.env.GATEWAY_API_KEY)) {
     return res.status(401).json({
       error: "Unauthorized",
       message: "Invalid or missing API key in headers. Provide 'x-api-key' or Bearer Token."
@@ -212,64 +208,18 @@ const authenticateApiKey = (req, res, next) => {
   next();
 };
 
-// Verification helper for Dodo Payments Webhooks (Standard Webhooks Specification)
-const verifyDodoWebhook = (req, webhookSecret) => {
-  const webhookId = req.headers["webhook-id"];
-  const webhookTimestamp = req.headers["webhook-timestamp"];
-  const webhookSignature = req.headers["webhook-signature"];
-
-  if (!webhookId || !webhookTimestamp || !webhookSignature || !webhookSecret) {
-    return false;
-  }
-  if (typeof webhookTimestamp !== "string" || !/^\d+$/.test(webhookTimestamp) ||
-      Math.abs(Math.floor(Date.now() / 1000) - Number(webhookTimestamp)) > 300) {
-    return false;
-  }
-
-  let secretStr = webhookSecret;
-  if (secretStr.startsWith("whsec_")) {
-    secretStr = secretStr.substring(6);
-  }
-
-  let secretBuffer;
-  try {
-    secretBuffer = Buffer.from(secretStr, "base64");
-  } catch (err) {
-    console.error("Failed to decode webhook secret from base64:", err);
-    return false;
-  }
-
-  const rawBody = req.rawBody || JSON.stringify(req.body);
-  const signedContent = `${webhookId}.${webhookTimestamp}.${rawBody}`;
-
-  const crypto = require("crypto");
-  const computedHash = crypto
-    .createHmac("sha256", secretBuffer)
-    .update(signedContent)
-    .digest("base64");
-
-  const signatures = webhookSignature.split(" ");
-  for (const sig of signatures) {
-    const parts = sig.split(",");
-    if (parts.length === 2 && parts[0] === "v1") {
-      const signatureHash = parts[1];
-      const computedBuffer = Buffer.from(computedHash);
-      const signatureBuffer = Buffer.from(signatureHash);
-      if (computedBuffer.length === signatureBuffer.length &&
-        crypto.timingSafeEqual(computedBuffer, signatureBuffer)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
-};
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Dodo Payments Webhook handler
 // ─────────────────────────────────────────────────────────────────────────────
 app.post("/dodo-webhook", async (req, res) => {
+  if (!hasDodoWebhookEnvelope(req)) {
+    return res.status(401).json({ error: "Invalid signature" });
+  }
   let webhookSecret = process.env.DODO_WEBHOOK_KEY;
+
+  const endpointEnvironment = process.env.DODO_WEBHOOK_ENVIRONMENT;
+  const verifiedPaymentEnvironment = webhookSecret && webhookSecret !== "dodo-webhook-secret-placeholder"
+    && (endpointEnvironment === "live" || endpointEnvironment === "test") ? endpointEnvironment : null;
 
   if (!webhookSecret) {
     try {
@@ -278,7 +228,7 @@ app.post("/dodo-webhook", async (req, res) => {
         webhookSecret = decryptFirestoreValue(secureSnap.data().dodo_webhook_key);
       }
     } catch (err) {
-      console.error("Failed to read secure settings from Firestore:", err);
+      console.error("Failed to read secure settings from Firestore.");
     }
   }
 
@@ -296,8 +246,6 @@ app.post("/dodo-webhook", async (req, res) => {
     return res.status(400).json({ error: "Missing type or data in payload." });
   }
 
-  console.log(`Processing Dodo webhook event: ${type}`);
-
   if (type === "payment.succeeded") {
     const userId = data.metadata?.userId || data.metadata?.userid;
     const plan = data.metadata?.plan || data.metadata?.plankey;
@@ -311,7 +259,8 @@ app.post("/dodo-webhook", async (req, res) => {
     try {
       const globalSnapshot = await db.collection("settings").doc("global").get();
       const globalData = globalSnapshot.exists ? globalSnapshot.data() : null;
-      const productMap = globalData?.dodo_test_mode === true
+      const isTestMode = verifiedPaymentEnvironment ? verifiedPaymentEnvironment === "test" : globalData?.dodo_test_mode === true;
+      const productMap = isTestMode
         ? globalData?.dodo_products_test
         : (globalData?.dodo_products_live || globalData?.dodo_products);
       const expectedProduct = productMap?.[regionCode]?.[plan];
@@ -323,72 +272,67 @@ app.post("/dodo-webhook", async (req, res) => {
         return res.status(400).json({ error: "Payment product does not match the requested plan." });
       }
       const timestamp = Date.now();
-      const txId = data.payment_id || `TXN-DODO-${timestamp}`;
+      const txId = data.payment_id;
+      if (typeof txId !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(txId)) {
+        return res.status(400).json({ error: "Invalid payment identifier." });
+      }
       const userEmail = data.customer?.email || "";
-      const amount = data.total_amount || 0;
-      const currency = data.currency || "USD";
+      const amount = Number.isSafeInteger(data.total_amount) && data.total_amount >= 0 ? data.total_amount : null;
+      const currency = typeof data.currency === "string" && /^[A-Z]{3}$/.test(data.currency) ? data.currency : null;
       const discountCode = (data.discount_code || data.coupon_code || "").toUpperCase();
 
-      // 1. Create Transaction Document (existing behaviour preserved)
-      await db.collection("transactions").doc(txId).set({
-        txId,
-        uid: userId,
-        email: userEmail,
-        displayName: userEmail.split("@")[0] || "Dodo Customer",
-        plan,
-        amount,
-        currency,
-        displayAmount: `${currency === "INR" ? "₹" : "$"}${amount}`,
-        status: "succeeded",
-        timestamp,
-        paymentMethod: "Dodo Payments",
-        cardLast4: null
-      });
-
-      // 2. Update User Document — plan-aware logic
-      if (plan === 'recovery_pass') {
-        // Recovery Pass: repeatable, stackable, timed — NOT a subscription
-        // Read configured duration from Firestore settings (default 24h)
-        let passHours = 24;
-        try {
-          const settingsSnap = await db.collection("settings").doc("global").get();
-          if (settingsSnap.exists) {
-            const h = settingsSnap.data().recoveryPassHours;
-            if (typeof h === 'number' && h > 0) passHours = h;
+      const transactionRef = db.collection("transactions").doc(txId);
+      const userRef = db.collection("users").doc(userId);
+      const applied = await db.runTransaction(async (transaction) => {
+        const payment = await transaction.get(transactionRef);
+        if (payment.get("entitlementApplied") === true) {
+          if (payment.get("uid") !== userId || payment.get("plan") !== plan) {
+            throw new Error("Payment identifier already belongs to a different purchase.");
           }
-        } catch (e) {
-          console.warn("Could not read recoveryPassHours from settings, defaulting to 24h:", e);
+          return false;
         }
 
-        const passMs = passHours * 60 * 60 * 1000;
+        const profile = await transaction.get(userRef);
+        const PLAN_RANK = { free: 0, recovery_pass: 1, pro: 2, super: 3 };
+        const existingPlan = profile.get("plan") || "free";
+        const canUpgradePlan = (PLAN_RANK[existingPlan] || 0) <= (PLAN_RANK[plan] || 0);
 
-        // Fetch current user doc to check existing expiresAt
-        const userSnap = await db.collection("users").doc(userId).get();
-        const currentExpiresAt = userSnap.exists ? (userSnap.data().expiresAt || 0) : 0;
+        let accountUpdate;
+        if (plan === "recovery_pass") {
+          const hours = globalData?.recoveryPassHours;
+          const passHours = typeof hours === "number" && Number.isFinite(hours) && hours > 0 ? hours : 24;
+          const previousExpiry = profile.get("expiresAt");
+          const baseTime = Number.isFinite(previousExpiry) ? Math.max(timestamp, previousExpiry) : timestamp;
+          const expiresAt = baseTime + passHours * 60 * 60 * 1000;
+          accountUpdate = canUpgradePlan
+            ? { plan, expiresAt, updatedAt: timestamp }
+            : { updatedAt: timestamp };
+        } else {
+          accountUpdate = canUpgradePlan
+            ? { plan, usedBytes: 0, usedFiles: 0, expiresAt: null, updatedAt: timestamp }
+            : { updatedAt: timestamp };
+        }
 
-        // Stack: if still active add to remaining time, otherwise start fresh from now
-        const baseTime = (currentExpiresAt > timestamp) ? currentExpiresAt : timestamp;
-        const newExpiresAt = baseTime + passMs;
-
-        await db.collection("users").doc(userId).set({
-          plan: 'recovery_pass',
-          expiresAt: newExpiresAt,
-          updatedAt: timestamp
-          // NOTE: do NOT reset usedBytes/usedFiles — quota resets per pass window are not needed
-          // since recovery_pass is now unlimited within its time window
-        }, { merge: true });
-
-        console.log(`Recovery Pass stacked for user ${userId}: +${passHours}h → expires ${new Date(newExpiresAt).toISOString()}`);
-      } else {
-        // Pro / Super: lifetime — no expiry, reset usage counters
-        await db.collection("users").doc(userId).set({
+        transaction.set(transactionRef, {
+          txId,
+          uid: userId,
+          email: userEmail,
+          displayName: userEmail.split("@")[0] || "Dodo Customer",
           plan,
-          usedBytes: 0,
-          usedFiles: 0,
-          expiresAt: null,
-          updatedAt: timestamp
+          amount,
+          currency,
+          status: "succeeded",
+          timestamp,
+          paymentMethod: "Dodo Payments",
+          cardLast4: null,
+          verifiedPaymentEnvironment,
+          entitlementApplied: true
         }, { merge: true });
-      }
+        transaction.set(userRef, accountUpdate, { merge: true });
+        return true;
+      });
+
+      if (!applied) return res.status(200).json({ received: true });
 
       // 3. Find active campaign → increment currentPurchaseCount → auto-expire if cap hit
       let activeCampaignId = null;
@@ -421,7 +365,7 @@ app.post("/dodo-webhook", async (req, res) => {
           console.log(`Campaign ${campaignDoc.id} purchase count incremented.`);
         }
       } catch (err) {
-        console.error("Failed to update campaign purchase count:", err);
+        console.error("Failed to update campaign purchase count.");
       }
 
       // 4. Find matching coupon → increment usedCount
@@ -439,10 +383,9 @@ app.post("/dodo-webhook", async (req, res) => {
               usedCount: (couponDoc.data().usedCount || 0) + 1,
               updatedAt: timestamp
             });
-            console.log(`Coupon ${discountCode} usedCount incremented.`);
           }
         } catch (err) {
-          console.error("Failed to update coupon usedCount:", err);
+          console.error("Failed to update coupon usedCount.");
         }
       }
 
@@ -472,11 +415,9 @@ app.post("/dodo-webhook", async (req, res) => {
         description: `Purchased ${plan} via Dodo Payments for ${currency} ${amount}${discountCode ? ` using coupon ${discountCode}` : ""}`,
         timestamp
       });
-
-      console.log(`User ${userId} upgraded to ${plan}.`);
     } catch (err) {
-      console.error("Failed to update user license in Firestore:", err);
-      return res.status(500).json({ error: "Database update failure", message: err.message });
+      console.error("Failed to update user license in Firestore.");
+      return res.status(500).json({ error: "Database update failure" });
     }
   }
 
@@ -512,6 +453,7 @@ app.post("/create-dodo-upgrade-discount", async (req, res) => {
   }
 
   try {
+    if (!await requireEnabledCheckout(db, res)) return;
     // 1. Fetch user data to confirm active plan is pro
     const userDoc = await db.collection("users").doc(userId).get();
     if (!userDoc.exists) {
@@ -521,6 +463,11 @@ app.post("/create-dodo-upgrade-discount", async (req, res) => {
     const userData = userDoc.data();
     if (userData.plan !== "pro") {
       return res.status(400).json({ error: "Only users with active 'pro' plan can upgrade to 'super'." });
+    }
+
+    const retryAfter = await reserveUpgradeAttempt(db, userId);
+    if (retryAfter > 0) {
+      return res.set("Retry-After", String(retryAfter)).status(429).json({ error: "Too many upgrade requests. Try again shortly." });
     }
 
     // 2. Fetch how much they paid for pro
@@ -539,7 +486,7 @@ app.post("/create-dodo-upgrade-discount", async (req, res) => {
         purchaseCurrency = logsSnap.docs[0].data().currency;
       }
     } catch (logErr) {
-      console.warn("Failed to query previous pro purchases:", logErr.message);
+      console.warn("Failed to query previous pro purchases.");
       return res.status(503).json({ error: "Unable to verify your previous purchase. Please try again later." });
     }
 
@@ -553,7 +500,6 @@ app.post("/create-dodo-upgrade-discount", async (req, res) => {
       return res.status(500).json({ error: "Invalid plan prices retrieved." });
     }
 
-    const { calculateUpgradeBasisPoints } = require("./lib/upgradeDiscount");
     const basisPoints = calculateUpgradeBasisPoints(amountPaidForPro, purchaseCurrency, pSuper.amount, pSuper.currency);
     if (basisPoints === null) {
       return res.status(409).json({ error: "Purchase and upgrade prices cannot be compared. Please contact support." });
@@ -597,31 +543,11 @@ app.post("/create-dodo-upgrade-discount", async (req, res) => {
       metadata: { userId, targetPlan, upgradeType: "pro_to_super" }
     });
 
-    const https = require("https");
-    const dodoResponse = await new Promise((resolve, reject) => {
-      const options = {
-        hostname: dodoHost,
-        path: "/discounts",
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${dodoApiKey}`,
-          "Content-Length": Buffer.byteLength(dodoPayload)
-        }
-      };
-      const request = https.request(options, (response) => {
-        let body = "";
-        response.on("data", (chunk) => { body += chunk; });
-        response.on("end", () => resolve({ statusCode: response.statusCode, body }));
-      });
-      request.on("error", reject);
-      request.write(dodoPayload);
-      request.end();
-    });
+    const dodoResponse = await requestDodo(dodoHost, dodoApiKey, "POST", "/discounts", dodoPayload);
 
     if (dodoResponse.statusCode >= 300) {
-      console.error("Dodo Discount creation error:", dodoResponse.body);
-      return res.status(dodoResponse.statusCode).json({ error: "Failed to create Dodo discount coupon.", details: dodoResponse.body });
+      console.error("Dodo discount creation failed:", dodoResponse.statusCode);
+      return res.status(dodoResponse.statusCode).json({ error: "Failed to create Dodo discount coupon." });
     }
 
     return res.json({
@@ -633,8 +559,8 @@ app.post("/create-dodo-upgrade-discount", async (req, res) => {
     });
 
   } catch (err) {
-    console.error("create-dodo-upgrade-discount error:", err);
-    return res.status(500).json({ error: err.message });
+    console.error("Dodo upgrade checkout failed.");
+    return res.status(500).json({ error: "Unable to create the upgrade discount. Please try again later." });
   }
 });
 
@@ -650,68 +576,80 @@ app.post("/accept-invite", async (req, res) => {
   let userId;
   let userName;
   try {
-    const decodedToken = await admin.auth().verifyIdToken(idToken);
+    const decodedToken = await admin.auth().verifyIdToken(idToken, true);
+    if (!decodedToken.email_verified || typeof decodedToken.email !== "string") {
+      return res.status(403).json({ error: "A verified email address is required." });
+    }
     userId = decodedToken.uid;
     userEmail = decodedToken.email;
     userName = decodedToken.name || "Admin User";
   } catch (err) {
-    return res.status(401).json({ error: "Unauthorized ID token.", details: err.message });
+    return res.status(401).json({ error: "Unauthorized ID token." });
   }
 
-  const { inviteId } = req.body;
-  if (!inviteId) {
-    return res.status(400).json({ error: "inviteId is required." });
+  const { inviteId } = req.body || {};
+  if (typeof inviteId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(inviteId)) {
+    return res.status(400).json({ error: "Invalid invitation ID." });
   }
 
   try {
-    const inviteDoc = await db.collection("adminInvites").doc(inviteId).get();
-    if (!inviteDoc.exists) {
-      return res.status(404).json({ error: "Invitation not found." });
-    }
+    const inviteRef = db.collection("adminInvites").doc(inviteId);
+    const result = await db.runTransaction(async (tx) => {
+      const inviteDoc = await tx.get(inviteRef);
+      if (!inviteDoc.exists) {
+        return { status: 404, error: "Invitation not found." };
+      }
 
-    const invite = inviteDoc.data();
-    if (invite.status !== "pending") {
-      return res.status(400).json({ error: `This invitation is already ${invite.status}.` });
-    }
+      const invite = inviteDoc.data();
+      if (invite.status !== "pending") {
+        return { status: 400, error: `This invitation is already ${invite.status}.` };
+      }
 
-    if (invite.email.toLowerCase() !== userEmail.toLowerCase()) {
-      return res.status(403).json({ error: "This invitation is for a different email address." });
-    }
+      if (typeof invite.email !== "string" || invite.email.toLowerCase() !== userEmail.toLowerCase()) {
+        return { status: 403, error: "This invitation is for a different email address." };
+      }
 
-    const now = Date.now();
-    const expiresAtMs = invite.expiresAt?.seconds ? invite.expiresAt.seconds * 1000 : new Date(invite.expiresAt).getTime();
-    if (now > expiresAtMs) {
-      await db.collection("adminInvites").doc(inviteId).update({ status: "expired" });
-      return res.status(400).json({ error: "This invitation has expired (valid for 72 hours)." });
-    }
+      const allowedRoles = ["SUPER_ADMIN", "ADMIN", "SUPPORT", "MODERATOR", "DEVELOPER"];
+      const role = allowedRoles.includes(invite.role) ? invite.role : null;
+      if (!role) {
+        return { status: 400, error: "Invalid invitation role." };
+      }
 
-    // 1. Mark invite as accepted
-    await db.collection("adminInvites").doc(inviteId).update({
-      status: "accepted",
-      acceptedAt: now,
-      acceptedUid: userId
+      const now = Date.now();
+      const expiresAtMs = invite.expiresAt?.seconds ? invite.expiresAt.seconds * 1000 : new Date(invite.expiresAt).getTime();
+      if (!Number.isFinite(expiresAtMs) || now >= expiresAtMs) {
+        tx.update(inviteRef, { status: "expired" });
+        return { status: 400, error: "This invitation has expired (valid for 72 hours)." };
+      }
+
+      tx.update(inviteRef, {
+        status: "accepted",
+        acceptedAt: now,
+        acceptedUid: userId
+      });
+      tx.set(db.collection("admins").doc(userId), {
+        uid: userId,
+        email: userEmail,
+        displayName: userName,
+        role,
+        status: "online",
+        lastSeen: now,
+        createdAt: now
+      }, { merge: true });
+      tx.set(db.collection("users").doc(userId), {
+        isAdmin: true
+      }, { merge: true });
+
+      return { status: 200 };
     });
 
-    // 2. Create the admin document in admins collection
-    await db.collection("admins").doc(userId).set({
-      uid: userId,
-      email: userEmail,
-      displayName: userName,
-      role: invite.role || "ADMIN",
-      status: "online",
-      lastSeen: now,
-      createdAt: now
-    }, { merge: true });
-
-    // 3. Update the user document to set isAdmin: true
-    await db.collection("users").doc(userId).set({
-      isAdmin: true
-    }, { merge: true });
-
+    if (result.status !== 200) {
+      return res.status(result.status).json({ error: result.error });
+    }
     return res.json({ success: true, message: "Invitation accepted successfully." });
   } catch (err) {
-    console.error("accept-invite error:", err);
-    return res.status(500).json({ error: err.message });
+    console.error("accept-invite error.");
+    return res.status(500).json({ error: "The gateway request could not be completed." });
   }
 });
 
@@ -725,15 +663,18 @@ app.post("/decline-invite", async (req, res) => {
   const idToken = authHeader.split("Bearer ")[1];
   let userEmail;
   try {
-    const decodedToken = await admin.auth().verifyIdToken(idToken);
+    const decodedToken = await admin.auth().verifyIdToken(idToken, true);
+    if (!decodedToken.email_verified || typeof decodedToken.email !== "string") {
+      return res.status(403).json({ error: "A verified email address is required." });
+    }
     userEmail = decodedToken.email;
   } catch (err) {
-    return res.status(401).json({ error: "Unauthorized ID token.", details: err.message });
+    return res.status(401).json({ error: "Unauthorized ID token." });
   }
 
-  const { inviteId } = req.body;
-  if (!inviteId) {
-    return res.status(400).json({ error: "inviteId is required." });
+  const { inviteId } = req.body || {};
+  if (typeof inviteId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(inviteId)) {
+    return res.status(400).json({ error: "Invalid invitation ID." });
   }
 
   try {
@@ -747,7 +688,7 @@ app.post("/decline-invite", async (req, res) => {
       return res.status(400).json({ error: `This invitation is already ${invite.status}.` });
     }
 
-    if (invite.email.toLowerCase() !== userEmail.toLowerCase()) {
+    if (typeof invite.email !== "string" || invite.email.toLowerCase() !== userEmail.toLowerCase()) {
       return res.status(403).json({ error: "This invitation belongs to a different email address." });
     }
 
@@ -759,13 +700,13 @@ app.post("/decline-invite", async (req, res) => {
 
     return res.json({ success: true, message: "Invitation declined." });
   } catch (err) {
-    console.error("decline-invite error:", err);
-    return res.status(500).json({ error: err.message });
+    console.error("decline-invite error.");
+    return res.status(500).json({ error: "The gateway request could not be completed." });
   }
 });
 
 // Route: POST /get-dodo-product
-app.post("/get-dodo-product", authenticateApiKey, async (req, res) => {
+app.post("/get-dodo-product", authenticateApiKey, authorizePaymentAdmin, limitGatewayActions(db), async (req, res) => {
   const { productId } = req.body;
   if (!productId) {
     return res.status(400).json({ error: "productId is required." });
@@ -778,27 +719,10 @@ app.post("/get-dodo-product", authenticateApiKey, async (req, res) => {
   }
 
   try {
-    const dodoResponse = await new Promise((resolve, reject) => {
-      const https = require("https");
-      const options = {
-        hostname: dodoHost,
-        path: `/products/${productId}`,
-        method: "GET",
-        headers: {
-          "Authorization": `Bearer ${dodoApiKey}`
-        }
-      };
-      const request = https.request(options, (response) => {
-        let body = "";
-        response.on("data", (chunk) => { body += chunk; });
-        response.on("end", () => resolve({ statusCode: response.statusCode, body }));
-      });
-      request.on("error", reject);
-      request.end();
-    });
+    const dodoResponse = await requestDodo(dodoHost, dodoApiKey, "GET", `/products/${encodeURIComponent(productId)}`);
 
     if (dodoResponse.statusCode >= 300) {
-      return res.status(dodoResponse.statusCode).json({ error: "Dodo API returned an error", details: dodoResponse.body });
+      return res.status(dodoResponse.statusCode).json({ error: "Dodo API returned an error" });
     }
 
     const parsed = JSON.parse(dodoResponse.body);
@@ -817,8 +741,8 @@ app.post("/get-dodo-product", authenticateApiKey, async (req, res) => {
       currency: currency
     });
   } catch (err) {
-    console.error("get-dodo-product error:", err);
-    return res.status(500).json({ error: err.message });
+    console.error("get-dodo-product error.");
+    return res.status(500).json({ error: "The gateway request could not be completed." });
   }
 });
 
@@ -826,31 +750,14 @@ app.post("/get-dodo-product", authenticateApiKey, async (req, res) => {
  * Helper: Query Dodo Payments discounts list by code
  */
 const fetchDiscountByCode = (dodoHost, dodoApiKey, code) => {
-  const https = require("https");
-  return new Promise((resolve, reject) => {
-    const options = {
-      hostname: dodoHost,
-      path: `/discounts?code=${encodeURIComponent(code)}`,
-      method: "GET",
-      headers: {
-        "Authorization": `Bearer ${dodoApiKey}`
-      }
-    };
-    const request = https.request(options, (response) => {
-      let body = "";
-      response.on("data", (chunk) => { body += chunk; });
-      response.on("end", () => resolve({ statusCode: response.statusCode, body }));
-    });
-    request.on("error", reject);
-    request.end();
-  });
+  return requestDodo(dodoHost, dodoApiKey, "GET", `/discounts?code=${encodeURIComponent(code)}`);
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /sync-coupon — Creates Dodo discount codes for each coupon target
 // Called from Admin Panel "Sync to Dodo" button (requires API key auth below)
 // ─────────────────────────────────────────────────────────────────────────────
-app.post("/sync-coupon", authenticateApiKey, async (req, res) => {
+app.post("/sync-coupon", authenticateApiKey, authorizePaymentAdmin, limitGatewayActions(db), async (req, res) => {
   const { couponId } = req.body;
   if (!couponId) {
     return res.status(400).json({ error: "couponId is required." });
@@ -869,7 +776,6 @@ app.post("/sync-coupon", authenticateApiKey, async (req, res) => {
     if (!dodoApiKey) {
       return res.status(500).json({ error: "Dodo API key not configured. Save it in Admin Settings → Dodo Live API Key or Dodo Test API Key." });
     }
-    const https = require("https");
     const results = [];
 
     for (const targetDoc of targetsSnap.docs) {
@@ -922,37 +828,17 @@ app.post("/sync-coupon", authenticateApiKey, async (req, res) => {
       });
 
       try {
-        const dodoResponse = await new Promise((resolve, reject) => {
-          const options = {
-            hostname: dodoHost,
-            path: "/discounts",
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Authorization": `Bearer ${dodoApiKey}`,
-              "Content-Length": Buffer.byteLength(dodoPayload)
-            }
-          };
-          const request = https.request(options, (response) => {
-            let body = "";
-            response.on("data", (chunk) => { body += chunk; });
-            response.on("end", () => resolve({ statusCode: response.statusCode, body }));
-          });
-          request.on("error", reject);
-          request.write(dodoPayload);
-          request.end();
-        });
+        const dodoResponse = await requestDodo(dodoHost, dodoApiKey, "POST", "/discounts", dodoPayload);
 
         let parsed = {};
         try { parsed = JSON.parse(dodoResponse.body); } catch (_) { }
         let dodoCouponId = parsed.id || parsed.discount_id || null;
         let isSuccess = dodoResponse.statusCode < 300;
-        let errorMessage = isSuccess ? null : dodoResponse.body;
+        let errorMessage = isSuccess ? null : `Dodo returned HTTP ${dodoResponse.statusCode}.`;
 
         // Fallback: If coupon code already exists, fetch its existing ID
         if (!isSuccess && parsed.code === "DISCOUNT_CODE_ALREADY_EXISTS") {
           try {
-            console.log(`Coupon code ${coupon.couponCode} already exists. Querying existing discount ID from Dodo...`);
             const lookupResp = await fetchDiscountByCode(dodoHost, dodoApiKey, coupon.couponCode);
             if (lookupResp.statusCode < 300) {
               let lookupData = {};
@@ -964,12 +850,11 @@ app.post("/sync-coupon", authenticateApiKey, async (req, res) => {
                 if (dodoCouponId) {
                   isSuccess = true;
                   errorMessage = null;
-                  console.log(`Successfully retrieved existing Dodo discount ID for ${coupon.couponCode}: ${dodoCouponId}`);
                 }
               }
             }
           } catch (lookupErr) {
-            console.error("Failed to query existing discount ID:", lookupErr);
+            console.error("Failed to query existing discount ID.");
           }
         }
 
@@ -981,68 +866,23 @@ app.post("/sync-coupon", authenticateApiKey, async (req, res) => {
           syncedAt: Date.now()
         });
         results.push({ regionCode, planCode, productId, dodoCouponId, status: isSuccess ? "SUCCESS" : "FAILED" });
-      } catch (apiErr) {
+      } catch {
         await db.collection("coupons").doc(couponId).collection("sync_log").add({
           couponId, targetId: targetDoc.id, regionCode, planCode, productId,
           dodoCouponId: null, syncStatus: "FAILED",
-          errorMessage: apiErr.message,
+          errorMessage: "Could not sync the discount with Dodo.",
           syncedAt: Date.now()
         });
-        results.push({ regionCode, planCode, productId, status: "FAILED", error: apiErr.message });
+        results.push({ regionCode, planCode, productId, status: "FAILED", error: "Could not sync the discount with Dodo." });
       }
     }
 
     return res.json({ success: true, couponId, results });
   } catch (err) {
-    console.error("sync-coupon error:", err);
-    return res.status(500).json({ error: err.message });
+    console.error("sync-coupon error.");
+    return res.status(500).json({ error: "The gateway request could not be completed." });
   }
 });
-
-/**
- * Helper: Fetch USD exchange rates from open.er-api.com
- */
-const fetchUsdExchangeRates = () => {
-  return new Promise((resolve) => {
-    const https = require("https");
-    const fallback = { JPY: 150.0, CNY: 7.2 };
-    
-    const req = https.get("https://open.er-api.com/v6/latest/USD", (res) => {
-      if (res.statusCode !== 200) {
-        console.warn(`Exchange rate API returned status ${res.statusCode}. Using fallback.`);
-        return resolve(fallback);
-      }
-      
-      let data = "";
-      res.on("data", (chunk) => { data += chunk; });
-      res.on("end", () => {
-        try {
-          const parsed = JSON.parse(data);
-          if (parsed && parsed.result === "success" && parsed.rates) {
-            const jpy = parsed.rates.JPY ? Number(parsed.rates.JPY) : fallback.JPY;
-            const cny = parsed.rates.CNY ? Number(parsed.rates.CNY) : fallback.CNY;
-            console.log(`Successfully fetched dynamic USD rates: JPY=${jpy}, CNY=${cny}`);
-            return resolve({ JPY: jpy, CNY: cny });
-          }
-        } catch (e) {
-          console.warn("Failed to parse exchange rate response:", e);
-        }
-        resolve(fallback);
-      });
-    });
-    
-    req.on("error", (err) => {
-      console.warn("Error fetching exchange rates:", err.message);
-      resolve(fallback);
-    });
-    
-    req.setTimeout(5000, () => {
-      req.destroy();
-      console.warn("Exchange rate API request timed out. Using fallback.");
-      resolve(fallback);
-    });
-  });
-};
 
 /**
  * POST /sync-dodo-prices
@@ -1064,10 +904,7 @@ const fetchUsdExchangeRates = () => {
  *      https://test.dodopayments.com (test)
  *    Ref: https://docs.dodopayments.com/miscellaneous/faq#q135
  */
-app.post("/sync-dodo-prices", authenticateApiKey, async (req, res) => {
-  const https = require("https");
-
-
+app.post("/sync-dodo-prices", authenticateApiKey, authorizePaymentAdmin, limitGatewayActions(db), async (req, res) => {
   // Resolve Dodo API Key and Host
   let { dodoApiKey, dodoHost } = await resolveDodoCredentials(db);
   if (req.body && req.body.dodoApiKey) {
@@ -1083,33 +920,12 @@ app.post("/sync-dodo-prices", authenticateApiKey, async (req, res) => {
 
   // ACTION 1: fetch_products
   if (req.body && req.body.action === "fetch_products") {
-    const fetchProductsDodo = () => {
-      return new Promise((resolve) => {
-        const options = {
-          hostname: dodoHost,
-          path: "/products",
-          method: "GET",
-          headers: { "Authorization": `Bearer ${dodoApiKey}`, "Accept": "application/json" }
-        };
-        const r = https.request(options, (resp) => {
-          let body = "";
-          resp.on("data", c => body += c);
-          resp.on("end", () => {
-            try {
-              const data = JSON.parse(body);
-              if (Array.isArray(data)) resolve(data);
-              else if (Array.isArray(data.items)) resolve(data.items);
-              else if (Array.isArray(data.data)) resolve(data.data);
-              else resolve([]);
-            } catch (_) { resolve([]); }
-          });
-        });
-        r.on("error", () => resolve([]));
-        r.end();
-      });
-    };
-
-    const rawProducts = await fetchProductsDodo();
+    let rawProducts;
+    try {
+      rawProducts = await fetchDodoCatalogue(dodoHost, dodoApiKey);
+    } catch {
+      return res.status(502).json({ error: "Could not load the Dodo product catalogue." });
+    }
     const REGIONS = ["in", "cn", "jp", "eu", "t1", "t2", "t3", "t4"];
     const mappedProducts = {};
     const mappedPrices = {};
@@ -1121,17 +937,16 @@ app.post("/sync-dodo-prices", authenticateApiKey, async (req, res) => {
       const name = (p.name || "").toLowerCase();
       let plan = name.includes("super") ? "super" : name.includes("recovery") ? "recovery_pass" : name.includes("pro") ? "pro" : null;
       let region = name.includes("india") ? "in" : name.includes("europe") ? "eu" : name.includes("japan") ? "jp" : name.includes("china") ? "cn" : null;
-      let amount = p.price?.price ? p.price.price / 100 : 0;
-      let curr = p.price?.currency || "USD";
+      const price = readDodoCataloguePrice(p);
 
       if (plan && region) {
         mappedProducts[region][plan] = pId;
-        mappedPrices[region][plan] = { amount, currency: curr };
+        mappedPrices[region][plan] = price;
       } else if (plan) {
         REGIONS.forEach(r => {
           if (!mappedProducts[r][plan]) {
             mappedProducts[r][plan] = pId;
-            mappedPrices[r][plan] = { amount, currency: curr, isUniversal: true };
+            mappedPrices[r][plan] = price && { ...price, isUniversal: true };
           }
         });
       }
@@ -1151,7 +966,7 @@ app.post("/sync-dodo-prices", authenticateApiKey, async (req, res) => {
   let finalPrices = { ...prices };
   if (regionCode === "jp" || regionCode === "cn") {
     currencyCode = "USD";
-    const rates = await fetchUsdExchangeRates();
+    const rates = await fetchUsdExchangeRates({ JPY: 150, CNY: 7.2 });
     const rate = regionCode === "jp" ? rates.JPY : rates.CNY;
     for (const plan of Object.keys(finalPrices)) {
       const val = finalPrices[plan];
@@ -1176,7 +991,7 @@ app.post("/sync-dodo-prices", authenticateApiKey, async (req, res) => {
       ? (globalData.dodo_products_test || {})
       : (globalData.dodo_products_live || globalData.dodo_products || {});
   } catch (e) {
-    console.error("Failed to read settings/global:", e);
+    console.error("Failed to read settings/global.");
   }
 
   const results = [];
@@ -1198,26 +1013,7 @@ app.post("/sync-dodo-prices", authenticateApiKey, async (req, res) => {
       }
     });
 
-    return new Promise((resolve, reject) => {
-      const options = {
-        hostname: dodoHost,
-        path: `/products/${productId}`,
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${dodoApiKey}`,
-          "Content-Length": Buffer.byteLength(payload)
-        }
-      };
-      const request = https.request(options, (response) => {
-        let body = "";
-        response.on("data", (chunk) => { body += chunk; });
-        response.on("end", () => resolve({ statusCode: response.statusCode, body }));
-      });
-      request.on("error", reject);
-      request.write(payload);
-      request.end();
-    });
+    return requestDodo(dodoHost, dodoApiKey, "PATCH", `/products/${encodeURIComponent(productId)}`, payload);
   };
 
   // Helper to CREATE product on Dodo
@@ -1234,26 +1030,7 @@ app.post("/sync-dodo-prices", authenticateApiKey, async (req, res) => {
       }
     });
 
-    return new Promise((resolve, reject) => {
-      const options = {
-        hostname: dodoHost,
-        path: "/products",
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${dodoApiKey}`,
-          "Content-Length": Buffer.byteLength(payload)
-        }
-      };
-      const request = https.request(options, (response) => {
-        let body = "";
-        response.on("data", (chunk) => { body += chunk; });
-        response.on("end", () => resolve({ statusCode: response.statusCode, body }));
-      });
-      request.on("error", reject);
-      request.write(payload);
-      request.end();
-    });
+    return requestDodo(dodoHost, dodoApiKey, "POST", "/products", payload);
   };
 
   // Update or auto-create provided plans
@@ -1286,6 +1063,7 @@ app.post("/sync-dodo-prices", authenticateApiKey, async (req, res) => {
         const planName = planCode === "recovery_pass" ? "Recovery Pass" : planCode === "pro" ? "Pro Lifetime" : "Super Lifetime";
         const prodName = `TakeoutFix ${planName} — ${regionCode.toUpperCase()}`;
         const createRes = await createProductDodo(prodName, amountMinor);
+        apiResp = createRes;
         if (createRes.statusCode < 300) {
           try {
             const parsedCreate = JSON.parse(createRes.body);
@@ -1293,13 +1071,9 @@ app.post("/sync-dodo-prices", authenticateApiKey, async (req, res) => {
             updatedProductIds[planCode] = productId;
             isSuccess = true;
             actionTaken = "CREATED";
-            apiResp = createRes;
           } catch (_) {}
         }
       }
-
-      let parsed = {};
-      try { parsed = JSON.parse(apiResp?.body || "{}"); } catch (_) { }
 
       results.push({
         planCode,
@@ -1309,10 +1083,10 @@ app.post("/sync-dodo-prices", authenticateApiKey, async (req, res) => {
         envMode,
         actionTaken,
         status: isSuccess ? "SUCCESS" : "FAILED",
-        response: isSuccess ? (parsed || null) : (apiResp?.body || "Failed")
+        response: apiResp ? `Dodo returned HTTP ${apiResp.statusCode}.` : "No Dodo response was received."
       });
     } catch (e) {
-      results.push({ planCode, status: "FAILED", error: e.message });
+      results.push({ planCode, status: "FAILED", error: "Could not sync the price with Dodo." });
     }
   }
 
@@ -1327,7 +1101,7 @@ app.post("/sync-dodo-prices", authenticateApiKey, async (req, res) => {
       syncedAt: now
     });
   } catch (e) {
-    console.warn("Failed to persist price_sync_logs:", e);
+    console.warn("Failed to persist price_sync_logs.");
   }
 
   return res.json({ success: true, envMode, regionCode, currency: currencyCode, results, updatedProductIds });
@@ -1338,26 +1112,7 @@ app.use(authenticateApiKey);
 /**
  * Helper: Find a user document in Firestore by UID or Email
  */
-const findUser = async (identifier) => {
-  if (!identifier) return null;
-
-  const userDoc = await db.collection("users").doc(identifier).get();
-  if (userDoc.exists) {
-    return { id: userDoc.id, data: userDoc.data() };
-  }
-
-  const userQuery = await db.collection("users")
-    .where("email", "==", identifier)
-    .limit(1)
-    .get();
-
-  if (!userQuery.empty) {
-    const doc = userQuery.docs[0];
-    return { id: doc.id, data: doc.data() };
-  }
-
-  return null;
-};
+const findUser = (identifier) => findGatewayUser(db, identifier);
 
 /**
  * Helper: Log admin actions to /admin_activity
@@ -1374,7 +1129,7 @@ const logAdminActivity = async (action, targetUid, description) => {
       timestamp: Date.now()
     });
   } catch (error) {
-    console.error("Failed to log admin activity:", error);
+    console.error("Failed to log admin activity.");
   }
 };
 
@@ -1382,8 +1137,8 @@ const logAdminActivity = async (action, targetUid, description) => {
  * Endpoint: POST /execute
  * Routes incoming tool calls from Gemini AI Studio.
  */
-app.post("/execute", async (req, res) => {
-  const { functionName, arguments: args } = req.body;
+app.post("/execute", limitGatewayActions(db), async (req, res) => {
+  const { functionName, arguments: args } = req.body || {};
 
   if (!functionName) {
     return res.status(400).json({ error: "Missing functionName in request body." });
@@ -1435,7 +1190,7 @@ app.post("/execute", async (req, res) => {
           return res.status(400).json({ error: "Arguments 'emailOrUid' and 'newPlan' are required." });
         }
 
-        const validPlans = ["free", "single_pass", "pro", "super"];
+        const validPlans = ["free", "recovery_pass", "pro", "super"];
         if (!validPlans.includes(newPlan.toLowerCase())) {
           return res.status(400).json({ error: `Invalid plan. Must be one of: ${validPlans.join(", ")}` });
         }
@@ -1564,13 +1319,12 @@ app.post("/execute", async (req, res) => {
         });
     }
   } catch (error) {
-    console.error("Execution error:", error);
+    console.error("Execution error.");
     return res.status(500).json({
-      error: "Internal Server Error",
-      message: error.message
+      error: "The gateway request could not be completed."
     });
   }
 });
 
 // Expose HTTPS Cloud Function
-exports.geminiToolGateway = onRequest(app);
+exports.geminiToolGateway = onRequest({ cors: false, secrets: ["GATEWAY_API_KEY"] }, app);

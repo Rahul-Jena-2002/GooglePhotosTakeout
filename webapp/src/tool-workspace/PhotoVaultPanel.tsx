@@ -442,7 +442,7 @@ export function PhotoVaultPanel() {
 <body>
   <div class="card">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 24px;">
-      <h1>🛡️ PhotoVault Verification Certificate</h1>
+      <h1>PhotoVault Verification Certificate</h1>
       <span class="badge ${outcome === 'VERIFIED' ? 'verified' : outcome === 'DIFFERENCES FOUND' ? 'diff' : 'incomplete'}">${outcome}</span>
     </div>
     <p style="color:#a1a1aa; font-size:14px; line-height:1.6;">
@@ -711,7 +711,7 @@ export function PhotoVaultPanel() {
           <div className="text-right text-xs font-mono">
             <span className="text-zinc-500 dark:text-zinc-400">{statusMessage}</span>
             {throughputMbps > 0 && verState === 'hashing' && (
-              <span className="text-emerald-600 dark:text-emerald-400 font-bold ml-3">⚡ {throughputMbps} MB/s</span>
+              <span className="text-emerald-600 dark:text-emerald-400 font-bold ml-3">{throughputMbps} MB/s</span>
             )}
           </div>
         </div>

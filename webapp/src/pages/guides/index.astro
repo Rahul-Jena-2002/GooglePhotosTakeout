@@ -1,192 +1,82 @@
 ---
 export const prerender = true;
 import Layout from "../../layouts/Layout.astro";
-import Icon from "../../components/ui/Icon.astro";
 
-const guides = [
+const groups = [
   {
-    slug: "google-takeout-json-metadata-explained",
-    title: "Why Google Takeout Has Separate Photo Details Files",
-    description: "Learn what the extra .json files are for, how to match one to a photo, and what to check before restoring dates or locations.",
-    category: "Photo dates and details",
-    badgeColor: "text-indigo-700 dark:text-indigo-400 bg-indigo-500/10 border-indigo-500/20",
-    readTime: "About 6 min",
-    updatedAt: "2026-11-19",
-    icon: "cpu"
+    title: "Fix dates and locations",
+    guides: [
+      { href: "/guides/restore-photo-metadata", title: "Find and recover missing photo metadata", description: "Check which date changed and recover available dates, GPS, or EXIF details from an original, backup, or Takeout JSON file." },
+      { href: "/guides/google-takeout-json-metadata-explained", title: "Understand Google Takeout JSON files", description: "See what the extra files contain and how to check whether one belongs to your photo." },
+      { href: "/guides/google-takeout-missing-photo-location", title: "Recover a missing photo location", description: "Find out whether your export contains usable coordinates and check the location on a restored copy." },
+      { href: "/guides/google-takeout-heic-live-photos-metadata", title: "HEIC, Live Photos, and Motion Photos in Google Takeout", description: "See why Google Takeout splits Live Photos into separate files and how to keep still and video pairs matched." },
+      { href: "/guides/google-takeout-video-timestamps-quicktime-utc", title: "Fix shifted MP4 and MOV video timestamps", description: "Understand why QuickTime UTC tags shift video dates by timezone hours and how to verify them." },
+    ],
   },
   {
-    slug: "how-to-save-takeout-photos-to-hard-drive-nas-cloud",
-    title: "Save Your Google Takeout Photos Safely",
-    description: "Unpack your download, try a small group of photos, and make a second copy before moving your full library.",
-    category: "Keep a safe backup",
-    badgeColor: "text-emerald-800 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
-    readTime: "About 6 min",
-    updatedAt: "2026-11-19",
-    icon: "hard-drive"
+    title: "Check your export and keep a backup",
+    guides: [
+      { href: "/guides/restore-multiple-takeout-zips", title: "Restore a Google Takeout export split across ZIP files", description: "Try two practice ZIPs, keep each photo alongside its JSON, and verify both restored dates." },
+      { href: "/guides/google-takeout-common-errors-fix", title: "Troubleshoot a Google Takeout export", description: "Check for incomplete downloads, mismatched files, and other common restore problems." },
+      { href: "/guides/verify-restored-photo-metadata", title: "Verify restored dates and locations", description: "Compare a few restored copies with their source files before importing the full library." },
+      { href: "/guides/how-to-save-takeout-photos-to-hard-drive-nas-cloud", title: "Save your Google Takeout library safely", description: "Make a second copy and check that it opens before moving or deleting anything." },
+      { href: "/guides/google-takeout-to-apple-photos-immich-synology", title: "Import restored exports to Apple Photos, Immich, and Synology Photos", description: "Compare how each photo manager reads EXIF, QuickTime UTC, and album folders after restoration." },
+      { href: "/docs", title: "How TakeoutFix matches files", description: "Read about filename matching, recognized media types, and local processing limits." },
+    ],
   },
-  {
-    slug: "google-takeout-common-errors-fix",
-    title: "Fix Common Google Takeout Photo Problems",
-    description: "Find missing or mismatched files, check dates and locations, and protect your original download while you troubleshoot.",
-    category: "Troubleshooting",
-    badgeColor: "text-amber-800 dark:text-amber-400 bg-amber-500/10 border-amber-500/20",
-    readTime: "About 5 min",
-    updatedAt: "2026-11-16",
-    icon: "alert-triangle"
-  },
-  {
-    slug: "verify-restored-photo-metadata",
-    title: "How to Verify Restored Photo Dates and Locations",
-    description: "Check a small sample of restored files, compare it with the source sidecar, and confirm dates or GPS with a metadata viewer before importing your library.",
-    category: "Verify your results",
-    badgeColor: "text-sky-800 dark:text-sky-400 bg-sky-500/10 border-sky-500/20",
-    readTime: "About 5 min",
-    updatedAt: "2026-11-19",
-    icon: "check-circle"
-  },
-  {
-    slug: "google-takeout-missing-photo-location",
-    title: "Google Takeout Photos Missing Their Location?",
-    description: "Check whether a location exists in your Takeout files, understand why some photos have none, and test a restored copy before moving your library.",
-    category: "Photo locations",
-    badgeColor: "text-teal-800 dark:text-teal-400 bg-teal-500/10 border-teal-500/20",
-    readTime: "About 5 min",
-    updatedAt: "2026-11-19",
-    icon: "map-pin"
-  },
-  {
-    slug: "../docs",
-    title: "How TakeoutFix Matches Photo Details",
-    description: "See examples of filename matching, supported media and the limits of local processing.",
-    category: "Product reference",
-    badgeColor: "text-indigo-700 dark:text-indigo-400 bg-indigo-500/10 border-indigo-500/20",
-    readTime: "Reference",
-    updatedAt: "2026-11-17",
-    icon: "book-open"
-  },
-  {
-    slug: "../restore-data",
-    title: "Restore Photo Dates and Locations",
-    description: "Follow a simple walkthrough, check which files are supported, and review a small sample before restoring everything.",
-    category: "Step-by-step walkthrough",
-    badgeColor: "text-purple-800 dark:text-purple-400 bg-purple-500/10 border-purple-500/20",
-    readTime: "Tool walkthrough",
-    updatedAt: "2026-11-18",
-    icon: "shield-check"
-  }
 ];
 
 const collectionSchema = {
   "@context": "https://schema.org",
   "@type": "CollectionPage",
-  "name": "TakeoutFix Guides",
-  "description": "Simple guides for downloading, checking, restoring, and safely storing Google Photos Takeout files.",
-  "url": "https://takeoutfix.pages.dev/guides",
-  "publisher": {
+  name: "TakeoutFix Guides",
+  description: "Guides for downloading, checking, restoring, and safely storing Google Photos Takeout files.",
+  url: "https://takeoutfix.pages.dev/guides",
+  publisher: {
     "@type": "Organization",
-    "name": "TakeoutFix",
-    "url": "https://takeoutfix.pages.dev"
+    name: "TakeoutFix",
+    url: "https://takeoutfix.pages.dev"
   }
 };
 ---
 
-<Layout 
-  title="Simple Google Takeout Photo Guides | TakeoutFix"
-  description="Plain-language help for Google Takeout photo dates, missing locations, common download problems, and keeping a safe backup."
+<Layout
+  title="Google Takeout Photo Guides | TakeoutFix"
+  description="Find help with wrong photo dates, Takeout JSON files, missing locations, incomplete exports, and how to verify restored photos."
 >
   <script type="application/ld+json" set:html={JSON.stringify(collectionSchema)} />
 
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 mt-12 font-sans">
-    
-    <!-- Hero Header -->
-    <div class="text-center mb-16 relative">
-      <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400 text-xs font-semibold uppercase tracking-wider mb-6 font-mono">
-        <Icon name="book-open" class="w-4 h-4" />
-        Helpful Guides
-      </div>
-      <h1 class="text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight text-zinc-900 dark:text-white mb-6 leading-tight">
-        Google Takeout photo help <br class="hidden sm:inline" />
-        <span class="text-zinc-900 dark:text-white">
-          in plain language
-        </span>
-      </h1>
-      <p class="text-base sm:text-lg text-zinc-600 dark:text-zinc-400 max-w-3xl mx-auto leading-relaxed font-normal">
-        Find out why photo dates can look wrong after a download, how to check the extra files in your folder, and how to keep your original photos safe.
-      </p>
-    </div>
+  <div class="bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <div class="mx-auto max-w-5xl px-5 py-12 sm:px-8 sm:py-16">
+      <header class="max-w-3xl">
+        <h1 class="text-4xl font-bold leading-tight tracking-tight sm:text-5xl">Google Takeout photo guides</h1>
+        <p class="mt-4 text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">Find out why your photos look out of order after a download, what the extra JSON files are for, and how to check your results.</p>
+      </header>
 
-    <!-- Guides Grid -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-8 mb-16">
-      {guides.map((guide) => (
-        <a 
-          href={guide.slug.startsWith("../") ? guide.slug.replace("../", "/") : `/guides/${guide.slug}`}
-          class="group bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-7 sm:p-8 flex flex-col justify-between hover:border-indigo-500/40 hover:bg-zinc-100 dark:hover:bg-zinc-900/80 transition-all duration-200 shadow-sm"
-        >
-          <div>
-            <div class="flex items-center justify-between gap-3 mb-4">
-              <span class={`text-[11px] font-mono font-semibold px-2.5 py-1 rounded-full border ${guide.badgeColor}`}>
-                {guide.category}
-              </span>
-              <span class="text-xs text-zinc-500 font-mono">
-                {guide.readTime}
-              </span>
-            </div>
+      <section aria-labelledby="walkthrough-title" class="mt-8 rounded-xl border border-zinc-200 bg-background p-5 dark:border-zinc-800 sm:p-7">
+        <h2 id="walkthrough-title" class="text-2xl font-bold tracking-tight">Start with the restore walkthrough</h2>
+        <p class="mt-2 leading-relaxed text-zinc-700 dark:text-zinc-300">Follow the steps from export to restored copies, or run a small sample first to see how TakeoutFix handles matched and unmatched photos.</p>
+        <div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+          <a href="/restore-data" class="btn-monochrome-primary inline-flex min-h-11 items-center rounded-lg px-4 font-semibold">Read the walkthrough</a>
+          <a href="/restore-data#before-after" class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Try the sample</a>
+        </div>
+      </section>
 
-            <h2 class="text-xl sm:text-2xl font-bold text-zinc-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors mb-3 leading-snug">
-              {guide.title}
-            </h2>
-
-            <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed font-normal mb-6">
-              {guide.description}
-            </p>
-          </div>
-
-          <div class="pt-4 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-xs text-zinc-500">
-            <span>Updated {guide.updatedAt}</span>
-            <span class="text-indigo-600 dark:text-indigo-400 font-semibold flex items-center gap-1 group-hover:translate-x-1 transition-transform">
-              Read Guide &rarr;
-            </span>
-          </div>
-        </a>
+      {groups.map(group => (
+        <section class="mt-10" aria-label={group.title}>
+          <h2 class="text-2xl font-bold tracking-tight">{group.title}</h2>
+          <ul class="mt-4 divide-y divide-zinc-200 border-y border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+            {group.guides.map(guide => (
+              <li class="py-4">
+                <a href={guide.href} class="font-semibold underline underline-offset-4">{guide.title}</a>
+                <p class="mt-1 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">{guide.description}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
       ))}
-    </div>
 
-    <!-- Start with the problem that matches your export -->
-    <div class="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-8 sm:p-12 mb-16">
-      <h3 class="text-2xl font-bold text-zinc-900 dark:text-white mb-2">Choose the next step for your archive</h3>
-      <p class="text-sm text-zinc-600 dark:text-zinc-400 mb-6">Start with the checks that match what you see. Keep your original export unchanged while you investigate.</p>
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <a href="/guides/google-takeout-json-metadata-explained#anatomy-schema" class="p-4 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-indigo-500/40 transition-colors shadow-sm">
-          <div class="text-sm font-bold text-indigo-600 dark:text-indigo-400 mb-1">Check an extra details file</div>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">See whether its name matches the photo and whether it contains a date or location.</p>
-        </a>
-        <a href="/guides/google-takeout-common-errors-fix#problem-1" class="p-4 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-amber-500/40 transition-colors shadow-sm">
-          <div class="text-sm font-bold text-amber-800 dark:text-amber-400 mb-1">Find a mismatched file</div>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">Check filename variants and neighboring files before deciding a sidecar is missing.</p>
-        </a>
-        <a href="/guides/how-to-save-takeout-photos-to-hard-drive-nas-cloud#step-2" class="p-4 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-emerald-500/40 transition-colors shadow-sm">
-          <div class="text-sm font-bold text-emerald-800 dark:text-emerald-400 mb-1">Try a few photos first</div>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">Check the results and keep your original download safe before restoring the whole library.</p>
-        </a>
-        <a href="/restore-data" class="p-4 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-purple-500/40 transition-colors shadow-sm">
-          <div class="text-sm font-bold text-purple-600 dark:text-purple-400 mb-1">Follow the restore walkthrough</div>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">See how to choose your files, save the results, and check that everything looks right.</p>
-        </a>
-      </div>
+      <p class="mt-8 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">These guides are maintained by Rahul Jena, the creator of TakeoutFix. <a href="/contact" class="font-semibold underline underline-offset-4">Report an unclear or outdated guide</a>.</p>
     </div>
-
-    <!-- Author & Trust Box -->
-    <div class="border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 bg-zinc-50/50 dark:bg-zinc-900/30 text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed font-normal flex flex-col sm:flex-row items-center justify-between gap-6">
-      <div>
-        <h4 class="text-sm font-bold text-zinc-900 dark:text-white mb-1">Maintained by the TakeoutFix creator</h4>
-        <p>
-          TakeoutFix is an independent project maintained by Rahul Jena. Guide updates should reflect the current product behavior; report unclear or outdated steps through the support page.
-        </p>
-      </div>
-      <a href="/contact" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-all whitespace-nowrap shadow-sm">
-        Report a guide issue
-      </a>
-    </div>
-
   </div>
 </Layout>

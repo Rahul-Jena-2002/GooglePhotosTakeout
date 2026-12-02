@@ -1,213 +1,118 @@
-import React, { useState, useRef, useEffect } from "react";
-import { Calendar, MapPin, Image, Sparkles, AlertCircle, CheckCircle2 } from "lucide-react";
+import { useId, useRef } from "react";
+
+const captureTime = "2023-06-11T18:01:21Z";
+const captureDateLabel = "11 Jun 2023";
+const captureTimeLabel = "18:01:21 UTC";
+const camera = "Canon EOS 5D Mark IV";
+const lens = "150–600 mm";
 
 export default function Compare() {
-  const [sliderPosition, setSliderPosition] = useState(25); // Start at 25 for initial guide animation
-  const [isDragging, setIsDragging] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const animationCancelledRef = useRef(false);
+  const descriptionId = useId();
+  const stage = useRef<HTMLDivElement>(null);
+  const range = useRef<HTMLInputElement>(null);
+  const divider = useRef<HTMLDivElement>(null);
+  const handle = useRef<HTMLDivElement>(null);
+  const beforeWatermark = useRef<HTMLDivElement>(null);
+  const afterWatermark = useRef<HTMLDivElement>(null);
 
-  const handleMove = (clientX: number) => {
-    if (!containerRef.current) return;
-    animationCancelledRef.current = true; // Cancel any active guide animation on user interaction
-    const rect = containerRef.current.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const percentage = Math.max(0, Math.min(100, (x / rect.width) * 100));
-    setSliderPosition(percentage);
-  };
+  function show(before: number, animate = false) {
+    if (!stage.current || !range.current || !divider.current || !handle.current || !beforeWatermark.current || !afterWatermark.current) return;
 
-  const handleTouchMove = (e: TouchEvent) => {
-    if (!isDragging) return;
-    handleMove(e.touches[0].clientX);
-  };
-
-  const handleMouseMove = (e: MouseEvent) => {
-    if (!isDragging) return;
-    handleMove(e.clientX);
-  };
-
-  const handleMouseUp = () => {
-    setIsDragging(false);
-  };
-
-  useEffect(() => {
-    if (!containerRef.current) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setSliderPosition(50);
-      return;
-    }
-
-    let delayTimer: NodeJS.Timeout;
-    let animationFrameId: number;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (entry.isIntersecting) {
-          // Trigger the animation after a small delay once the component is in view
-          delayTimer = setTimeout(() => {
-            const startPosition = 25;
-            const targetPosition = 50;
-            const duration = 1200; // 1.2s smooth slide
-            let startTime: number | null = null;
-
-            const animate = (currentTime: number) => {
-              if (animationCancelledRef.current) return; // User took control, stop animation
-              
-              if (startTime === null) {
-                startTime = currentTime;
-              }
-              const elapsed = currentTime - startTime;
-              const progress = Math.min(elapsed / duration, 1);
-              
-              // Ease out cubic easing
-              const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
-              const currentPos = startPosition + (targetPosition - startPosition) * easeOutCubic(progress);
-              
-              setSliderPosition(currentPos);
-
-              if (progress < 1) {
-                animationFrameId = requestAnimationFrame(animate);
-              }
-            };
-
-            animationFrameId = requestAnimationFrame(animate);
-          }, 600); // 600ms delay after coming into view
-
-          observer.unobserve(entry.target);
-        }
-      },
-      { threshold: 0.30 } // Trigger when 30% of the component is in viewport
+    stage.current.classList.toggle("sample-compare-animate", animate);
+    beforeWatermark.current.style.clipPath = `inset(0 ${100 - before}% 0 0)`;
+    afterWatermark.current.style.clipPath = `inset(0 0 0 ${before}%)`;
+    divider.current.style.transform = `translateX(${before}%)`;
+    handle.current.style.transform = `translateX(clamp(23px, ${before}%, calc(100% - 23px)))`;
+    range.current.value = String(before);
+    range.current.setAttribute(
+      "aria-valuetext",
+      before === 100 ? "Before restore" : before === 0 ? "After restore" : `${Math.round(100 - before)}% after restore`,
     );
-
-    observer.observe(containerRef.current);
-
-    return () => {
-      observer.disconnect();
-      if (delayTimer) clearTimeout(delayTimer);
-      if (animationFrameId) cancelAnimationFrame(animationFrameId);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (isDragging) {
-      window.addEventListener("mousemove", handleMouseMove);
-      window.addEventListener("mouseup", handleMouseUp);
-      window.addEventListener("touchmove", handleTouchMove);
-      window.addEventListener("touchend", handleMouseUp);
-    }
-
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-      window.removeEventListener("touchmove", handleTouchMove);
-      window.removeEventListener("touchend", handleMouseUp);
-    };
-  }, [isDragging]);
-
-  const handleMouseDown = () => {
-    setIsDragging(true);
-    animationCancelledRef.current = true;
-  };
+  }
 
   return (
-    <div 
-      ref={containerRef}
-      className="relative w-full max-w-2xl mx-auto h-[400px] rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800 select-none"
-    >
-      {/* BEFORE CARD (Bottom Layer) */}
-      <div className="absolute inset-0 w-full h-full bg-zinc-50 dark:bg-zinc-950 p-6 md:p-8 flex flex-col justify-between">
-        <div className="flex justify-between items-start h-[125px] md:h-[135px]">
-          <div>
-            <span className="px-3 py-1 rounded-full bg-red-500/10 border border-red-500/20 text-red-500 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 w-fit">
-              <AlertCircle className="w-3.5 h-3.5" />
-              Before TakeoutFix
-            </span>
-            <h3 className="text-xl font-bold text-zinc-900 dark:text-white mt-4 font-semibold">IMG_9942.jpg</h3>
-            <p className="text-xs text-zinc-500 mt-1">2.4 MB · JPEG Image</p>
+    <figure className="mx-auto w-full max-w-3xl min-w-0 overflow-hidden rounded-xl border border-zinc-200 bg-background text-left dark:border-zinc-800">
+      <div ref={stage} className="sample-compare relative isolate aspect-[4/3] min-h-72 w-full overflow-hidden bg-zinc-900">
+        <img
+          src="/samples/red-squirrel-after.jpg"
+          width={1200}
+          height={899}
+          alt="Red squirrel standing on a branch"
+          className="absolute inset-0 h-full w-full object-cover"
+          loading="lazy"
+          decoding="async"
+        />
+        <div className="sample-compare-scrim" aria-hidden="true" />
+        {[false, true].map(restored => (
+          <div key={String(restored)} ref={restored ? afterWatermark : beforeWatermark} aria-hidden="true" className={`sample-compare-watermark sample-compare-${restored ? "after" : "before"}`}>
+            <div className="sample-compare-metadata">
+              <strong className="block font-semibold">{restored ? "After restore" : "Before restore"}</strong>
+              <dl className="mt-1.5 space-y-0.5">
+                <div><dt>Location</dt><dd>No GPS data</dd></div>
+                <div><dt>Date</dt><dd>{restored ? <time dateTime={captureTime}>{captureDateLabel}</time> : "Missing"}</dd></div>
+                <div><dt>Time</dt><dd>{restored ? <time dateTime={captureTime}>{captureTimeLabel}</time> : "Missing"}</dd></div>
+                <div><dt>Camera</dt><dd>{restored ? camera : "Missing"}</dd></div>
+                <div><dt>Lens</dt><dd>{restored ? lens : "Missing"}</dd></div>
+              </dl>
+            </div>
           </div>
-          <Image className="w-10 h-10 text-zinc-400 dark:text-zinc-600" />
+        ))}
+        <div ref={divider} className="sample-compare-line" aria-hidden="true" />
+        <div ref={handle} className="sample-compare-handle-track" aria-hidden="true">
+          <div className="sample-compare-handle">
+            <svg width="22" height="16" viewBox="0 0 22 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m7 4-4 4 4 4m8-8 4 4-4 4" />
+            </svg>
+          </div>
         </div>
-
-        <div className="space-y-4 border-t border-zinc-200 dark:border-zinc-900 pt-6">
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-zinc-500 flex items-center gap-2">
-              <Calendar className="w-4 h-4" /> Date Taken
-            </span>
-            <span className="text-red-500 font-bold text-xs uppercase tracking-wide bg-red-500/5 px-2.5 py-0.5 rounded border border-red-500/10">Missing</span>
-          </div>
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-zinc-500 flex items-center gap-2">
-              <MapPin className="w-4 h-4" /> Location (GPS)
-            </span>
-            <span className="text-red-500 font-bold text-xs uppercase tracking-wide bg-red-500/5 px-2.5 py-0.5 rounded border border-red-500/10">Missing</span>
-          </div>
-        </div>
+        <input
+          ref={range}
+          className="sample-compare-range"
+          type="range"
+          min={0}
+          max={100}
+          step={0.1}
+          defaultValue={50}
+          aria-label="Compare embedded photo metadata"
+          aria-describedby={descriptionId}
+          aria-valuetext="50% after restore"
+          onInput={(event) => show(event.currentTarget.valueAsNumber)}
+          onKeyDown={(event) => {
+            const forward = event.key === "ArrowRight" || event.key === "ArrowUp";
+            const backward = event.key === "ArrowLeft" || event.key === "ArrowDown";
+            if (!forward && !backward) return;
+            event.preventDefault();
+            show(Math.min(100, Math.max(0, event.currentTarget.valueAsNumber + (forward ? 5 : -5))));
+          }}
+        />
       </div>
-
-      {/* AFTER CARD (Top Layer with Clip Path) */}
-      <div 
-        className="absolute inset-0 w-full h-full bg-zinc-50/50 dark:bg-zinc-900/40 p-6 md:p-8 flex flex-col justify-between pointer-events-none"
-        style={{ clipPath: `inset(0 0 0 ${sliderPosition}%)` }}
-      >
-        <div className="absolute inset-0 bg-white dark:bg-zinc-950 -z-10"></div>
-        <div className="flex justify-between items-start h-[125px] md:h-[135px]">
-          <div>
-            <span className="px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 w-fit">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              After TakeoutFix
-            </span>
-            <h3 className="text-xl font-bold text-zinc-900 dark:text-white mt-4 font-semibold">IMG_9942.jpg</h3>
-            <p className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold mt-1 flex items-center gap-1">
-              <Sparkles className="w-3 h-3" /> EXIF Injected
-            </p>
-          </div>
-          <Image className="w-10 h-10 text-emerald-500" />
+      <figcaption>
+        <p id={descriptionId} className="sr-only">
+          Before restore, the comparison JPEG has no capture date, time, camera, or lens tags.
+          After restore, the capture date is {captureDateLabel} at {captureTimeLabel}. The original camera is {camera} and the lens is {lens}.
+          Neither JPEG has GPS data.
+        </p>
+        <div className="sample-compare-actions grid grid-cols-2 divide-x divide-zinc-200 border-b border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+          <button type="button" onClick={event => show(100, event.detail > 0)} className="min-h-11 px-2 py-2 text-sm font-semibold hover:bg-muted focus-visible:outline-offset-[-3px]">Before restore</button>
+          <button type="button" onClick={event => show(0, event.detail > 0)} className="min-h-11 px-2 py-2 text-sm font-semibold hover:bg-muted focus-visible:outline-offset-[-3px]">After restore</button>
         </div>
-
-        <div className="space-y-4 border-t border-zinc-200 dark:border-zinc-800 pt-6">
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-zinc-600 dark:text-zinc-400 flex items-center gap-2 font-medium">
-              <Calendar className="w-4 h-4" /> Date Taken
-            </span>
-            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Aug 12, 2014 14:30</span>
+        <div className="space-y-2 px-4 py-4 text-sm text-zinc-700 dark:text-zinc-300 sm:px-6">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <a href="/samples/red-squirrel-takeout.zip" download className="btn-monochrome-primary inline-flex min-h-11 items-center rounded-lg px-4 font-semibold">Download squirrel sample ZIP</a>
+            <a href="/tool" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Open the restore tool</a>
           </div>
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-zinc-600 dark:text-zinc-400 flex items-center gap-2 font-medium">
-              <MapPin className="w-4 h-4" /> Location (GPS)
-            </span>
-            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">48.8584° N, 2.2945° E</span>
-          </div>
+          <p>TakeoutFix restores the sample’s date and time from JSON. The after view displays the original camera and lens tags.</p>
+          <details>
+            <summary className="w-fit cursor-pointer font-medium">Compare the JPEG files</summary>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+              <a href="/samples/red-squirrel-before.jpg" download className="underline underline-offset-4">Download before JPEG</a>
+              <a href="/samples/red-squirrel-after.jpg" download className="underline underline-offset-4">Download restored JPEG</a>
+            </div>
+            <p className="mt-2">Camera and lens tags were removed from the before JPEG for this comparison. The practice ZIP retains those tags and treats the capture time as UTC.</p>
+          </details>
+          <p><a href="https://commons.wikimedia.org/wiki/File:A_red_squirrel.jpg" className="underline underline-offset-4">A red squirrel by Charlie Marshall</a> · <a href="https://creativecommons.org/licenses/by/2.0/" className="underline underline-offset-4">CC BY 2.0</a> · Resized and adapted.</p>
         </div>
-      </div>
-
-      {/* SLIDER HANDLEBAR */}
-      <div 
-        className="absolute top-0 bottom-0 w-1 bg-zinc-300 dark:bg-zinc-700 cursor-ew-resize z-30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
-        style={{ left: `${sliderPosition}%` }}
-        role="slider"
-        tabIndex={0}
-        aria-label="Compare example before and after"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(sliderPosition)}
-        aria-valuetext={`${Math.round(sliderPosition)}% before`}
-        onKeyDown={(event) => {
-          if (!['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-          event.preventDefault();
-          animationCancelledRef.current = true;
-          setSliderPosition(position => event.key === 'Home' ? 0 : event.key === 'End' ? 100 :
-            Math.max(0, Math.min(100, position + (event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -5 : 5))));
-        }}
-        onMouseDown={handleMouseDown}
-        onTouchStart={handleMouseDown}
-      >
-        <div className="compare-handle-circle absolute top-1/2 left-1/2 w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-ew-resize shadow-md">
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="3">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M10 16l-4-4 4-4m4 8l4-4-4-4" />
-          </svg>
-        </div>
-      </div>
-    </div>
+      </figcaption>
+    </figure>
   );
 }

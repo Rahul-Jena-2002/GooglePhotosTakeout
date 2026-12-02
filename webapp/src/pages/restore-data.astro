@@ -1,982 +1,115 @@
 ---
 export const prerender = true;
 import Layout from "../layouts/Layout.astro";
-import Icon from "../components/ui/Icon.astro";
 import AdUnit from "../components/monetization/AdUnit";
-
 ---
 
-<Layout 
-  title="Restore Google Photos Dates & Metadata | TakeoutFix Complete Guide" 
-  description="Google Takeout separated your photo dates and GPS into JSON sidecars? Learn what TakeoutFix fixes, how it matches files locally in your browser, and how to safely restore your library."
+<Layout
+  title="How to Restore Metadata After Google Takeout | TakeoutFix"
+  description="Try a sample restore, fix wrong photo dates from Google Takeout JSON files, and verify dates and locations before importing your Google Photos library."
 >
-
-  <div class="bg-background text-foreground min-h-screen py-10 sm:py-16 px-4 sm:px-6 lg:px-8 relative overflow-hidden font-sans">
-    
-    <!-- ========================================================================= -->
-    <!-- 1. HERO SECTION                                                          -->
-    <!-- ========================================================================= -->
-    <header class="max-w-5xl mx-auto text-center mb-12 relative">
-      <!-- Trust Badge -->
-      <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-800 dark:text-zinc-300 mb-6 font-mono shadow-xs">
-        <Icon name="shield-check" class="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-        <span>Local media processing · No media upload</span>
-      </div>
-
-      <!-- Problem-Centric Main Headline -->
-      <h1 class="text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight text-zinc-900 dark:text-white mb-6 leading-tight">
-        <span class="inline-block">Restore Your Google Photos</span> <span class="inline-block">Dates &amp; Metadata</span>
-      </h1>
-
-      <!-- Clear Value Proposition -->
-      <p class="text-base sm:text-lg md:text-xl text-zinc-600 dark:text-zinc-400 max-w-4xl mx-auto font-normal leading-relaxed mb-8">
-        Google Takeout may place photo or video details in separate <code class="text-xs px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-mono font-bold">.json</code> sidecars. TakeoutFix matches supported media with available sidecars and writes supported metadata locally in your browser. Review a sample of the results before processing a full library.
-      </p>
-
-      <!-- Scannable 5-Step Process Pill Strip -->
-      <div class="inline-flex flex-wrap items-center justify-center gap-2 sm:gap-3 p-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-8 max-w-4xl mx-auto">
-        <span class="flex items-center gap-1 font-semibold text-zinc-900 dark:text-zinc-200">1. Google Takeout</span>
-        <span class="text-zinc-400 dark:text-zinc-600">→</span>
-        <span class="flex items-center gap-1">2. Select Photos</span>
-        <span class="text-zinc-400 dark:text-zinc-600">→</span>
-        <span class="flex items-center gap-1">3. Download ZIP</span>
-        <span class="text-zinc-400 dark:text-zinc-600">→</span>
-        <span class="flex items-center gap-1 font-semibold text-zinc-900 dark:text-zinc-200">4. Open TakeoutFix</span>
-        <span class="text-zinc-400 dark:text-zinc-600">→</span>
-        <span class="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold">5. Restored ✓</span>
-      </div>
-
-      <!-- Hero Call To Action -->
-      <div class="flex flex-col sm:flex-row gap-4 justify-center items-center mb-5">
-        <a href="/tool" class="btn-monochrome-primary px-8 h-13 font-bold rounded-xl transition-all flex items-center justify-center gap-2 w-full sm:w-auto shadow-md hover:shadow-lg">
-            <span>Restore My Takeout</span>
-            <Icon name="arrow-right" class="w-4 h-4" />
-        </a>
-        <a href="/download" class="btn-monochrome-secondary px-6 h-13 font-semibold rounded-xl transition-all flex items-center justify-center gap-2 w-full sm:w-auto">
-            <Icon name="download" class="w-4 h-4" />
-            <span>Download Desktop App</span>
-        </a>
-      </div>
-
-      <!-- Prominent Privacy Callout Right Below CTA -->
-      <div class="flex items-center justify-center gap-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
-        <span class="text-emerald-600 dark:text-emerald-400">🔒</span>
-        <span>Selected media is processed in your browser. Account, diagnostics, support, and advertising features use separate services; see our <a href="/privacy" class="underline">privacy policy</a>.</span>
-      </div>
-    </header>
-
-    <!-- Sponsored Recommendations: Top Guide Banner -->
-    <section class="max-w-5xl mx-auto mb-10 relative z-10" aria-label="Sponsored recommendations">
-      <AdUnit client:only="react" placement="ARTICLE_TOP" />
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 2. INTERACTIVE SIMULATION SANDBOX                                        -->
-    <!-- ========================================================================= -->
-    <section class="max-w-5xl mx-auto mb-14" aria-label="Interactive Sandbox Demo">
-      <div class="p-6 sm:p-8 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-sm relative overflow-hidden">
-        <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-6 mb-6 border-b border-zinc-100 dark:border-zinc-800/80 gap-4">
-          <div>
-            <div class="flex items-center gap-2 text-xs font-mono font-bold text-zinc-500 uppercase tracking-wider mb-1">
-              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              Live Restoration Simulation
-            </div>
-            <h2 class="text-xl font-bold text-zinc-900 dark:text-white">How TakeoutFix processes your library</h2>
-          </div>
-          <div class="text-xs font-mono font-bold px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
-            Engine Status: Ready
-          </div>
-        </div>
-
-        <div class="grid md:grid-cols-2 gap-6">
-          <!-- Left: Input Tree Simulation -->
-          <div class="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800/80 font-mono text-xs text-zinc-600 dark:text-zinc-400 space-y-2">
-            <div class="text-zinc-900 dark:text-zinc-200 font-bold flex items-center gap-1.5 pb-2 border-b border-zinc-200 dark:border-zinc-800">
-              📁 Google Photos / Vacation 2023
-            </div>
-            <div class="flex items-center justify-between py-1 text-zinc-700 dark:text-zinc-300">
-              <span>├── IMG_3021.heic</span>
-              <span class="text-[10px] text-zinc-400">Media</span>
-            </div>
-            <div class="flex items-center justify-between py-1 text-zinc-500">
-              <span>├── IMG_3021.heic.json</span>
-              <span class="text-[10px] text-amber-500">Sidecar</span>
-            </div>
-            <div class="flex items-center justify-between py-1 text-zinc-700 dark:text-zinc-300">
-              <span>├── IMG_3022-edited.jpg</span>
-              <span class="text-[10px] text-zinc-400">Edited</span>
-            </div>
-            <div class="flex items-center justify-between py-1 text-zinc-500">
-              <span>├── IMG_3022.jpg.json</span>
-              <span class="text-[10px] text-amber-500">Sidecar</span>
-            </div>
-            <div class="flex items-center justify-between py-1 text-zinc-700 dark:text-zinc-300">
-              <span>└── VID_20230815.mp4</span>
-              <span class="text-[10px] text-zinc-400">Video</span>
-            </div>
-          </div>
-
-          <!-- Right: Telemetry & Result -->
-          <div class="flex flex-col justify-between p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800/80">
-            <div class="space-y-3 font-mono text-xs">
-              <div class="flex justify-between items-center text-zinc-600 dark:text-zinc-400">
-                <span>Files Scanned</span>
-                <span class="font-bold text-zinc-900 dark:text-zinc-200">1,824 files</span>
-              </div>
-              <div class="flex justify-between items-center text-zinc-600 dark:text-zinc-400">
-                <span>Media Items Located</span>
-                <span class="font-bold text-zinc-900 dark:text-zinc-200">912 items</span>
-              </div>
-              <div class="flex justify-between items-center text-emerald-600 dark:text-emerald-400 font-bold">
-                <span>Metadata Matched &amp; Injected</span>
-                <span>891 matched ✓</span>
-              </div>
-              <div class="flex justify-between items-center text-zinc-500">
-                <span>Unmatched / No Sidecar</span>
-                <span>21 fallback dates</span>
-              </div>
-              <div class="w-full bg-zinc-200 dark:bg-zinc-800 h-2 rounded-full overflow-hidden mt-2">
-                <div class="bg-emerald-500 h-full rounded-full w-[97%]"></div>
-              </div>
-            </div>
-
-            <div class="pt-4 mt-4 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-xs">
-              <span class="font-semibold text-zinc-900 dark:text-zinc-200">Output Folder:</span>
-              <span class="px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-mono font-bold text-[11px] border border-emerald-200 dark:border-emerald-800/50">
-                891 files ready to import
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 3. WHAT PROBLEM DOES THIS SOLVE?                                         -->
-    <!-- ========================================================================= -->
-    <section class="max-w-5xl mx-auto mb-14" aria-label="Problem Statement">
-      <div class="text-center mb-8">
-        <h2 class="text-3xl font-extrabold text-zinc-900 dark:text-white mb-4">
-          What Problem Does TakeoutFix Solve?
-        </h2>
-        <p class="text-base text-zinc-600 dark:text-zinc-400 max-w-2xl mx-auto">
-          Google specifically documents that downloaded files can receive new filesystem timestamps and that additional metadata appears in separate JSON files (<a href="https://support.google.com/photos/answer/3024190" target="_blank" rel="noopener noreferrer" class="underline hover:text-zinc-900 dark:hover:text-white font-medium">Google Help</a>).
+  <article class="bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <div class="mx-auto max-w-5xl px-5 py-12 sm:px-8 sm:py-16">
+      <header class="max-w-3xl">
+        <h1 class="text-4xl font-bold leading-tight tracking-tight sm:text-5xl">How to restore metadata after Google Takeout</h1>
+        <p class="mt-4 text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
+          If your photos look out of order after exporting them, check the date they were taken. Google Takeout may include extra details in separate JSON files. TakeoutFix can use those files to restore available dates and locations to supported copies, directly in your browser.
         </p>
-      </div>
+        <nav aria-label="On this page" class="mt-6 flex flex-wrap gap-x-5 gap-y-3 text-sm font-semibold">
+          <a class="underline underline-offset-4" href="#before-after">Try the sample</a>
+          <a class="underline underline-offset-4" href="#dates-guide">Restore your export</a>
+          <a class="underline underline-offset-4" href="#tech-specs">What the tool supports</a>
+        </nav>
+      </header>
 
-      <div class="grid md:grid-cols-2 gap-8 items-stretch">
-        <!-- Before Card -->
-        <div class="p-6 sm:p-8 rounded-2xl bg-red-50/40 dark:bg-red-950/10 border border-red-200/80 dark:border-red-900/40 flex flex-col justify-between">
-          <div>
-            <div class="flex items-center gap-2 font-mono text-xs font-bold text-red-600 dark:text-red-400 uppercase tracking-wider mb-4">
-              <span class="w-2 h-2 rounded-full bg-red-500"></span>
-              Your Google Takeout Right Now
-            </div>
-            <h3 class="text-lg font-bold text-zinc-900 dark:text-white mb-3">Disconnected Media &amp; Broken Timestamps</h3>
-            <p class="text-sm text-zinc-600 dark:text-zinc-400 mb-6 leading-relaxed">
-              Some downloaded photos have extra details in separate <code class="text-xs px-1.5 py-0.5 rounded bg-white dark:bg-zinc-800 border border-red-200 dark:border-red-900/50 font-mono">.json</code> files. Downloading or extracting can also change filesystem dates, and photo apps may use different dates to sort a library. The example below is illustrative.
-            </p>
-            
-            <div class="p-4 rounded-xl bg-white dark:bg-zinc-900 border border-red-200/80 dark:border-red-900/40 space-y-2.5 font-mono text-xs">
-              <div class="text-zinc-700 dark:text-zinc-300">📁 IMG_3021.jpg <span class="text-red-500 font-bold block sm:inline sm:float-right text-[11px]">Date: Today (Broken)</span></div>
-              <div class="text-zinc-400 dark:text-zinc-500">📄 IMG_3021.jpg.supplemental-metadata.json</div>
-              <div class="text-zinc-700 dark:text-zinc-300 pt-2 border-t border-zinc-100 dark:border-zinc-800">📁 IMG_3022.jpg <span class="text-red-500 font-bold block sm:inline sm:float-right text-[11px]">GPS: Stripped</span></div>
-              <div class="text-zinc-400 dark:text-zinc-500">📄 IMG_3022.jpg.supplemental-metadata.json</div>
-            </div>
-          </div>
-          <div class="mt-6 pt-4 border-t border-red-200/60 dark:border-red-900/30 text-xs text-red-700 dark:text-red-400">
-            Result: Importing into Apple Photos or Google Photos scatters your library out of chronological order.
-          </div>
-        </div>
-
-        <!-- After Card -->
-        <div class="p-6 sm:p-8 rounded-2xl bg-emerald-50/40 dark:bg-emerald-950/10 border border-emerald-200/80 dark:border-emerald-900/40 flex flex-col justify-between">
-          <div>
-            <div class="flex items-center gap-2 font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider mb-4">
-              <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-              After TakeoutFix
-            </div>
-            <h3 class="text-lg font-bold text-zinc-900 dark:text-white mb-3">Put available details back</h3>
-            <p class="text-sm text-zinc-600 dark:text-zinc-400 mb-6 leading-relaxed">
-              TakeoutFix looks for an extra details file beside each supported photo or video. When it finds a usable date or location, it adds that information to a restored copy. Some files may stay unchanged or need your review.
-            </p>
-
-            <div class="p-4 rounded-xl bg-white dark:bg-zinc-900 border border-emerald-200/80 dark:border-emerald-900/40 space-y-2.5 font-mono text-xs">
-              <div class="text-zinc-800 dark:text-zinc-200 font-bold">
-                ✓ IMG_3021.jpg
-                <span class="text-emerald-600 dark:text-emerald-400 block sm:inline sm:float-right text-[11px]">Date: 14 Aug 2019</span>
-              </div>
-              <div class="text-[11px] text-zinc-500 pl-3">↳ GPS: 40.7128° N, 74.0060° W • EXIF Restored</div>
-              <div class="text-zinc-800 dark:text-zinc-200 font-bold pt-2 border-t border-zinc-100 dark:border-zinc-800">
-                ✓ IMG_3022.jpg
-                <span class="text-emerald-600 dark:text-emerald-400 block sm:inline sm:float-right text-[11px]">Date: 22 Dec 2021</span>
-              </div>
-              <div class="text-[11px] text-zinc-500 pl-3">↳ GPS: Restored • Camera: iPhone 13 Pro</div>
-            </div>
-          </div>
-          <div class="mt-6 pt-4 border-t border-emerald-200/60 dark:border-emerald-900/30 text-xs text-emerald-700 dark:text-emerald-400">
-            Example only: Photo apps may show the date or location stored in a restored file. Results can vary by file and app.
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 4. IS THIS SAFE? (EARLY TRUST SECTION)                                    -->
-    <!-- ========================================================================= -->
-    <section class="max-w-5xl mx-auto mb-14" aria-label="Privacy and Safety Reassurance">
-      <div class="p-8 sm:p-10 rounded-2xl bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white border border-zinc-200 dark:border-zinc-800 shadow-sm">
-
-
-        <div class="flex items-center gap-3 mb-6">
-          <div class="w-12 h-12 rounded-xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-            <Icon name="shield-check" class="w-6 h-6" />
-          </div>
-          <div>
-            <span class="text-xs font-mono font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Privacy &amp; Data Security</span>
-            <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-white">Is my photo library uploaded to your servers?</h2>
-          </div>
-        </div>
-
-        <div class="space-y-4 text-zinc-600 dark:text-zinc-300 text-sm sm:text-base leading-relaxed">
-          <p class="text-lg font-semibold text-zinc-900 dark:text-white">
-            <strong>The media restoration flow processes selected media locally and does not upload media files. Account, support, diagnostics, and advertising features use separate network services described in the privacy policy.</strong>
-          </p>
-          <p>
-            When you choose files or a folder in the web application, the browser grants local file access and the restoration pipeline processes the selected media on your device. Keep the page open while processing, and retain the original export until you have verified the results.
-          </p>
-        </div>
-
-        <!-- Before you start callout -->
-        <div class="mt-8 p-4 rounded-xl bg-zinc-100 dark:bg-zinc-800/90 border border-zinc-200 dark:border-zinc-700/80 flex items-start gap-3 text-xs sm:text-sm text-zinc-600 dark:text-zinc-300">
-          <Icon name="alert-triangle" class="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
-          <div>
-            <strong class="text-zinc-900 dark:text-white block mb-0.5">Safety Best Practice: Keep your original Takeout archive</strong>
-            Choose a separate output folder or ZIP download for processed copies. Keep the original Google Takeout files as a backup until you have checked the results.
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 5. SCANNABLE 01–06 RESTORATION FLOW WITH EXPANDABLE DETAILS               -->
-    <!-- ========================================================================= -->
-    <!-- ========================================================================= -->
-    <!-- 5. SCANNABLE 01–06 RESTORATION FLOW WITH EXPANDABLE DETAILS               -->
-    <!-- ========================================================================= -->
-    <section class="max-w-6xl mx-auto mb-16" id="dates-guide" aria-label="Restoration Steps">
-      <div class="text-center mb-10">
-        <h2 class="text-2xl sm:text-3xl font-extrabold text-zinc-900 dark:text-white mb-3">
-          Step-by-Step Restoration Guide
-        </h2>
-        <p class="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 max-w-xl mx-auto">
-          Follow these six quick steps to export from Google and restore your entire library.
+      <section id="before-after" aria-labelledby="before-after-title" class="mt-10 scroll-mt-24 rounded-xl border border-zinc-200 bg-background p-5 dark:border-zinc-800 sm:p-7">
+        <h2 id="before-after-title" class="text-2xl font-bold tracking-tight">Google Takeout photo before and after</h2>
+        <p class="mt-3 max-w-2xl leading-relaxed text-zinc-700 dark:text-zinc-300">
+          This ZIP contains two sample images. Try it as a guest before selecting any personal files.
         </p>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
-        <!-- Step 1 -->
-        <div class="p-5 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col justify-between hover:border-zinc-300 dark:hover:border-zinc-700 transition-all">
-          <div>
-            <div class="flex items-center justify-between mb-3">
-              <span class="flex items-center justify-center w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-800 font-mono text-xs font-bold text-zinc-900 dark:text-zinc-200">
-                01
-              </span>
-              <span class="text-[10px] font-mono text-zinc-400 uppercase tracking-wider font-semibold">Step 1</span>
-            </div>
-            <h3 class="text-base font-bold text-zinc-900 dark:text-white mb-1.5">
-              Export Google Photos
-            </h3>
-            <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-              Open <a href="https://takeout.google.com" target="_blank" rel="noopener noreferrer" class="underline font-semibold text-zinc-900 dark:text-white">takeout.google.com</a> and select <strong>Google Photos</strong> only.
-            </p>
+        <div class="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2">
+          <a href="/samples/takeout-sample.zip" download class="btn-monochrome-primary inline-flex min-h-11 items-center rounded-lg px-4 font-semibold">Download sample ZIP</a>
+          <a href="/tool" class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Open the restore tool</a>
+        </div>
+        <p class="mt-5 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">Choose the sample ZIP in the tool, accept the Terms of Service, then select <strong>Restore and download ZIP</strong>. Open the downloaded ZIP to check the photos. In Restore results, select <strong>Download issues report</strong> to see which files need review.</p>
+        <dl class="mt-5 divide-y divide-zinc-200 border-y border-zinc-200 text-sm leading-relaxed dark:divide-zinc-800 dark:border-zinc-800">
+          <div class="grid gap-1 py-4 sm:grid-cols-[9rem_1fr] sm:gap-4">
+            <dt class="font-semibold">Before</dt>
+            <dd><code>IMG_0427.jpg</code> has no embedded capture date. Its matching JSON file stores <code>1609459200</code> as the capture timestamp.</dd>
           </div>
-          
-          <details class="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 group">
-            <summary class="text-[11px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer inline-flex items-center justify-between w-full select-none">
-              <span>Detailed export instructions</span>
-              <span class="group-open:rotate-180 transition-transform">▼</span>
-            </summary>
-            <div class="pt-2 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed space-y-1.5 mt-1">
-              <p>Click <strong>"Deselect all"</strong> at the top of the list, then check <strong>Google Photos</strong> only. This prevents downloading unrelated data.</p>
-              <p>Optionally deselect auto-generated year folders if you only want specific albums.</p>
-            </div>
+          <div class="grid gap-1 py-4 sm:grid-cols-[9rem_1fr] sm:gap-4">
+            <dt class="font-semibold">After</dt>
+            <dd>The copy of <code>IMG_0427.jpg</code> has a capture time of <strong>1 January 2021 at 00:00 UTC</strong>, written in your device’s local time. For example, it is 05:30 in India and 16:00 on 31 December in Pacific Standard Time.</dd>
+          </div>
+          <div class="grid gap-1 py-4 sm:grid-cols-[9rem_1fr] sm:gap-4">
+            <dt class="font-semibold">Needs review</dt>
+            <dd><code>IMG_0428.jpg</code> has no matching JSON or embedded capture date. The report flags it, and the output contains an unchanged copy.</dd>
+          </div>
+        </dl>
+        <p class="mt-4 text-sm"><a href="/guides/verify-restored-photo-metadata" class="underline underline-offset-4">How to verify restored photo dates and locations</a></p>
+      </section>
+
+      <section id="dates-guide" aria-labelledby="restore-steps-title" class="mt-12 scroll-mt-24">
+        <h2 id="restore-steps-title" class="text-2xl font-bold tracking-tight">Restore your own export</h2>
+        <ol class="mt-5 list-decimal space-y-5 pl-6 leading-relaxed text-zinc-700 marker:font-semibold dark:text-zinc-300">
+          <li><strong class="text-zinc-900 dark:text-zinc-100">Export Google Photos.</strong> In <a href="https://takeout.google.com" class="underline">Google Takeout</a>, deselect the other products, select Google Photos, and request a ZIP export. Download each part and keep the original archives as a backup. <a href="https://support.google.com/photos/answer/3024190" class="underline">Google’s export instructions</a></li>
+          <li><strong class="text-zinc-900 dark:text-zinc-100">Select your photos and JSON files.</strong> Choose a single ZIP or an extracted folder. For an export split across several ZIPs, extract the parts into a working copy of the folder structure and keep the matching media and JSON files together. <a href="/guides/restore-multiple-takeout-zips" class="underline">Practice with a two-part export</a>. Check the detected file count before starting.</li>
+          <li><strong class="text-zinc-900 dark:text-zinc-100">Save restored copies.</strong> Choose a separate output folder when supported, or save a ZIP. The desktop app uses an extracted input folder and is an option for larger jobs. <a href="/download" class="underline">Desktop downloads</a></li>
+          <li><strong class="text-zinc-900 dark:text-zinc-100">Verify a few results.</strong> Check the capture date in the photo app you plan to use. Open the issues report to find unmatched or unsupported files before importing the full library. Import a small batch first and check for duplicates or unexpected dates.</li>
+        </ol>
+        <p class="mt-5 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
+          Browser guests can process up to 100 files. Free sign-in removes the guest allowance. Large jobs still depend on your device, browser, and available storage.
+        </p>
+      </section>
+
+      <aside class="my-8 empty:hidden" aria-label="Sponsored recommendations">
+        <AdUnit client:only="react" placement="ARTICLE_MIDDLE" />
+      </aside>
+
+      <section id="tech-specs" aria-labelledby="support-title" class="mt-12 scroll-mt-24 border-y border-zinc-200 py-8 dark:border-zinc-800">
+        <h2 id="support-title" class="text-2xl font-bold tracking-tight">What the restore tool supports</h2>
+        <dl class="mt-4 space-y-4 leading-relaxed text-zinc-700 dark:text-zinc-300">
+          <div>
+            <dt class="font-semibold text-zinc-900 dark:text-zinc-100">Photos</dt>
+            <dd>Available capture dates and GPS can be written to supported copies, including common formats such as JPEG and PNG. HEIC, WebP, TIFF and DNG support depends on the file and the fields available.</dd>
+          </div>
+          <div>
+            <dt class="font-semibold text-zinc-900 dark:text-zinc-100">Videos</dt>
+            <dd>The browser tool can write creation times to supported MP4, MOV and M4V files. Test motion-photo pairs and other video formats in your destination app before a full import.</dd>
+          </div>
+          <div>
+            <dt class="font-semibold text-zinc-900 dark:text-zinc-100">Matching and privacy</dt>
+            <dd>The tool looks for matching JSON beside your media, including common export naming patterns. Check the report when names are ambiguous or information is missing. Selected media is processed on your device. The <a href="/privacy" class="underline">privacy policy</a> covers account, support, diagnostics, and advertising services.</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="mt-10" aria-labelledby="questions-title">
+        <h2 id="questions-title" class="text-2xl font-bold tracking-tight">Common restore questions</h2>
+        <div class="mt-3 divide-y divide-zinc-200 dark:divide-zinc-800">
+          <details class="py-4">
+            <summary class="cursor-pointer font-semibold">Why do my Google Takeout photos show the download date?</summary>
+            <p class="mt-3 leading-relaxed text-zinc-700 dark:text-zinc-300">Downloading or extracting a file can change the date your computer displays. Check the embedded capture date separately. If it is missing, compare the photo with its matching JSON file. <a href="/guides/restore-photo-metadata" class="underline">Guide to finding missing photo metadata</a></p>
+          </details>
+          <details class="py-4">
+            <summary class="cursor-pointer font-semibold">How do I merge Google Takeout JSON with photos?</summary>
+            <p class="mt-3 leading-relaxed text-zinc-700 dark:text-zinc-300">Keep the photos and their JSON files together in the ZIP or extracted folder. TakeoutFix reads matching files such as <code>IMG_0427.jpg.json</code> and writes available fields into supported photo copies. <a href="/guides/google-takeout-json-metadata-explained" class="underline">Guide to Takeout JSON files</a></p>
+          </details>
+          <details class="py-4">
+            <summary class="cursor-pointer font-semibold">Can I recover a missing location?</summary>
+            <p class="mt-3 leading-relaxed text-zinc-700 dark:text-zinc-300">Check whether coordinates are present in the original file or its JSON. If the matching JSON includes a usable location, the tool can write it to a supported photo copy. <a href="/guides/google-takeout-missing-photo-location" class="underline">Guide to missing photo locations</a></p>
+          </details>
+          <details class="py-4">
+            <summary class="cursor-pointer font-semibold">What if a file is skipped or the archive will not open?</summary>
+            <p class="mt-3 leading-relaxed text-zinc-700 dark:text-zinc-300">Keep your originals, check the issues report, and verify that each ZIP part downloaded correctly. The report can help distinguish a missing match from a write failure. <a href="/guides/google-takeout-common-errors-fix" class="underline">Troubleshoot common Google Takeout problems</a></p>
           </details>
         </div>
+      </section>
 
-        <!-- Step 2 -->
-        <div class="p-5 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col justify-between hover:border-zinc-300 dark:hover:border-zinc-700 transition-all">
-          <div>
-            <div class="flex items-center justify-between mb-3">
-              <span class="flex items-center justify-center w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-800 font-mono text-xs font-bold text-zinc-900 dark:text-zinc-200">
-                02
-              </span>
-              <span class="text-[10px] font-mono text-zinc-400 uppercase tracking-wider font-semibold">Step 2</span>
-            </div>
-            <h3 class="text-base font-bold text-zinc-900 dark:text-white mb-1.5">
-              Download your archive
-            </h3>
-            <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-              Choose your archive split size and download all generated ZIP parts.
-            </p>
-          </div>
-
-          <details class="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 group">
-            <summary class="text-[11px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer inline-flex items-center justify-between w-full select-none">
-              <span>Split size recommendations</span>
-              <span class="group-open:rotate-180 transition-transform">▼</span>
-            </summary>
-            <div class="pt-2 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed space-y-1.5 mt-1">
-              <p>We recommend selecting <strong>10GB or 50GB</strong> archive sizes if you have a large library to avoid dozens of small ZIP parts.</p>
-            </div>
-          </details>
-        </div>
-
-        <!-- Step 3 -->
-        <div class="p-5 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col justify-between hover:border-zinc-300 dark:hover:border-zinc-700 transition-all">
-          <div>
-            <div class="flex items-center justify-between mb-3">
-              <span class="flex items-center justify-center w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-800 font-mono text-xs font-bold text-zinc-900 dark:text-zinc-200">
-                03
-              </span>
-              <span class="text-[10px] font-mono text-zinc-400 uppercase tracking-wider font-semibold">Step 3</span>
-            </div>
-            <h3 class="text-base font-bold text-zinc-900 dark:text-white mb-1.5">
-              Extract the ZIPs into a folder
-            </h3>
-            <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-              Extract the downloaded archives into a local directory on your drive.
-            </p>
-          </div>
-
-          <details class="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 group">
-            <summary class="text-[11px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer inline-flex items-center justify-between w-full select-none">
-              <span>Extraction tips</span>
-              <span class="group-open:rotate-180 transition-transform">▼</span>
-            </summary>
-            <div class="pt-2 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed space-y-1.5 mt-1">
-              <p><strong>Windows:</strong> Right-click each ZIP file and choose "Extract All...".</p>
-              <p><strong>Mac:</strong> Double-click each ZIP file in Finder to extract with Archive Utility.</p>
-            </div>
-          </details>
-        </div>
-
-        <!-- Step 4 -->
-        <div class="p-5 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col justify-between hover:border-zinc-300 dark:hover:border-zinc-700 transition-all">
-          <div>
-            <div class="flex items-center justify-between mb-3">
-              <span class="flex items-center justify-center w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-800 font-mono text-xs font-bold text-zinc-900 dark:text-zinc-200">
-                04
-              </span>
-              <span class="text-[10px] font-mono text-zinc-400 uppercase tracking-wider font-semibold">Step 4</span>
-            </div>
-            <h3 class="text-base font-bold text-zinc-900 dark:text-white mb-1.5">
-              Open TakeoutFix &amp; Select Folder
-            </h3>
-            <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-              Open the <a href="/tool" class="underline font-semibold text-zinc-900 dark:text-white">Restore Center</a> and choose your extracted Takeout folder or a ZIP file.
-            </p>
-          </div>
-
-          <details class="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 group">
-            <summary class="text-[11px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer inline-flex items-center justify-between w-full select-none">
-              <span>Folder selection details</span>
-              <span class="group-open:rotate-180 transition-transform">▼</span>
-            </summary>
-            <div class="pt-2 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed space-y-1.5 mt-1">
-              <p>Choose the folder containing the extracted Takeout media and sidecars. Confirm the preview or file count before starting a large batch.</p>
-            </div>
-          </details>
-        </div>
-
-        <!-- Step 5 -->
-        <div class="p-5 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col justify-between hover:border-zinc-300 dark:hover:border-zinc-700 transition-all">
-          <div>
-            <div class="flex items-center justify-between mb-3">
-              <span class="flex items-center justify-center w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-800 font-mono text-xs font-bold text-zinc-900 dark:text-zinc-200">
-                05
-              </span>
-              <span class="text-[10px] font-mono text-zinc-400 uppercase tracking-wider font-semibold">Step 5</span>
-            </div>
-            <h3 class="text-base font-bold text-zinc-900 dark:text-white mb-1.5">
-              Restore Metadata
-            </h3>
-            <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-              Choose a separate output folder or ZIP download, then select <strong>Start Restore</strong> and follow the progress on screen.
-            </p>
-          </div>
-
-          <details class="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 group">
-            <summary class="text-[11px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer inline-flex items-center justify-between w-full select-none">
-              <span>Organizing files</span>
-              <span class="group-open:rotate-180 transition-transform">▼</span>
-            </summary>
-            <div class="pt-2 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed space-y-1.5 mt-1">
-              <p>Toggle chronological subfolder organization or keep your original folder layout with live matching logs.</p>
-            </div>
-          </details>
-        </div>
-
-        <!-- Step 6 -->
-        <div class="p-5 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col justify-between hover:border-zinc-300 dark:hover:border-zinc-700 transition-all">
-          <div>
-            <div class="flex items-center justify-between mb-3">
-              <span class="flex items-center justify-center w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-800 font-mono text-xs font-bold text-zinc-900 dark:text-zinc-200">
-                06
-              </span>
-              <span class="text-[10px] font-mono text-zinc-400 uppercase tracking-wider font-semibold">Step 6</span>
-            </div>
-            <h3 class="text-base font-bold text-zinc-900 dark:text-white mb-1.5">
-              Save or import your library
-            </h3>
-            <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-              Review the output and the list of files needing attention. Check dates and locations in your photo app before importing the rest.
-            </p>
-          </div>
-
-          <details class="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 group">
-            <summary class="text-[11px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer inline-flex items-center justify-between w-full select-none">
-              <span>Import instructions</span>
-              <span class="group-open:rotate-180 transition-transform">▼</span>
-            </summary>
-            <div class="pt-2 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed space-y-1.5 mt-1">
-              <p>Drag photos directly into Apple Photos, Google Photos web, Immich, or your personal NAS drive.</p>
-            </div>
-          </details>
-        </div>
+      <div class="mt-8 flex flex-wrap items-center gap-5">
+        <a href="/tool" class="btn-monochrome-primary inline-flex min-h-11 items-center rounded-lg px-4 font-semibold">Restore photos in your browser</a>
+        <a href="/guides" class="font-semibold underline underline-offset-4">Browse all guides</a>
       </div>
-    </section>
-
-    <!-- Sponsored Recommendations: Mid Guide Banner -->
-    <section class="max-w-5xl mx-auto mb-10 relative z-10" aria-label="Sponsored recommendations">
-      <AdUnit client:only="react" placement="ARTICLE_MIDDLE" />
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 6. REAL BEFORE & AFTER METADATA INSPECTION                                -->
-    <!-- ========================================================================= -->
-    <section class="max-w-5xl mx-auto mb-14" aria-label="Before and After Inspection">
-      <div class="text-center mb-8">
-        <h2 class="text-3xl font-extrabold text-zinc-900 dark:text-white mb-4">
-          Real-World Metadata Inspection
-        </h2>
-          <p class="text-base text-zinc-600 dark:text-zinc-400 max-w-xl mx-auto">
-          TakeoutFix updates supported file details without intentionally changing the picture or video. Keep your originals and check a few restored files.
-        </p>
-      </div>
-
-      <div class="p-6 sm:p-8 rounded-2xl bg-zinc-900 text-white border border-zinc-800 shadow-xl font-mono text-xs">
-        <div class="grid md:grid-cols-2 gap-8">
-          <!-- Before Column -->
-          <div class="space-y-4">
-            <div class="text-red-400 font-bold uppercase tracking-wider text-[11px] pb-2 border-b border-zinc-800 flex items-center justify-between">
-              <span>BEFORE: Raw Takeout Export</span>
-              <span>❌ Stripped</span>
-            </div>
-            <div class="space-y-2 text-zinc-400">
-              <div>File Name: <span class="text-zinc-200">IMG_1234.JPG</span></div>
-              <div>Date Created (OS): <span class="text-red-400 font-bold">26 Sep 2026 (Today)</span></div>
-              <div>EXIF DateTimeOriginal: <span class="text-zinc-600">— [Missing]</span></div>
-              <div>EXIF CreateDate: <span class="text-zinc-600">— [Missing]</span></div>
-              <div>GPS Position: <span class="text-zinc-600">— [Missing]</span></div>
-              <div>Sidecar File: <span class="text-amber-400">IMG_1234.JPG.json (Separate)</span></div>
-            </div>
-          </div>
-
-          <!-- After Column -->
-          <div class="space-y-4">
-            <div class="text-emerald-400 font-bold uppercase tracking-wider text-[11px] pb-2 border-b border-zinc-800 flex items-center justify-between">
-              <span>AFTER: TakeoutFix Repaired</span>
-              <span>✓ Restored</span>
-            </div>
-            <div class="space-y-2 text-zinc-400">
-              <div>File Name: <span class="text-zinc-200">IMG_1234.JPG</span></div>
-              <div>Date Taken: <span class="text-emerald-400 font-bold">14 Aug 2019 16:42:31</span></div>
-              <div>EXIF DateTimeOriginal: <span class="text-emerald-400 font-bold">2019:08:14 16:42:31</span></div>
-              <div>EXIF CreateDate: <span class="text-emerald-400 font-bold">2019:08:14 16:42:31</span></div>
-              <div>GPS Position: <span class="text-emerald-400 font-bold">40.7128° N, 74.0060° W</span></div>
-              <div>Media processing: <span class="text-white font-bold">Metadata-focused for supported formats</span></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="mt-6 pt-4 border-t border-zinc-800 text-center text-zinc-400 text-xs">
-          🔒 The tool is designed to modify supported metadata without re-encoding media. Keep originals and verify output.
-        </div>
-      </div>
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 7. WHAT IT RESTORES VS WHAT IT DOES NOT DO                                -->
-    <!-- ========================================================================= -->
-    <section class="max-w-5xl mx-auto mb-14" aria-label="Feature Scope and Boundaries">
-      <div class="text-center mb-8">
-        <h2 class="text-3xl font-extrabold text-zinc-900 dark:text-white mb-4">
-          Capabilities &amp; Boundaries
-        </h2>
-        <p class="text-base text-zinc-600 dark:text-zinc-400 max-w-xl mx-auto">
-          What the browser tool can attempt depends on the file, its available details, and the output format.
-        </p>
-      </div>
-
-      <div class="grid md:grid-cols-2 gap-8 items-start">
-        <!-- What It Restores Table -->
-        <div class="p-6 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs">
-          <h3 class="text-lg font-bold text-zinc-900 dark:text-white mb-4 flex items-center gap-2">
-            <span class="text-emerald-500">✓</span> Details TakeoutFix Can Work With
-          </h3>
-          <div class="divide-y divide-zinc-100 dark:divide-zinc-800/80 text-xs sm:text-sm">
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Original capture date &amp; time</span>
-              <span class="font-mono font-bold text-emerald-600 dark:text-emerald-400">When available</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">GPS latitude &amp; longitude</span>
-              <span class="font-mono font-bold text-emerald-600 dark:text-emerald-400">When supported</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Camera make, model &amp; lens</span>
-              <span class="font-mono font-bold text-emerald-600 dark:text-emerald-400">Check output</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Supported EXIF / IPTC fields</span>
-              <span class="font-mono font-bold text-emerald-600 dark:text-emerald-400">Varies by file</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Video creation date (QuickTime)</span>
-              <span class="font-mono font-bold text-emerald-600 dark:text-emerald-400">For supported video</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Google Photos descriptions</span>
-              <span class="font-mono font-bold text-emerald-600 dark:text-emerald-400">When supported</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Album folder hierarchy</span>
-              <span class="font-mono font-bold text-emerald-600 dark:text-emerald-400">Depends on options</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- What It Does NOT Do Table -->
-        <div class="p-6 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs">
-          <h3 class="text-lg font-bold text-zinc-900 dark:text-white mb-4 flex items-center gap-2">
-            <span class="text-red-500">❌</span> What TakeoutFix Does NOT Do
-          </h3>
-          <div class="divide-y divide-zinc-100 dark:divide-zinc-800/80 text-xs sm:text-sm">
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Upload selected media in the restoration flow</span>
-              <span class="font-mono font-bold text-red-500">No media upload</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Compress or resize your images</span>
-              <span class="font-mono font-bold text-red-500">Not intended to</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Re-encode or degrade video tracks</span>
-              <span class="font-mono font-bold text-red-500">Not intended to</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Delete or overwrite your original files</span>
-              <span class="font-mono font-bold text-red-500">Not intended to</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Recover permanently deleted photos</span>
-              <span class="font-mono font-bold text-red-500">❌ Not possible</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Fabricate missing/empty metadata</span>
-              <span class="font-mono font-bold text-red-500">Not intended to</span>
-            </div>
-            <div class="py-2.5 flex justify-between items-center">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Google facial recognition biometric clusters</span>
-              <span class="font-mono font-bold text-zinc-500">✕ Not in Takeout</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 8. MULTI-STAGE MATCHING PIPELINE                                          -->
-    <!-- ========================================================================= -->
-    <section class="max-w-5xl mx-auto mb-14" aria-label="Matching Methodology">
-      <div class="text-center mb-8">
-        <h2 class="text-3xl font-extrabold text-zinc-900 dark:text-white mb-4">
-          Multi-Stage Matching Pipeline
-        </h2>
-        <p class="text-base text-zinc-600 dark:text-zinc-400 max-w-2xl mx-auto">
-          Google Takeout frequently alters filenames by truncating strings, appending <code class="text-xs px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">-edited</code> or adding copy counters like <code class="text-xs px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">(1)</code>. TakeoutFix handles this with a deterministic 5-stage heuristic.
-        </p>
-      </div>
-
-      <!-- Visual Step Card -->
-      <div class="p-6 sm:p-8 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-sm mb-8">
-        <div class="flex flex-col md:flex-row items-center justify-between gap-4 font-mono text-xs text-center md:text-left">
-          <div class="p-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 font-bold text-zinc-900 dark:text-zinc-200">
-            IMG_9102-edited.JPG
-          </div>
-          <div class="text-zinc-400 font-sans">
-            ↓ <span>Strip Suffixes</span>
-          </div>
-          <div class="p-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300">
-            Candidate: IMG_9102.JPG
-          </div>
-          <div class="text-zinc-400 font-sans">
-            ↓ <span>Sidecar Lookup</span>
-          </div>
-          <div class="p-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-amber-600 dark:text-amber-400">
-            IMG_9102.JPG.json
-          </div>
-          <div class="text-zinc-400 font-sans">
-            ↓ <span>Validate Schema</span>
-          </div>
-          <div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-bold">
-            MATCH VERIFIED ✓
-          </div>
-        </div>
-      </div>
-
-      <!-- 5 Stages Breakdown -->
-      <div class="grid sm:grid-cols-2 md:grid-cols-3 gap-4">
-        <div class="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800/80">
-          <div class="font-mono text-xs font-bold text-zinc-500 mb-1">STAGE 1</div>
-          <h4 class="font-bold text-zinc-900 dark:text-white text-sm mb-1">Exact Filename Match</h4>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">Pairs direct matches such as <code>photo.jpg.json</code> or <code>photo.json</code>.</p>
-        </div>
-        <div class="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800/80">
-          <div class="font-mono text-xs font-bold text-zinc-500 mb-1">STAGE 2</div>
-          <h4 class="font-bold text-zinc-900 dark:text-white text-sm mb-1">Supplemental Sidecars</h4>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">Detects newer Google formats ending in <code>.supplemental-metadata.json</code>.</p>
-        </div>
-        <div class="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800/80">
-          <div class="font-mono text-xs font-bold text-zinc-500 mb-1">STAGE 3</div>
-          <h4 class="font-bold text-zinc-900 dark:text-white text-sm mb-1">Edited &amp; Copy Suffixes</h4>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">Normalizes tags like <code>-edited</code>, <code>(1)</code>, and <code>-COLLAGE</code> back to original sidecars.</p>
-        </div>
-        <div class="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800/80">
-          <div class="font-mono text-xs font-bold text-zinc-500 mb-1">STAGE 4</div>
-          <h4 class="font-bold text-zinc-900 dark:text-white text-sm mb-1">Truncation Resolution</h4>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">Reconciles files trimmed by Google's internal 47 and 51 character limiters.</p>
-        </div>
-        <div class="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800/80 sm:col-span-2 md:col-span-2">
-          <div class="font-mono text-xs font-bold text-zinc-500 mb-1">STAGE 5</div>
-          <h4 class="font-bold text-zinc-900 dark:text-white text-sm mb-1">Timestamp &amp; Filename Date Fallback</h4>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">If a sidecar is missing entirely, the engine parses embedded date strings (e.g. <code>IMG_20220815_142312.jpg</code>) or interpolates from adjacent media.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 9. SUPPORTED FORMATS MATRIX                                               -->
-    <!-- ========================================================================= -->
-    <section class="max-w-5xl mx-auto mb-14" aria-label="Supported File Formats">
-      <div class="text-center mb-8">
-        <h2 class="text-3xl font-extrabold text-zinc-900 dark:text-white mb-4">
-          Supported Media Formats
-        </h2>
-        <p class="text-base text-zinc-600 dark:text-zinc-400 max-w-xl mx-auto">
-          TakeoutFix can recognize these file types. The details it can restore depend on the file and the information in its matching Takeout file.
-        </p>
-      </div>
-
-      <div class="grid md:grid-cols-2 gap-6">
-        <!-- Photo Formats -->
-        <div class="p-6 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800">
-          <h3 class="text-base font-bold text-zinc-900 dark:text-white mb-4 flex items-center gap-2">
-            <span>📷</span> Photos &amp; Images
-          </h3>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 font-mono text-xs">
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">JPG / JPEG</div>
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">HEIC / HEIF</div>
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">PNG</div>
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">WebP</div>
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">TIFF</div>
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">DNG / RAW*</div>
-          </div>
-          <div class="mt-3 text-[11px] text-zinc-500">
-            Some formats may be recognized but not every type supports every kind of restore. Check sample files before processing a full library.
-          </div>
-        </div>
-
-        <!-- Video Formats -->
-        <div class="p-6 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800">
-          <h3 class="text-base font-bold text-zinc-900 dark:text-white mb-4 flex items-center gap-2">
-            <span>🎥</span> Videos &amp; Live Photos
-          </h3>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 font-mono text-xs">
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">MP4</div>
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">MOV (Apple)</div>
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">M4V</div>
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">3GP</div>
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">AVI</div>
-            <div class="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 font-semibold text-zinc-800 dark:text-zinc-200">Live Photos</div>
-          </div>
-          <div class="mt-3 text-[11px] text-zinc-500">
-            QuickTime atoms (mvhd, udta) are updated directly without re-encoding video streams.
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 10. IMPORT YOUR RESTORED LIBRARY (MOBILE & CLOUD GUIDELINES)              -->
-    <!-- ========================================================================= -->
-    <section class="max-w-5xl mx-auto mb-14" aria-label="Library Import Instructions">
-      <div class="text-center mb-8">
-        <h2 class="text-3xl font-extrabold text-zinc-900 dark:text-white mb-4">
-          How to Put the Fixed Photos Back on Your Phone
-        </h2>
-        <p class="text-base text-zinc-600 dark:text-zinc-400 max-w-2xl mx-auto leading-relaxed">
-          When you move restored photos to another device or photo app, try a few first and check how their dates appear. Different apps may display dates differently.
-        </p>
-      </div>
-
-      <div class="grid md:grid-cols-2 gap-6">
-        <!-- iOS Guide -->
-        <div class="p-6 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 space-y-4">
-          <h3 class="text-base font-bold text-zinc-900 dark:text-white flex items-center gap-2">
-            <img src="/apple-logo-black.png" class="w-4 h-4 object-contain dark:hidden" alt="" />
-            <img src="/apple-logo-white.png" class="w-4 h-4 object-contain hidden dark:block" alt="" />
-            <span>Apple iPhone, iPad &amp; Mac</span>
-          </h3>
-          <ul class="text-xs text-zinc-600 dark:text-zinc-400 space-y-3 leading-relaxed">
-            <li class="flex items-start gap-2">
-              <span class="text-emerald-500 font-bold">✓</span>
-              <span><strong>AirDrop (.zip):</strong> Send the restored ZIP from your Mac to your iPhone and extract it in <em>Files</em>. Check a few photos after importing; filesystem dates can change during transfer.</span>
-            </li>
-            <li class="flex items-start gap-2">
-              <span class="text-emerald-500 font-bold">✓</span>
-              <span><strong>iCloud Photos Web:</strong> Log in to <a href="https://icloud.com" target="_blank" rel="noopener noreferrer" class="underline font-semibold text-zinc-900 dark:text-white">iCloud.com</a> on your computer and try importing a small set of restored photos. Check how they appear before importing the rest.</span>
-            </li>
-            <li class="flex items-start gap-2">
-              <span class="text-amber-500 font-bold">⚠️</span>
-              <span><strong>Avoid Finder USB Sync:</strong> Syncing folders via Finder/iTunes USB can overwrite filesystem creation dates with the sync time.</span>
-            </li>
-          </ul>
-        </div>
-
-        <!-- Android Guide -->
-        <div class="p-6 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 space-y-4">
-          <h3 class="text-base font-bold text-zinc-900 dark:text-white flex items-center gap-2">
-            <img src="/android-logo.png" class="w-4 h-4 object-contain" alt="" />
-            <span>Android &amp; Google Devices</span>
-          </h3>
-          <ul class="text-xs text-zinc-600 dark:text-zinc-400 space-y-3 leading-relaxed">
-            <li class="flex items-start gap-2">
-              <span class="text-emerald-500 font-bold">✓</span>
-              <span><strong>Files by Google:</strong> Transfer your restored ZIP to your phone via USB or Quick Share, then extract it in <em>Files by Google</em>. Check a few photos in your gallery after it scans the files.</span>
-            </li>
-            <li class="flex items-start gap-2">
-              <span class="text-emerald-500 font-bold">✓</span>
-              <span><strong>Google Photos Web:</strong> Try uploading a few restored files to <a href="https://photos.google.com" target="_blank" rel="noopener noreferrer" class="underline font-semibold text-zinc-900 dark:text-white">photos.google.com</a>. Check their dates and locations before uploading the rest.</span>
-            </li>
-            <li class="flex items-start gap-2">
-              <span class="text-amber-500 font-bold">⚠️</span>
-              <span><strong>Avoid MTP Raw Copy:</strong> Copying loose folders directly via Android USB MTP can cause some gallery apps to display the transfer time instead of the EXIF capture time.</span>
-            </li>
-          </ul>
-        </div>
-      </div>
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 11. TROUBLESHOOTING GUIDE                                                 -->
-    <!-- ========================================================================= -->
-    <section class="max-w-6xl mx-auto mb-16" aria-label="Troubleshooting">
-      <div class="text-center mb-10">
-        <h2 class="text-2xl sm:text-3xl font-extrabold text-zinc-900 dark:text-white mb-3">
-          Something Went Wrong? Troubleshooting Guide
-        </h2>
-        <p class="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 max-w-xl mx-auto">
-          Solutions to the most common questions encountered when repairing Google Takeout archives.
-        </p>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-        <div class="p-5 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col justify-between">
-          <h3 class="text-sm sm:text-base font-bold text-zinc-900 dark:text-white mb-2">
-            “My photo dates still show today's date in Windows Explorer / Mac Finder.”
-          </h3>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            Windows Explorer and Mac Finder by default display the <strong>"Date Created"</strong> or <strong>"Date Modified"</strong> column (when the file was copied). Right-click column headers in Windows to show <strong>"Date Taken"</strong>, or view images in Apple Photos, Google Photos, or Lightroom to see true embedded EXIF dates.
-          </p>
-        </div>
-
-        <div class="p-5 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col justify-between">
-          <h3 class="text-sm sm:text-base font-bold text-zinc-900 dark:text-white mb-2">
-            “Some files are in the unmatched-files report or metadata_not_found.”
-          </h3>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            Some files may not have a matching sidecar or supported metadata. Keep unmatched files and the original export, and review the tool report rather than assuming all files were restored.
-          </p>
-        </div>
-
-        <div class="p-5 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col justify-between">
-          <h3 class="text-sm sm:text-base font-bold text-zinc-900 dark:text-white mb-2">
-            “My GPS location was not restored on some photos.”
-          </h3>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            TakeoutFix can only add a location when the download includes one and the file supports it. If no location is available, the tool cannot work it out for you.
-          </p>
-        </div>
-
-        <div class="p-5 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col justify-between">
-          <h3 class="text-sm sm:text-base font-bold text-zinc-900 dark:text-white mb-2">
-            “Can I undo the restoration?”
-          </h3>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            Choose a separate destination for restored copies and keep your original Takeout download as a backup. Review a sample and the processing report before deleting any files.
-          </p>
-        </div>
-
-        <div class="p-5 rounded-2xl bg-white dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 shadow-xs md:col-span-2">
-          <h3 class="text-sm sm:text-base font-bold text-zinc-900 dark:text-white mb-2">
-            “I have tens of thousands of photos and the browser tab feels heavy.”
-          </h3>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            Very large downloads may be slow or exceed your browser’s available memory. Try a smaller folder first. You can also review the <a href="/download" class="underline font-semibold text-zinc-900 dark:text-white">desktop app</a> if you prefer a separate program.
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <!-- Sponsored Recommendations: Bottom Guide Banner -->
-    <section class="max-w-5xl mx-auto mb-10 relative z-10" aria-label="Sponsored recommendations">
-      <AdUnit client:only="react" placement="ARTICLE_BOTTOM" />
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 12. SEARCH-INTENT TARGETED FREQUENTLY ASKED QUESTIONS                     -->
-    <!-- ========================================================================= -->
-    <section class="max-w-4xl mx-auto mb-14" aria-label="Frequently Asked Questions">
-      <div class="text-center mb-8">
-        <h2 class="text-3xl font-extrabold text-zinc-900 dark:text-white mb-4">
-          Frequently Asked Questions
-        </h2>
-        <p class="text-base text-zinc-600 dark:text-zinc-400 max-w-xl mx-auto">
-          Clear answers to common questions about Google Takeout metadata restoration.
-        </p>
-      </div>
-
-      <div class="divide-y divide-zinc-200 dark:divide-zinc-800 border-t border-b border-zinc-200 dark:border-zinc-800">
-        <details class="py-5 group">
-          <summary class="text-base font-bold text-zinc-900 dark:text-white cursor-pointer flex justify-between items-center select-none">
-            <span>Why does Google Takeout create separate JSON files?</span>
-            <span class="group-open:rotate-180 transition-transform text-zinc-400">▼</span>
-          </summary>
-          <div class="pt-3 text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            Some Google Photos downloads include extra <code class="font-mono bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded">.json</code> files beside photos or videos. These files may contain details about the item, but what they contain can vary.
-          </div>
-        </details>
-
-        <details class="py-5 group">
-          <summary class="text-base font-bold text-zinc-900 dark:text-white cursor-pointer flex justify-between items-center select-none">
-            <span>Why are all my photo dates changed to today after downloading?</span>
-            <span class="group-open:rotate-180 transition-transform text-zinc-400">▼</span>
-          </summary>
-          <div class="pt-3 text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            A computer may show when a file was downloaded or copied instead of when the photo was taken. Some photo apps can use details stored in the photo; others may ignore separate Takeout files. Check the photo’s information screen in the app you use.
-          </div>
-        </details>
-
-        <details class="py-5 group">
-          <summary class="text-base font-bold text-zinc-900 dark:text-white cursor-pointer flex justify-between items-center select-none">
-            <span>Does TakeoutFix work on Mac, Windows, and Linux?</span>
-            <span class="group-open:rotate-180 transition-transform text-zinc-400">▼</span>
-          </summary>
-          <div class="pt-3 text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            The browser tool offers folder access in supported desktop browsers such as Chrome and Edge. ZIP input and output may work in other modern browsers, but browser and device limits vary. Desktop packages target Windows, macOS, and Linux; check the <a href="/download" class="underline">download page</a> for release availability and requirements.
-          </div>
-        </details>
-
-        <details class="py-5 group">
-          <summary class="text-base font-bold text-zinc-900 dark:text-white cursor-pointer flex justify-between items-center select-none">
-            <span>Will image or video quality change after restoration?</span>
-            <span class="group-open:rotate-180 transition-transform text-zinc-400">▼</span>
-          </summary>
-          <div class="pt-3 text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            The restoration workflow is designed to update supported metadata without re-encoding media. File format behavior can vary; keep the original and verify representative output files.
-          </div>
-        </details>
-
-        <details class="py-5 group">
-          <summary class="text-base font-bold text-zinc-900 dark:text-white cursor-pointer flex justify-between items-center select-none">
-            <span>Can TakeoutFix handle edited photos with "-edited" suffixes?</span>
-            <span class="group-open:rotate-180 transition-transform text-zinc-400">▼</span>
-          </summary>
-          <div class="pt-3 text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            The tool attempts to match supported edited-name patterns with sidecars. Check the match report for unmatched or ambiguous items, then verify samples before processing the full export.
-          </div>
-        </details>
-
-        <details class="py-5 group">
-          <summary class="text-base font-bold text-zinc-900 dark:text-white cursor-pointer flex justify-between items-center select-none">
-            <span>Can I process a multi-part Google Takeout archive?</span>
-            <span class="group-open:rotate-180 transition-transform text-zinc-400">▼</span>
-          </summary>
-          <div class="pt-3 text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            Extract the ZIP parts into the intended folder structure, select the parent folder, and check whether the tool detects the expected files. Test a small sample first because archive layouts and browser limits vary.
-          </div>
-        </details>
-      </div>
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 13. WHAT HAPPENS TO YOUR FILES -->
-    <section class="max-w-4xl mx-auto mb-14" id="tech-specs" aria-label="What happens to your files">
-      <div class="p-8 sm:p-10 rounded-2xl bg-zinc-50 dark:bg-zinc-900/40 border border-zinc-200 dark:border-zinc-800">
-        <div class="flex items-center gap-3 mb-6">
-          <div class="w-10 h-10 rounded-xl bg-zinc-200 dark:bg-zinc-800 flex items-center justify-center text-zinc-700 dark:text-zinc-300">
-            <Icon name="shield-check" class="w-5 h-5" />
-          </div>
-          <div>
-            <span class="text-xs font-bold uppercase tracking-wider text-zinc-500">Your files, step by step</span>
-            <h2 class="text-2xl font-bold text-zinc-900 dark:text-white">How the restore tool works</h2>
-          </div>
-        </div>
-
-        <p class="text-sm text-zinc-600 dark:text-zinc-400 mb-8 leading-relaxed">
-          You do not need to understand the file details. Choose your Takeout folder and the tool will look for matching photos and available dates or locations.
-        </p>
-
-        <div class="grid gap-4 sm:grid-cols-3">
-          <div class="p-5 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800/80">
-            <h3 class="font-bold text-zinc-900 dark:text-white mb-2">1. Find</h3>
-            <p class="text-sm text-zinc-600 dark:text-zinc-400">The tool looks through your selected folder for photos and their matching details files.</p>
-          </div>
-          <div class="p-5 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800/80">
-            <h3 class="font-bold text-zinc-900 dark:text-white mb-2">2. Restore</h3>
-            <p class="text-sm text-zinc-600 dark:text-zinc-400">Available dates and locations are added to supported photos and videos on your device.</p>
-          </div>
-          <div class="p-5 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800/80">
-            <h3 class="font-bold text-zinc-900 dark:text-white mb-2">3. Review</h3>
-            <p class="text-sm text-zinc-600 dark:text-zinc-400">Check the results, keep the original download, and try a few files in your photo app.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ========================================================================= -->
-    <!-- 14. BOTTOM CALL TO ACTION                                                 -->
-    <!-- ========================================================================= -->
-    <section class="max-w-4xl mx-auto text-center py-12 border-t border-zinc-200 dark:border-zinc-800 relative" aria-label="Call to Action">
-      <h2 class="text-3xl sm:text-4xl font-extrabold tracking-tight mb-4 text-zinc-900 dark:text-white">
-        Ready to restore your Google Takeout library?
-      </h2>
-      <p class="text-zinc-600 dark:text-zinc-400 mb-8 max-w-lg mx-auto text-sm sm:text-base">
-        Process supported media locally, verify sample files, and retain a separate backup of your original Takeout export.
-      </p>
-      <div class="flex flex-col sm:flex-row justify-center items-center gap-4">
-        <a href="/tool" class="btn-monochrome-primary px-8 h-13 font-bold rounded-xl transition-all flex items-center justify-center gap-2 w-full sm:w-auto shadow-lg hover:shadow-xl">
-            <Icon name="sparkles" class="w-4 h-4 text-amber-300" />
-            <span>Use Web Tool</span>
-        </a>
-        <a href="/download" class="btn-monochrome-secondary px-8 h-13 font-bold rounded-xl transition-all flex items-center justify-center gap-2 w-full sm:w-auto">
-            <Icon name="download" class="w-4 h-4" />
-            <span>Use Desktop App</span>
-        </a>
-      </div>
-    </section>
-
-  </div>
+    </div>
+  </article>
 </Layout>

@@ -1,22 +1,18 @@
 ---
 export const prerender = true;
 import Layout from "../layouts/Layout.astro";
-import ReviewsPage from "../react-pages/marketing/ReviewsPage";
+import ReviewsPage, { ReviewsLoading } from "../react-pages/marketing/ReviewsPage";
 ---
 
-<Layout title="TakeoutFix | User Reviews" description="Community-submitted feedback about TakeoutFix. Reviews are submitted by users and may describe different results across devices and file types." robots="noindex, follow">
-  <ReviewsPage client:only="react">
-    <div slot="fallback" class="min-h-[70vh] max-w-7xl mx-auto px-6 py-16 animate-pulse space-y-8">
-      <div class="space-y-3 text-center max-w-xl mx-auto">
-        <div class="h-4 w-24 mx-auto rounded-full bg-zinc-200 dark:bg-zinc-800"></div>
-        <div class="h-10 w-3/4 mx-auto rounded-xl bg-zinc-200 dark:bg-zinc-800"></div>
-        <div class="h-4 w-1/2 mx-auto rounded-full bg-zinc-200 dark:bg-zinc-800"></div>
-      </div>
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-6">
-        <div class="h-52 rounded-2xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"></div>
-        <div class="h-52 rounded-2xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"></div>
-        <div class="h-52 rounded-2xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"></div>
-      </div>
-    </div>
-  </ReviewsPage>
+<Layout title="TakeoutFix | User Reviews" description="Read community-submitted reviews about restoring Google Takeout photos with TakeoutFix." robots="noindex, follow" showSideAds={false}>
+  <div class="mx-auto w-full max-w-6xl px-5 py-12 sm:px-8 sm:py-16">
+    <header class="mb-8 max-w-2xl">
+      <h1 class="text-4xl font-bold tracking-tight sm:text-5xl">TakeoutFix reviews</h1>
+      <p class="mt-4 text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">Read what people share about restoring their Google Takeout photos. Results can vary by export, device, and file type.</p>
+      <p class="mt-3 text-sm"><a href="/restore-data#before-after" class="font-medium underline underline-offset-4">Try a sample restore</a></p>
+    </header>
+    <ReviewsPage client:only="react">
+      <div slot="fallback"><ReviewsLoading /></div>
+    </ReviewsPage>
+  </div>
 </Layout>

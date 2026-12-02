@@ -1,6 +1,11 @@
-import type { APIRoute } from 'astro';
+import { timingSafeEqual } from 'node:crypto';
 
 export type JsonRecord = Record<string, unknown>;
+
+export function hasCrossOriginHeader(request: Request): boolean {
+  const origin = request.headers.get('Origin');
+  return origin !== null && origin !== new URL(request.url).origin;
+}
 
 export function parseJsonObject(raw: string): JsonRecord {
   const value: unknown = JSON.parse(raw || '{}');
@@ -10,8 +15,8 @@ export function parseJsonObject(raw: string): JsonRecord {
   return value as JsonRecord;
 }
 
-export async function readJsonObject(request: Request, maxBytes = 1024 * 1024): Promise<JsonRecord> {
-  if (!request.body) return {};
+export async function readTextBody(request: Request, maxBytes = 1024 * 1024): Promise<string> {
+  if (!request.body) return '';
   const reader = request.body.getReader();
   const decoder = new TextDecoder();
   let total = 0;
@@ -27,32 +32,22 @@ export async function readJsonObject(request: Request, maxBytes = 1024 * 1024): 
       }
       raw += decoder.decode(value, { stream: true });
     }
-    return parseJsonObject(raw + decoder.decode());
+    return raw + decoder.decode();
   } finally {
     reader.releaseLock();
   }
 }
 
-export const CORS_HEADERS = {
-  'Content-Type': 'application/json',
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key',
-  'Access-Control-Allow-Methods': 'POST, GET, OPTIONS'
-};
+export async function readJsonObject(request: Request, maxBytes?: number): Promise<JsonRecord> {
+  return parseJsonObject(await readTextBody(request, maxBytes));
+}
 
 export function jsonResponse(status: number, data: JsonRecord): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: CORS_HEADERS
+    headers: { 'Content-Type': 'application/json' }
   });
 }
-
-export const handleCorsOptions: APIRoute = async () => {
-  return new Response(null, {
-    status: 204,
-    headers: CORS_HEADERS
-  });
-};
 
 export function isAuthorizedRequest(
   request: Request,
@@ -62,7 +57,8 @@ export function isAuthorizedRequest(
   if (!gatewayApiKey) return false; // Fail closed: unconfigured gateway secret must reject external callers
 
   const headerKey = request.headers.get('x-api-key') || request.headers.get('authorization')?.replace('Bearer ', '');
-  if (headerKey && headerKey === gatewayApiKey) return true;
-
-  return false;
+  if (!headerKey) return false;
+  const a = Buffer.from(headerKey);
+  const b = Buffer.from(gatewayApiKey);
+  return a.length === b.length && timingSafeEqual(a, b);
 }

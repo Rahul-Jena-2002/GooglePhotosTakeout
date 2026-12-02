@@ -68,6 +68,7 @@ public class TaskManager {
             try {
                 task.run();
             } finally {
+                Thread.interrupted(); // clear interrupt flag before returning worker thread to pool
                 synchronized (task) {
                     runningThreads.remove(task.getId());
                 }

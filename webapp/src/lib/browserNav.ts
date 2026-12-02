@@ -95,26 +95,46 @@ export const highlightActiveLinks = () => {
   });
 };
 
+let navDropdownListeners: AbortController | undefined;
+
 export const setupNavDropdowns = () => {
-  const profileTriggerBtn = document.getElementById("profile-trigger-btn");
-  const profileDropdown = document.getElementById("profile-dropdown");
-  const notificationBtn = document.getElementById("notification-btn");
-  const notificationDropdown = document.getElementById("notification-dropdown");
+  navDropdownListeners?.abort();
+  navDropdownListeners = new AbortController();
+  const { signal } = navDropdownListeners;
+  const dropdowns = [
+    { trigger: document.getElementById("profile-trigger-btn"), panel: document.getElementById("profile-dropdown") },
+    { trigger: document.getElementById("notification-btn"), panel: document.getElementById("notification-dropdown") },
+  ];
+  const close = (trigger: HTMLElement | null, panel: HTMLElement | null) => {
+    panel?.classList.add("hidden");
+    trigger?.setAttribute("aria-expanded", "false");
+  };
+  const closeAll = () => {
+    for (const { trigger, panel } of dropdowns) close(trigger, panel);
+  };
 
-  profileTriggerBtn?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    profileDropdown?.classList.toggle("hidden");
-    notificationDropdown?.classList.add("hidden");
-  });
+  for (const { trigger, panel } of dropdowns) {
+    if (!trigger || !panel) continue;
+    trigger.addEventListener("click", event => {
+      event.stopPropagation();
+      const shouldOpen = panel.classList.contains("hidden");
+      closeAll();
+      if (shouldOpen) {
+        panel.classList.remove("hidden");
+        trigger.setAttribute("aria-expanded", "true");
+      }
+    }, { signal });
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || panel.classList.contains("hidden")) return;
+      event.preventDefault();
+      close(trigger, panel);
+      trigger.focus();
+    };
+    trigger.addEventListener("keydown", closeOnEscape, { signal });
+    panel.addEventListener("keydown", closeOnEscape, { signal });
+  }
 
-  notificationBtn?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    notificationDropdown?.classList.toggle("hidden");
-    profileDropdown?.classList.add("hidden");
-  });
-
-  document.addEventListener("click", () => {
-    profileDropdown?.classList.add("hidden");
-    notificationDropdown?.classList.add("hidden");
-  });
+  document.addEventListener("click", event => {
+    if (!dropdowns.some(({ panel }) => panel && event.composedPath().includes(panel))) closeAll();
+  }, { signal });
 };

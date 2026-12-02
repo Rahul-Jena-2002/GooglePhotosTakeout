@@ -1,12 +1,16 @@
 import { useState, useEffect } from "react"
+import { useSearchParams } from "react-router-dom"
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card"
 import { Button } from "../../components/ui/button"
 import { doc, collection, query, where, orderBy, onSnapshot, updateDoc, deleteDoc, addDoc } from "firebase/firestore"
 import { db } from "../../firebase"
 import { ShieldAlert, History, ArrowLeft, ShieldCheck, Download, CreditCard, Trash2 } from "lucide-react"
-import { motion } from "framer-motion"
 import { useAuth } from "../../contexts/AuthContext"
 import { useToastStore } from "../../store/useToastStore"
+import { transactionDisplay, transactionEnvironmentLabel, transactionStatusLabel } from "../../lib/billing/transactionDisplay"
+import { billingPlanLabel, downloadPaymentReceipt } from "../../lib/billing/paymentReceipt"
+import AdminLoading from "../../components/admin/layout/AdminLoading"
+import { Skeleton } from "../../components/ui/skeleton"
 
 const PLAN_LABELS: Record<string, string> = {
   free: "Free",
@@ -33,20 +37,49 @@ const getUserFiles = (u: any) => {
   return Math.max(u.totalFilesProcessed || 0, u.usedFiles || 0, u.lifetimeFiles || 0);
 }
 
-export default function AdminUserDashboard() {
-  const uid = new URLSearchParams(window.location.search).get("uid") || ""
+function AccountReadError({ message, retry }: { message: string; retry: () => void }) {
+  return (
+    <div className="space-y-3 p-4 text-sm text-muted-foreground">
+      <p role="alert">{message}</p>
+      <Button type="button" variant="outline" size="sm" onClick={retry}>Retry</Button>
+    </div>
+  )
+}
 
+export default function AdminUserDashboard() {
+  const [searchParams] = useSearchParams()
+  const uid = searchParams.get("uid")
+  return uid ? <AdminUserDetails key={uid} uid={uid} />
+    : <p role="status" className="p-8 text-muted-foreground">Select a user to view account details.</p>
+}
+
+function AdminUserDetails({ uid }: { uid: string }) {
   const { adminData } = useAuth()
   const role = adminData?.role || "ADMIN"
 
   const [targetUser, setTargetUser] = useState<any>(null)
   const [userLoading, setUserLoading] = useState(true)
+  const [userLoadFailed, setUserLoadFailed] = useState(false)
   const [history, setHistory] = useState<any[]>([])
   const [historyLoading, setHistoryLoading] = useState(true)
+  const [historyLoadFailed, setHistoryLoadFailed] = useState(false)
   const [transactions, setTransactions] = useState<any[]>([])
   const [txLoading, setTxLoading] = useState(true)
+  const [txLoadFailed, setTxLoadFailed] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [historyPage, setHistoryPage] = useState(0)
   const HISTORY_PAGE_SIZE = 8
+
+  const retryReads = () => {
+    setUserLoading(true)
+    setHistoryLoading(true)
+    setTxLoading(true)
+    setUserLoadFailed(false)
+    setHistoryLoadFailed(false)
+    setTxLoadFailed(false)
+    setHistoryPage(0)
+    setLoadAttempt(attempt => attempt + 1)
+  }
 
   const handleUpdatePlan = async (userId: string, newPlan: string) => {
     try {
@@ -215,19 +248,19 @@ export default function AdminUserDashboard() {
   }
 
   useEffect(() => {
-    if (!uid) return
-
     // 1. Fetch target user's profile
     const userRef = doc(db, "users", uid)
-    const unsubUser = onSnapshot(userRef, (snap) => {
+    const unsubUser = onSnapshot(userRef, { includeMetadataChanges: true }, (snap) => {
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return
       if (snap.exists()) {
-        setTargetUser({ id: snap.id, ...snap.data() })
+        setTargetUser({ ...snap.data(), id: snap.id })
       } else {
         setTargetUser(null)
       }
       setUserLoading(false)
-    }, (err) => {
-      console.error("Failed to load user profile:", err)
+    }, () => {
+      setTargetUser(null)
+      setUserLoadFailed(true)
       setUserLoading(false)
     })
 
@@ -237,11 +270,13 @@ export default function AdminUserDashboard() {
       where("uid", "==", uid),
       orderBy("timestamp", "desc")
     )
-    const unsubTx = onSnapshot(qTx, (snap) => {
-      setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() })))
+    const unsubTx = onSnapshot(qTx, { includeMetadataChanges: true }, (snap) => {
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return
+      setTransactions(snap.docs.map(d => ({ ...d.data(), id: d.id })))
       setTxLoading(false)
-    }, (err) => {
-      console.error("Failed to load user transactions:", err)
+    }, () => {
+      setTransactions([])
+      setTxLoadFailed(true)
       setTxLoading(false)
     })
 
@@ -250,26 +285,15 @@ export default function AdminUserDashboard() {
       collection(db, "recoveryHistory", uid, "sessions"),
       orderBy("timestamp", "desc")
     )
-    const STALE_MS = 24 * 60 * 60 * 1000
-    const unsubHist = onSnapshot(qHist, (snap) => {
-      const sessions = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+    const unsubHist = onSnapshot(qHist, { includeMetadataChanges: true }, (snap) => {
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return
+      const sessions = snap.docs.map(d => ({ ...d.data(), id: d.id }))
       setHistory(sessions)
+      setHistoryPage(page => Math.min(page, Math.max(0, Math.ceil(sessions.length / HISTORY_PAGE_SIZE) - 1)))
       setHistoryLoading(false)
-
-      // Auto-resolve stale 'processing' sessions (>24h) → 'failed' in Firestore
-      const now = Date.now()
-      snap.docs.forEach(d => {
-        const data = d.data()
-        if (
-          (data.status || '').toLowerCase() === 'processing' &&
-          now - (data.timestamp || 0) > STALE_MS
-        ) {
-          updateDoc(doc(db, 'recoveryHistory', uid, 'sessions', d.id), { status: 'failed' })
-            .catch(err => console.warn('Failed to mark stale session as failed:', err))
-        }
-      })
-    }, (err) => {
-      console.error("Failed to load user recovery sessions:", err)
+    }, () => {
+      setHistory([])
+      setHistoryLoadFailed(true)
       setHistoryLoading(false)
     })
 
@@ -278,84 +302,28 @@ export default function AdminUserDashboard() {
       unsubTx()
       unsubHist()
     }
-  }, [uid])
+  }, [uid, loadAttempt])
 
   if (userLoading) {
-    return <div className="p-8 text-center text-white/50 mt-16">Loading user details...</div>
+    return <AdminLoading message="Loading account details…" />
   }
+
+  if (userLoadFailed) return <AccountReadError message="Could not load account details." retry={retryReads} />
 
   if (!targetUser) {
     return (
-      <div className="max-w-md mx-auto mt-32 p-6 bg-zinc-900 border border-zinc-850 rounded-xl text-center">
-        <ShieldAlert className="w-12 h-12 text-red-500 mx-auto mb-4" />
-        <h2 className="text-xl font-bold mb-2">User Not Found</h2>
-        <p className="text-zinc-400 mb-6">The requested user document does not exist in the database.</p>
-        <a href="/admin/users" className="block w-full">
-          <Button className="w-full bg-white text-zinc-950 hover:bg-white/90">Return to User Management</Button>
-        </a>
+      <div className="space-y-3 rounded-lg border border-border bg-card p-6">
+        <h1 className="text-xl font-semibold text-foreground">User not found</h1>
+        <p className="text-sm text-muted-foreground">The account record may have been removed.</p>
+        <a href="/admin/users" className="inline-block text-sm font-medium text-foreground underline underline-offset-4">Return to User Management</a>
       </div>
     )
   }
 
   const plan = targetUser.plan || 'free'
   
-  const downloadInvoice = (tx: any) => {
-    const invoiceText = `
-========================================
-             TAKEOUTFIX INVOICE
-========================================
-Receipt ID: ${tx.txId}
-Date: ${new Date(tx.timestamp).toLocaleString("en-IN")}
-User Name: ${tx.displayName}
-User Email: ${tx.email}
-----------------------------------------
-Billing Item: TakeoutFix ${PLAN_LABELS[tx.plan] || tx.plan}
-Payment Method: ${tx.paymentMethod}
-Status: Paid / Succeeded
-Total Charged: INR ₹${tx.amount}.00
-========================================
-Thank you for using TakeoutFix!
-Your EXIF metadata recovery tools are active.
-========================================
-`;
-    const blob = new Blob([invoiceText], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `Invoice-${tx.txId}.txt`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    show: {
-      opacity: 1,
-      transition: {
-        staggerChildren: 0.1,
-        delayChildren: 0.05
-      }
-    }
-  }
-
-  const itemVariants = {
-    hidden: { opacity: 0, y: 15 },
-    show: { opacity: 1, y: 0, transition: { type: "spring" as const, stiffness: 100, damping: 15 } }
-  }
-
   const historyTotalPages = Math.ceil(history.length / HISTORY_PAGE_SIZE)
   const historySlice = history.slice(historyPage * HISTORY_PAGE_SIZE, (historyPage + 1) * HISTORY_PAGE_SIZE)
-
-  // Sessions stuck in 'processing' for > 24 h are shown as 'failed' (display only, no DB write)
-  const effectiveStatus = (h: any): string => {
-    if ((h.status || '').toLowerCase() === 'processing') {
-      const age = Date.now() - (h.timestamp || 0)
-      if (age > 24 * 60 * 60 * 1000) return 'failed'
-    }
-    return (h.status || 'completed').toLowerCase()
-  }
 
   const statusStyle = (s: string) => {
     switch (s) {
@@ -370,16 +338,12 @@ Your EXIF metadata recovery tools are active.
   return (
     <div className="w-full min-w-0 relative font-sans text-zinc-100">
       
-      <motion.div 
-        variants={containerVariants}
-        initial="hidden"
-        animate="show"
-        className="space-y-8"
-      >
-        <motion.div variants={itemVariants} className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-zinc-800 pb-4 gap-4">
+      <div className="space-y-8">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-zinc-800 pb-4 gap-4">
           <div className="flex items-center gap-4">
             <a 
               href="/admin/users"
+              aria-label="Return to User Management"
               className="p-2 bg-zinc-900 border border-zinc-800 rounded-full hover:bg-zinc-800 transition-colors text-zinc-400 hover:text-white inline-flex items-center justify-center"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -396,12 +360,14 @@ Your EXIF metadata recovery tools are active.
               <span className={`w-1.5 h-1.5 rounded-full ${targetUser.suspended ? 'bg-red-400' : 'bg-emerald-400'}`}></span>
               {targetUser.suspended ? 'Suspended' : 'Active Account'}
             </span>
-            <span className="text-xs text-zinc-500">Joined {new Date(targetUser.createdAt || 1780946257009).toLocaleDateString()}</span>
+            {typeof targetUser.createdAt === 'number' && Number.isFinite(new Date(targetUser.createdAt).getTime()) && (
+              <span className="text-xs text-zinc-500">Joined {new Date(targetUser.createdAt).toLocaleDateString()}</span>
+            )}
           </div>
-        </motion.div>
+        </div>
 
         {/* ── BAND 1: SUBSCRIPTION + QUOTA (Full Width, Slim) ── */}
-        <motion.div variants={itemVariants}>
+        <div>
           <Card className="bg-zinc-900 border-zinc-800 shadow-none overflow-hidden">
             <CardHeader className="border-b border-zinc-800 py-3 px-5">
               <CardTitle className="text-sm font-semibold flex items-center justify-between">
@@ -440,12 +406,12 @@ Your EXIF metadata recovery tools are active.
               </div>
             </CardContent>
           </Card>
-        </motion.div>
+        </div>
 
         {/* ── BAND 2: ADMIN CONTROLS | BILLING (50/50) ── */}
         <div className="grid md:grid-cols-2 gap-6">
           {/* ADMINISTRATIVE CONTROLS */}
-          <motion.div variants={itemVariants} className="h-full">
+          <div className="h-full">
             <Card className="bg-zinc-900 border-zinc-800 shadow-none h-full flex flex-col">
               <CardHeader className="border-b border-zinc-800 py-3 px-5">
                 <CardTitle className="text-sm font-semibold flex items-center gap-2 text-zinc-200">
@@ -528,75 +494,85 @@ Your EXIF metadata recovery tools are active.
                 </div>
               </CardContent>
             </Card>
-          </motion.div>
+          </div>
 
           {/* BILLING & INVOICES */}
-          <motion.div variants={itemVariants} className="h-full">
+          <div className="h-full">
             <Card className="bg-zinc-900 border-zinc-800 shadow-none h-full flex flex-col">
               <CardHeader className="border-b border-zinc-800 py-3 px-5 flex-row items-center justify-between flex">
                 <CardTitle className="text-sm font-semibold flex items-center gap-2 text-zinc-200">
                   <CreditCard className="w-4 h-4 text-indigo-400" />
                   Billing & Invoices
                 </CardTitle>
-                {!txLoading && (
+                {!txLoading && !txLoadFailed && (
                   <span className="text-[10px] font-bold bg-zinc-950 px-2 py-0.5 rounded-full border border-zinc-800 text-indigo-400">
-                    {transactions.length} Payment{transactions.length !== 1 ? 's' : ''}
+                    {transactions.length} billing record{transactions.length !== 1 ? 's' : ''}
                   </span>
                 )}
               </CardHeader>
               <CardContent className="px-5 pt-5 flex-1">
                 {txLoading ? (
-                  <div className="text-center py-10 text-xs text-zinc-500">Syncing transaction log...</div>
+                  <div className="space-y-3 pb-4 text-sm text-muted-foreground">
+                    <p role="status">Loading billing records…</p>
+                    <Skeleton aria-hidden="true" className="h-12 w-full" />
+                  </div>
+                ) : txLoadFailed ? (
+                  <AccountReadError message="Could not load billing records." retry={retryReads} />
                 ) : transactions.length === 0 ? (
                   <div className="text-center py-10 text-xs text-zinc-500">No transaction records found for this account.</div>
                 ) : (
                   <div className="space-y-2.5">
-                    {transactions.map((tx) => (
-                      <div key={tx.id} className="flex items-center justify-between p-3 bg-zinc-950/40 border border-zinc-850 rounded-xl text-xs">
-                        <div>
-                          {tx.approvedByAdmin ? (
-                            <>
-                              <div className="font-bold text-indigo-400">TakeoutFix {PLAN_LABELS[tx.plan] || tx.plan} <span className="text-[9px] text-zinc-500">(Admin Approved)</span></div>
-                              <div className="text-[10px] text-zinc-500 mt-0.5">By: {tx.approvedByAdmin}</div>
-                            </>
-                          ) : (
-                            <div className="font-bold text-zinc-200">TakeoutFix {PLAN_LABELS[tx.plan] || tx.plan}</div>
-                          )}
-                          <div className="flex items-center gap-2 mt-1">
-                            <span className="text-[9px] text-zinc-500">{new Date(tx.timestamp).toLocaleDateString()} · {tx.txId}</span>
-                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold border capitalize ${
-                              tx.status === "succeeded" ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" :
-                              tx.status === "processing" ? "bg-amber-500/10 text-amber-400 border-amber-500/20" :
-                              tx.status === "cancelled" ? "bg-zinc-500/10 text-zinc-400 border-zinc-500/20" :
-                              "bg-red-500/10 text-red-400 border-red-500/20"
-                            }`}>
-                              {tx.status || 'succeeded'}
-                            </span>
+                    {transactions.map((tx) => {
+                      const { amountLabel, canDownloadReceipt } = transactionDisplay(tx)
+                      return (
+                        <div key={tx.id} className="flex items-center justify-between p-3 bg-zinc-950/40 border border-zinc-850 rounded-xl text-xs">
+                          <div>
+                            {tx.approvedByAdmin ? (
+                              <>
+                                <div className="font-bold text-indigo-400">TakeoutFix {billingPlanLabel(tx.plan)} <span className="text-[9px] text-zinc-500">(Admin Approved)</span></div>
+                                <div className="text-[10px] text-zinc-500 mt-0.5">By: {tx.approvedByAdmin}</div>
+                              </>
+                            ) : (
+                              <div className="font-bold text-zinc-200">TakeoutFix {billingPlanLabel(tx.plan)}</div>
+                            )}
+                            <div className="flex items-center gap-2 mt-1">
+                              <span className="text-[9px] text-zinc-500">{new Date(tx.timestamp).toLocaleDateString()} · {tx.txId || tx.id}</span>
+                              <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold border capitalize ${
+                                tx.status === "succeeded" ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" :
+                                tx.status === "processing" ? "bg-amber-500/10 text-amber-400 border-amber-500/20" :
+                                tx.status === "cancelled" ? "bg-zinc-500/10 text-zinc-400 border-zinc-500/20" :
+                                "bg-red-500/10 text-red-400 border-red-500/20"
+                              }`}>
+                                {[transactionStatusLabel(tx.status), transactionEnvironmentLabel(tx)].filter(Boolean).join(" · ")}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-white">{amountLabel}</span>
+                            {canDownloadReceipt && (
+                              <button
+                                type="button"
+                                onClick={() => downloadPaymentReceipt(tx)}
+                                aria-label="Download receipt"
+                                title="Download receipt"
+                                className="p-1.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-white">{tx.amount === 0 ? 'Free Grant' : `₹${tx.amount}`}</span>
-                          {(tx.status === 'succeeded' || !tx.status) && (
-                            <button
-                              onClick={() => downloadInvoice(tx)}
-                              title="Download Invoice"
-                              className="p-1.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </CardContent>
             </Card>
-          </motion.div>
+          </div>
         </div>
 
         {/* ── BAND 3: RECOVERY HISTORY (Full Width, Paginated) ── */}
-        <motion.div variants={itemVariants}>
+        <div>
           <Card className="bg-zinc-900 border-zinc-800 shadow-none">
             <CardHeader className="border-b border-zinc-800 py-3 px-5 flex-row items-center justify-between flex">
               <CardTitle className="text-sm font-semibold flex items-center gap-2 text-zinc-200">
@@ -604,12 +580,12 @@ Your EXIF metadata recovery tools are active.
                 User Recovery History
               </CardTitle>
               <div className="flex items-center gap-3">
-                {!historyLoading && (
+                {!historyLoading && !historyLoadFailed && (
                   <span className="text-[10px] font-bold bg-zinc-950 px-2 py-0.5 rounded-full border border-zinc-800 text-indigo-400">
                     {history.length} Session{history.length !== 1 ? 's' : ''}
                   </span>
                 )}
-                {historyTotalPages > 1 && (
+                {!historyLoading && !historyLoadFailed && historyTotalPages > 1 && (
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => setHistoryPage(p => Math.max(0, p - 1))}
@@ -630,7 +606,12 @@ Your EXIF metadata recovery tools are active.
             </CardHeader>
             <CardContent className="p-0">
               {historyLoading ? (
-                <div className="text-center py-10 text-xs text-zinc-500">Syncing user history...</div>
+                <div className="space-y-3 p-4 text-sm text-muted-foreground">
+                  <p role="status">Loading recovery history…</p>
+                  <Skeleton aria-hidden="true" className="h-12 w-full" />
+                </div>
+              ) : historyLoadFailed ? (
+                <AccountReadError message="Could not load recovery history." retry={retryReads} />
               ) : history.length === 0 ? (
                 <div className="text-center py-10 text-xs text-zinc-500">No recovery history records found.</div>
               ) : (
@@ -646,7 +627,7 @@ Your EXIF metadata recovery tools are active.
                   {/* Table rows */}
                   <div className="divide-y divide-zinc-800/60">
                     {historySlice.map((h, idx) => {
-                      const status = effectiveStatus(h)
+                      const status = typeof h.status === 'string' && h.status.trim() ? h.status.trim().toLowerCase() : 'unknown'
                       return (
                         <div
                           key={h.id}
@@ -708,9 +689,9 @@ Your EXIF metadata recovery tools are active.
               )}
             </CardContent>
           </Card>
-        </motion.div>
+        </div>
 
-      </motion.div>
+      </div>
     </div>
   )
 }

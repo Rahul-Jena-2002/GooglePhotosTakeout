@@ -11,13 +11,17 @@ test('accepts supported HTTPS retailer hosts', () => {
 test('rejects an unsafe redirect before making a request to it', async () => {
   const originalFetch = globalThis.fetch;
   const requested = [];
+  let cancelled = false;
   globalThis.fetch = async url => {
     requested.push(url);
-    return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/private' } });
+    return new Response(new ReadableStream({ cancel() { cancelled = true; } }), {
+      status: 302, headers: { location: 'http://127.0.0.1/private' }
+    });
   };
   try {
     await assert.rejects(fetchAffiliatePage(new URL('https://amzn.to/example')), /redirects outside/);
     assert.deepEqual(requested, ['https://amzn.to/example']);
+    assert.equal(cancelled, true);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -26,16 +30,22 @@ test('rejects an unsafe redirect before making a request to it', async () => {
 test('follows an allowed redirect using manual redirect mode', async () => {
   const originalFetch = globalThis.fetch;
   const requested = [];
+  let cancelled = false;
   globalThis.fetch = async (url, options) => {
-    requested.push({ url, redirect: options.redirect });
+    requested.push({ url, redirect: options.redirect, signal: options.signal });
     return requested.length === 1
-      ? new Response(null, { status: 302, headers: { location: 'https://www.amazon.com/dp/B000000000' } })
+      ? new Response(new ReadableStream({ cancel() { cancelled = true; } }), {
+        status: 302, headers: { location: 'https://www.amazon.com/dp/B000000000' }
+      })
       : new Response('ok');
   };
   try {
     const result = await fetchAffiliatePage(new URL('https://amzn.to/example'));
     assert.equal(result.finalUrl, 'https://www.amazon.com/dp/B000000000');
     assert.deepEqual(requested.map(item => item.redirect), ['manual', 'manual']);
+    assert.ok(requested[0].signal instanceof AbortSignal);
+    assert.equal(requested[0].signal, requested[1].signal);
+    assert.equal(cancelled, true);
   } finally {
     globalThis.fetch = originalFetch;
   }

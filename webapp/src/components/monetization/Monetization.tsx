@@ -1,13 +1,16 @@
 import { useEffect, useState, useRef } from "react";
+import { AdEmbedFrame } from "./AdEmbedFrame";
+import { getAdSenseSlot } from "../../services/monetization/adsenseSlot";
 import { getMonetizationContent } from "../../services/monetization/monetizationEngine";
 import type { MonetizationResponse, ResolvedMonetizationItem } from "../../services/monetization/types";
 import { useAuth } from "../../contexts/AuthContext";
 import { auth } from "../../firebase";
 import type { User } from "firebase/auth";
-import { ArrowRight, ExternalLink, Sparkles, ShieldCheck } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { detectAdBlock } from "../../services/monetization/AdBlockDetector";
+import { readCachedUserProfile } from "../../lib/cachedUserProfile";
 
-import { isSafeExternalUrl } from "../../lib/safeExternalUrl";
+import { isSafeAdImageUrl, isSafeExternalUrl } from "../../lib/safeExternalUrl";
 
 export interface MonetizationProps {
   placement: string;
@@ -26,8 +29,6 @@ export default function Monetization({
   className = "",
   preview = false,
 }: MonetizationProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = useState<number>(0);
   const [data, setData] = useState<MonetizationResponse | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -41,12 +42,7 @@ export default function Monetization({
       return;
     }
 
-    const loadLocal = () => {
-      try {
-        const saved = localStorage.getItem("takeoutfix_user_data");
-        if (saved) setLocalUserData(JSON.parse(saved));
-      } catch (_) {}
-    };
+    const loadLocal = () => setLocalUserData(readCachedUserProfile());
 
     loadLocal();
     if (!auth) {
@@ -75,19 +71,6 @@ export default function Monetization({
   const activeUser = contextUserData || localUserData;
   const userPlan = activeUser?.plan || "free";
   const supportWithAds = !!activeUser?.supportWithAds;
-
-  // Measure container width for responsive auto-layout
-  useEffect(() => {
-    if (!containerRef.current || layout !== "auto") return;
-    const el = containerRef.current;
-    const obs = new ResizeObserver((entries) => {
-      if (entries && entries.length > 0) {
-        setContainerWidth(entries[0].contentRect.width);
-      }
-    });
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [layout, data]);
 
   // Fetch monetization content for this placement
   useEffect(() => {
@@ -162,11 +145,10 @@ export default function Monetization({
   if (loading && preview) {
     return (
       <div
-        ref={containerRef}
-        className={`w-full mx-auto py-2 flex items-center justify-center opacity-40 animate-pulse text-[11px] text-zinc-500 ${className}`}
+        role="status"
+        className={`w-full py-2 text-center text-xs text-muted-foreground ${className}`}
       >
-        <span className="w-2 h-2 rounded-full bg-zinc-400 mr-2 animate-ping" />
-        Loading preview...
+        Loading preview…
       </div>
     );
   }
@@ -218,7 +200,6 @@ export default function Monetization({
     return null;
   }
 
-  const hasBoth = !!(effectiveAffiliate && effectiveAd);
   const isCompact = layout === "compact";
   const isVertical = layout === "vertical" || isCompact;
   const adOpacity = data.adOpacity ?? 80;
@@ -226,14 +207,11 @@ export default function Monetization({
 
   return (
     <div
-      ref={containerRef}
       style={{ opacity: `var(--ad-opacity, ${adOpacity / 100})` }}
       className={`w-full mx-auto overflow-hidden hover:!opacity-100 transition-opacity duration-200 ${
-        isCompact
-          ? "rounded-xl border border-zinc-200/80 dark:border-white/10 bg-white/70 dark:bg-zinc-900/60 p-2 hover:border-zinc-300 dark:hover:border-zinc-700 shadow-xs"
-          : isVertical
-          ? "rounded-xl border border-zinc-200/80 dark:border-white/10 bg-white/70 dark:bg-zinc-800/40 p-2 hover:border-zinc-300 dark:hover:border-zinc-600 shadow-xs"
-          : "my-2 rounded-xl border border-zinc-200/90 dark:border-white/10 bg-white/90 dark:bg-zinc-900/70 p-2.5 shadow-sm backdrop-blur-xs hover:border-zinc-300 dark:hover:border-zinc-700"
+        isVertical
+          ? "rounded-lg border border-border bg-card p-2"
+          : "my-2 rounded-lg border border-border bg-card p-2.5"
       } ${className}`}
     >
       {isVertical ? (
@@ -475,6 +453,7 @@ function AffiliateCardItem({
   adSize?: "small" | "medium" | "large";
   onUnavailable?: () => void;
 }) {
+  const imageUrl = isSafeAdImageUrl(item.imageUrl) ? item.imageUrl : undefined;
   const isInvalid = !isValidExternalDestination(item.destinationUrl);
 
   // Defensively notify parent only after render phase has committed
@@ -493,14 +472,14 @@ function AffiliateCardItem({
       <div className="flex flex-col gap-1.5 text-left w-full group">
         {/* Compact Header Tag */}
         <div className="flex items-center justify-between gap-1">
-          <span className="text-[8px] font-bold tracking-wider uppercase text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border border-amber-200/80 dark:border-amber-800/60 px-1.5 py-0.5 rounded">
+          <span className="text-xs font-medium text-muted-foreground">
             Sponsored
           </span>
         </div>
 
         {/* Compact Body: Thumbnail + Info */}
         <div className="flex items-center gap-2.5">
-          {item.imageUrl ? (
+          {imageUrl && (
             <a
               href={item.destinationUrl || "#"}
               target={item.isExternal ? "_blank" : undefined}
@@ -508,19 +487,15 @@ function AffiliateCardItem({
               className="block shrink-0 w-12 h-12 rounded-lg overflow-hidden bg-white dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700 p-0.5"
             >
               <img
-                src={item.imageUrl}
+                src={imageUrl} referrerPolicy="no-referrer"
                 alt={item.title || "Product"}
-                className="w-full h-full object-contain group-hover:scale-105 transition-transform"
+                className="w-full h-full object-contain"
                 loading="lazy"
                 onError={(e) => {
                   (e.currentTarget as HTMLElement).style.display = "none";
                 }}
               />
             </a>
-          ) : (
-            <div className="shrink-0 w-10 h-10 rounded-lg bg-zinc-800 flex items-center justify-center text-sm">
-              🎁
-            </div>
           )}
 
           <div className="flex-1 min-w-0">
@@ -556,13 +531,13 @@ function AffiliateCardItem({
       <div className="flex flex-col h-full justify-between gap-1.5 text-left w-full group">
         {/* Header Tag */}
         <div className="flex items-center justify-between gap-1">
-          <span className="text-[8px] font-bold tracking-wider uppercase text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border border-amber-200/80 dark:border-amber-800/60 px-1.5 py-0.5 rounded">
+          <span className="text-xs font-medium text-muted-foreground">
             Sponsored
           </span>
         </div>
 
         {/* Product Visual - Sleek, low-height compact thumbnail */}
-        {item.imageUrl ? (
+        {imageUrl && (
           <a
             href={item.destinationUrl || "#"}
             target={item.isExternal ? "_blank" : undefined}
@@ -570,19 +545,15 @@ function AffiliateCardItem({
             className="block w-full overflow-hidden rounded-lg bg-white dark:bg-zinc-800/50 border border-zinc-200/60 dark:border-zinc-800 my-0.5 group-hover:border-zinc-300 dark:group-hover:border-zinc-700 transition-colors p-1"
           >
             <img
-              src={item.imageUrl}
+              src={imageUrl} referrerPolicy="no-referrer"
               alt={item.title || "Product"}
-              className={`w-full ${visualHeight} object-contain group-hover:scale-105 transition-transform duration-300`}
+              className={`w-full ${visualHeight} object-contain`}
               loading="lazy"
               onError={(e) => {
                 (e.currentTarget as HTMLElement).style.display = "none";
               }}
             />
           </a>
-        ) : (
-          <div className="w-full h-10 rounded-lg bg-gradient-to-br from-amber-500/10 via-orange-500/10 to-indigo-500/10 border border-zinc-200/60 dark:border-white/5 flex items-center justify-center text-sm my-0.5">
-            🎁
-          </div>
         )}
 
         {/* Content - 1 line title and 1 line description for minimal height */}
@@ -603,12 +574,9 @@ function AffiliateCardItem({
             href={item.destinationUrl || "#"}
             target={item.isExternal ? "_blank" : undefined}
             rel={item.isExternal ? "noopener noreferrer nofollow" : undefined}
-            className="block w-full"
+            className="btn-monochrome-secondary inline-flex min-h-8 w-full items-center justify-center rounded-md px-2 text-xs font-semibold"
           >
-            <button className="w-full py-1 px-2 rounded-md text-[10px] font-semibold bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-zinc-200 dark:text-zinc-950 transition-all flex items-center justify-center gap-1 shadow-2xs cursor-pointer active:scale-95">
-              <span>{item.ctaText || "View on Amazon"}</span>
-              {item.isExternal ? <ExternalLink className="w-2 h-2" /> : <ArrowRight className="w-2 h-2" />}
-            </button>
+            {item.ctaText || "View on Amazon"}
           </a>
         </div>
       </div>
@@ -620,7 +588,7 @@ function AffiliateCardItem({
       {/* Header Tag */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
-          <span className="text-[8px] font-bold tracking-wider uppercase text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-1.5 py-0.5 rounded">
+          <span className="text-xs font-medium text-muted-foreground">
             Sponsored
           </span>
         </div>
@@ -628,17 +596,13 @@ function AffiliateCardItem({
 
       {/* Main Content */}
       <div className={`flex items-start gap-3 ${fullWidth ? "sm:items-center" : ""}`}>
-        {item.imageUrl ? (
+        {imageUrl && (
           <img
-            src={item.imageUrl}
+            src={imageUrl} referrerPolicy="no-referrer"
             alt={item.title || "Affiliate product"}
             className="w-12 h-12 rounded-lg object-cover border border-zinc-200 dark:border-zinc-800 shrink-0"
             loading="lazy"
           />
-        ) : (
-          <div className="w-10 h-10 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0 text-lg">
-            🎁
-          </div>
         )}
 
         <div className="space-y-0.5 flex-1 min-w-0">
@@ -657,12 +621,9 @@ function AffiliateCardItem({
           href={item.destinationUrl || "#"}
           target={item.isExternal ? "_blank" : undefined}
           rel={item.isExternal ? "noopener noreferrer nofollow" : undefined}
-          className="inline-block w-full sm:w-auto"
+          className="btn-monochrome-secondary inline-flex min-h-8 w-full items-center justify-center rounded-md px-3 text-xs font-semibold sm:w-auto"
         >
-          <button className="w-full sm:w-auto px-4 py-1.5 rounded-lg text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-zinc-200 dark:text-zinc-900 transition-all flex items-center justify-center gap-1.5 shadow-sm">
-            <span>{item.ctaText || "View Deal"}</span>
-            {item.isExternal ? <ExternalLink className="w-3 h-3" /> : <ArrowRight className="w-3 h-3" />}
-          </button>
+          {item.ctaText || "View Deal"}
         </a>
       </div>
     </div>
@@ -676,7 +637,6 @@ function AdUnitItem({
   onUnavailable,
   preview = false,
   isCompact = false,
-  adSize = "small",
 }: {
   item: ResolvedMonetizationItem;
   fullWidth?: boolean;
@@ -685,11 +645,13 @@ function AdUnitItem({
   isCompact?: boolean;
   adSize?: "small" | "medium" | "large";
 }) {
+  const imageUrl = isSafeAdImageUrl(item.imageUrl) ? item.imageUrl : undefined;
   const adType = item.adType || "NATIVE";
   const embedRef = useRef<HTMLDivElement>(null);
 
   const isEmbed = adType === "HTML" || adType === "SCRIPT" || adType === "DISPLAY";
-  const isInvalid = !isEmbed && (!isValidExternalDestination(item.destinationUrl) || (adType === "IMAGE" && !isCompact && !item.imageUrl));
+  const adSenseSlot = isEmbed ? getAdSenseSlot(item.embedCode) : undefined;
+  const isInvalid = !isEmbed && (!isValidExternalDestination(item.destinationUrl) || (adType === "IMAGE" && !isCompact && !imageUrl));
 
   useEffect(() => {
     if (isInvalid) {
@@ -699,29 +661,14 @@ function AdUnitItem({
 
   // Trigger Google AdSense script push for responsive units
   useEffect(() => {
-    if (adType === "HTML" || adType === "SCRIPT" || adType === "DISPLAY") {
+    if (adSenseSlot && embedRef.current?.querySelector('ins.adsbygoogle:not([data-adsbygoogle-status])')) {
       try {
         if (typeof window !== "undefined" && (window as any).adsbygoogle) {
           ((window as any).adsbygoogle = (window as any).adsbygoogle || []).push({});
         }
       } catch (_) {}
     }
-  }, [adType, item.embedCode]);
-
-  // Execute dynamic script tags in embedCode so external ad scripts run cleanly in React
-  useEffect(() => {
-    if (!embedRef.current || !item.embedCode) return;
-    const container = embedRef.current;
-    const scripts = container.querySelectorAll("script");
-    scripts.forEach((oldScript) => {
-      const newScript = document.createElement("script");
-      Array.from(oldScript.attributes).forEach((attr) => {
-        newScript.setAttribute(attr.name, attr.value);
-      });
-      newScript.text = oldScript.text || oldScript.innerHTML;
-      oldScript.parentNode?.replaceChild(newScript, oldScript);
-    });
-  }, [item.embedCode]);
+  }, [adSenseSlot]);
 
   // Fallback Engine: Active detection of blocked or unfilled AdSense units
   useEffect(() => {
@@ -804,11 +751,12 @@ function AdUnitItem({
   if (isCompact && !isEmbed) {
     return (
       <div className="flex flex-col gap-1 text-left w-full group">
+        <span className="text-xs font-medium text-muted-foreground">Advertisement</span>
         <div className="flex items-center gap-2.5">
-          {item.imageUrl ? (
+          {imageUrl ? (
             <a href={item.destinationUrl || "#"} target="_blank" rel="noopener noreferrer nofollow"
               className="block shrink-0 w-12 h-12 rounded-lg overflow-hidden bg-white dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700 p-0.5">
-              <img src={item.imageUrl} alt={item.title || "Ad"} className="w-full h-full object-contain group-hover:scale-105 transition-transform"
+              <img src={imageUrl} referrerPolicy="no-referrer" alt={item.title || "Ad"} className="w-full h-full object-contain"
                 loading="lazy" onError={() => onUnavailable?.()} />
             </a>
           ) : null}
@@ -834,8 +782,21 @@ function AdUnitItem({
           <div
             ref={embedRef}
             className="w-full overflow-hidden rounded-lg flex items-center justify-center ad-embed-container"
-            dangerouslySetInnerHTML={{ __html: item.embedCode }}
-          />
+          >
+            {adSenseSlot ? (
+              <ins
+                key={adSenseSlot}
+                className="adsbygoogle w-full"
+                style={{ display: "block" }}
+                data-ad-client="ca-pub-7628736172233995"
+                data-ad-slot={adSenseSlot}
+                data-ad-format="auto"
+                data-full-width-responsive="true"
+              />
+            ) : (
+              <AdEmbedFrame markup={item.embedCode} title={item.title || "Advertisement"} />
+            )}
+          </div>
         ) : null}
       </div>
     );
@@ -849,7 +810,8 @@ function AdUnitItem({
           src={item.destinationUrl}
           title={item.title || "Sponsor Ad"}
           className="w-full h-32 border-0 rounded-lg overflow-hidden"
-          sandbox="allow-scripts allow-same-origin allow-popups"
+          sandbox="allow-scripts allow-popups"
+          referrerPolicy="no-referrer"
           loading="lazy"
           onError={() => onUnavailable?.()}
         />
@@ -862,7 +824,7 @@ function AdUnitItem({
     return (
       <div className="flex flex-col h-full justify-between gap-2">
         <div className="flex items-center gap-1.5">
-          <span className="text-[9px] font-bold tracking-wider uppercase text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 px-1.5 py-0.5 rounded">
+          <span className="text-xs font-medium text-muted-foreground">
             Advertisement
           </span>
         </div>
@@ -873,9 +835,9 @@ function AdUnitItem({
           className="block w-full overflow-hidden rounded-lg group"
         >
           <img
-            src={item.imageUrl}
+            src={imageUrl} referrerPolicy="no-referrer"
             alt={item.title || "Ad banner"}
-            className="w-full object-cover max-h-36 rounded-lg border border-zinc-200 dark:border-zinc-800 transition-transform group-hover:scale-[1.01]"
+            className="w-full object-cover max-h-36 rounded-lg border border-zinc-200 dark:border-zinc-800"
             loading="lazy"
             onError={() => onUnavailable?.()}
           />
@@ -888,9 +850,8 @@ function AdUnitItem({
   return (
     <div className="flex flex-col h-full justify-between gap-3 text-left">
       <div className="flex items-center gap-1.5">
-        <span className="text-[9px] font-bold tracking-wider uppercase text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 px-1.5 py-0.5 rounded flex items-center gap-1">
-          <ShieldCheck className="w-2.5 h-2.5" />
-          Sponsored Link
+        <span className="text-xs font-medium text-muted-foreground">
+          Sponsored link
         </span>
         {item.providerName && (
           <span className="text-[8px] font-medium uppercase tracking-wider text-zinc-400 dark:text-zinc-500 bg-zinc-100 dark:bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-200 dark:border-zinc-800">
@@ -900,9 +861,9 @@ function AdUnitItem({
       </div>
 
       <div className={`flex items-start gap-3 ${fullWidth ? "sm:items-center" : ""}`}>
-        {item.imageUrl ? (
+        {imageUrl && (
           <img
-            src={item.imageUrl}
+            src={imageUrl} referrerPolicy="no-referrer"
             alt={item.title || "Ad unit"}
             className="w-12 h-12 rounded-lg object-cover border border-zinc-200 dark:border-zinc-800 shrink-0"
             loading="lazy"
@@ -910,10 +871,6 @@ function AdUnitItem({
               (e.currentTarget as HTMLElement).style.display = "none";
             }}
           />
-        ) : (
-          <div className="w-10 h-10 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0 text-lg">
-            ⚡
-          </div>
         )}
 
         <div className="space-y-0.5 flex-1 min-w-0">
@@ -923,8 +880,9 @@ function AdUnitItem({
           {item.embedCode ? (
             <div
               className="text-[11px] text-zinc-500 dark:text-zinc-400 line-clamp-2 leading-relaxed"
-              dangerouslySetInnerHTML={{ __html: item.embedCode }}
-            />
+            >
+              {item.embedCode}
+            </div>
           ) : null}
         </div>
       </div>
@@ -934,12 +892,9 @@ function AdUnitItem({
           href={item.destinationUrl || "#"}
           target="_blank"
           rel="noopener noreferrer nofollow"
-          className="inline-block w-full sm:w-auto"
+          className="btn-monochrome-secondary inline-flex min-h-8 w-full items-center justify-center rounded-md px-3 text-xs font-semibold sm:w-auto"
         >
-          <button className="w-full sm:w-auto px-4 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-all flex items-center justify-center gap-1.5 shadow-sm">
-            <span>{item.ctaText || "Learn More"}</span>
-            <ExternalLink className="w-3 h-3" />
-          </button>
+          {item.ctaText || "Learn More"}
         </a>
       </div>
     </div>

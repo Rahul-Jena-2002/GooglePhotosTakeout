@@ -205,8 +205,8 @@ export async function parseImageMetadata(
         return { cameraInfo, gpsInfo, allTags: tags };
       }
     }
-  } catch (err) {
-    console.warn("ExifTool parseMetadata failed:", err);
+  } catch {
+    console.warn("ExifTool could not read image metadata.");
   }
 
   return { cameraInfo, gpsInfo };

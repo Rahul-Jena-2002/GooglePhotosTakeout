@@ -32,8 +32,14 @@ public class OperationHistoryService {
             Instant completedAt,
             long itemsProcessed,
             long bytesProcessed,
-            String summary
-    ) {}
+            String summary,
+            String restoreLogPath
+    ) {
+        public OperationRecord(String id, String operationType, String status, Instant startedAt,
+                               Instant completedAt, long itemsProcessed, long bytesProcessed, String summary) {
+            this(id, operationType, status, startedAt, completedAt, itemsProcessed, bytesProcessed, summary, "");
+        }
+    }
 
     public OperationHistoryService() {
         this(DEFAULT_HISTORY_FILE);
@@ -61,6 +67,12 @@ public class OperationHistoryService {
                                             long itemsProcessed,
                                             long bytesProcessed,
                                             String summary) {
+        recordOperation(operationType, status, startedAt, completedAt, itemsProcessed, bytesProcessed, summary, "");
+    }
+
+    public synchronized void recordOperation(String operationType, String status, Instant startedAt,
+                                             Instant completedAt, long itemsProcessed, long bytesProcessed,
+                                             String summary, String restoreLogPath) {
         ensureLogDir();
         List<OperationRecord> records = loadRecords();
 
@@ -72,7 +84,8 @@ public class OperationHistoryService {
                 completedAt != null ? completedAt : Instant.now(),
                 itemsProcessed,
                 bytesProcessed,
-                summary != null ? summary : ""
+                summary != null ? summary : "",
+                restoreLogPath
         );
 
         // Prepend new record (most recent first), retain up to 500 records
@@ -108,7 +121,8 @@ public class OperationHistoryService {
                         Instant.ofEpochMilli(obj.optLong("completedAt", System.currentTimeMillis())),
                         items,
                         bytes,
-                        obj.optString("summary", "")
+                        obj.optString("summary", ""),
+                        obj.optString("restoreLogPath", "")
                 ));
             }
         } catch (Exception ignored) {
@@ -137,6 +151,9 @@ public class OperationHistoryService {
                 obj.put("itemsProcessed", r.itemsProcessed());
                 obj.put("bytesProcessed", r.bytesProcessed());
                 obj.put("summary", r.summary());
+                if (r.restoreLogPath() != null && !r.restoreLogPath().isBlank()) {
+                    obj.put("restoreLogPath", r.restoreLogPath());
+                }
                 arr.put(obj);
             }
             Files.writeString(historyFile.toPath(), arr.toString(2), StandardCharsets.UTF_8);
@@ -145,5 +162,20 @@ public class OperationHistoryService {
 
     public File getHistoryFile() {
         return historyFile;
+    }
+
+    /** Formats elapsed duration, returning "Unknown" when start/end timestamps are missing or unrecorded. */
+    public static String formatDuration(Instant startedAt, Instant completedAt) {
+        if (startedAt == null || completedAt == null) return "Unknown";
+        long millis = java.time.Duration.between(startedAt, completedAt).toMillis();
+        if (millis <= 0 || startedAt.toEpochMilli() <= 0) return "Unknown";
+        long totalSec = millis / 1000;
+        if (totalSec < 1) return "< 1s";
+        long hours = totalSec / 3600;
+        long mins = (totalSec % 3600) / 60;
+        long secs = totalSec % 60;
+        if (hours > 0) return String.format("%dh %dm %ds", hours, mins, secs);
+        if (mins > 0) return String.format("%dm %ds", mins, secs);
+        return secs + "s";
     }
 }

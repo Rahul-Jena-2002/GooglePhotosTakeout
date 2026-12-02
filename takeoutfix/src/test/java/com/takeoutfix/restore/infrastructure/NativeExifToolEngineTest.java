@@ -15,11 +15,13 @@ import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.PrintStream;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -28,6 +30,26 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class NativeExifToolEngineTest {
     @TempDir Path tempDir;
+
+    @Test
+    void initializationFailureKeepsTheLocalPathOutOfDiagnostics() throws IOException {
+        Path blockedHome = Files.createFile(tempDir.resolve("private-home-fixture"));
+        String originalHome = System.getProperty("user.home");
+        PrintStream originalError = System.err;
+        ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
+        try (PrintStream capturedError = new PrintStream(diagnostics, true, StandardCharsets.UTF_8)) {
+            System.setProperty("user.home", blockedHome.toString());
+            System.setErr(capturedError);
+            assertNull(new NativeExifToolEngine().getExifToolBinary());
+        } finally {
+            System.setErr(originalError);
+            System.setProperty("user.home", originalHome);
+        }
+
+        String output = diagnostics.toString(StandardCharsets.UTF_8);
+        assertTrue(output.strip().matches("Error initializing ExifTool engine: \\w+Exception"), output);
+        assertFalse(output.contains("private-home-fixture"), output);
+    }
 
     @Test
     void bundledArchivesCreateDirectoriesAndRejectEscapingEntries() throws Exception {
@@ -161,7 +183,13 @@ class NativeExifToolEngineTest {
             Path executable = NativeExifToolEngine.provisionBundledArchive(tempDir.resolve("packaged"), windows, fingerprint, source);
             assertTrue(Files.isRegularFile(executable));
             if (windows) {
-                Process process = new ProcessBuilder(executable.toString(), "-ver").redirectErrorStream(true).start();
+                ProcessBuilder builder = NativeExifToolEngine.exifToolProcess(executable.toFile(), List.of("-ver"));
+                List<String> command = builder.command();
+                assertEquals(List.of("-config", "", "-ver"), command.subList(1, command.size()));
+                assertEquals(executable.getParent().toFile(), builder.directory());
+                assertFalse(builder.environment().keySet().stream().anyMatch(name ->
+                        name.equalsIgnoreCase("PERL5OPT") || name.equalsIgnoreCase("PERL5LIB") || name.equalsIgnoreCase("PERLLIB")));
+                Process process = builder.redirectErrorStream(true).start();
                 try {
                     assertTrue(process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS), "ExifTool did not start in time.");
                     assertEquals(0, process.exitValue(), "ExifTool could not report its version.");

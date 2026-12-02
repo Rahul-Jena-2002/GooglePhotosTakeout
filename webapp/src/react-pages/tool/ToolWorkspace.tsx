@@ -1,16 +1,7 @@
 /**
- * ToolWorkspace — root entry file.
- *
- * This file is intentionally lean: it provides auth guards (loading, maintenance,
- * suspended, !user) and then delegates all rendering to three focused components:
- *   - RestorePanel  (main content area — 4 tool tabs)
- *   - CommandSidebar (left panel — quotas, telemetry, stats)
- *   - ToolModals    (all floating modal overlays)
- *
- * All state and processing logic lives in useToolPipeline.ts.
+ * Provides account guards and connects the restore pipeline to its workspace and dialogs.
  */
 import React, { useEffect, useState } from "react"
-import { AlertCircle } from "lucide-react"
 import AdBlockGate from "../../components/monetization/AdBlockGate"
 import { AuthProvider, useAuth } from "../../contexts/AuthContext"
 import { ToastContainer } from "../../components/ui/toast"
@@ -31,7 +22,7 @@ export function ToolWorkspaceContent() {
 
   // ── Restore complete modal state ──────────────────────────────────────────
   const [showRestoreComplete, setShowRestoreComplete] = useState(false)
-  const [frozenStats, setFrozenStats] = useState({ scanned: 0, matched: 0, unmatched: 0, errors: 0 })
+  const [frozenStats, setFrozenStats] = useState({ scanned: 0, matched: 0, needsReview: 0, errors: 0 })
   // Track previous isProcessing to detect the exact true→false transition
   const wasProcessingRef = React.useRef(false)
 
@@ -45,7 +36,7 @@ export function ToolWorkspaceContent() {
         setFrozenStats({
           scanned: pipeline.stats.scanned,
           matched: pipeline.stats.matched,
-          unmatched: pipeline.stats.unmatched,
+          needsReview: pipeline.stats.unmatched + pipeline.stats.exifFailed,
           errors: pipeline.stats.errors,
         })
         setShowRestoreComplete(true)
@@ -55,38 +46,22 @@ export function ToolWorkspaceContent() {
   }, [pipeline.isProcessing])
 
   // ── Auth / system guards (all hooks are above — React rules of hooks) ──────
-  if (maintenance) {
+  if (maintenance || (user && userData?.suspended)) {
     return (
-      <div className="min-h-[calc(100vh-64px)] bg-[#F6F6F8] dark:bg-[#101114] flex flex-col items-center justify-center p-6 text-center text-zinc-900 dark:text-white">
-        <div className="w-16 h-16 bg-amber-500/10 border border-amber-500/20 text-amber-500 dark:text-amber-400 rounded-full flex items-center justify-center mb-6">
-          <AlertCircle className="w-8 h-8 animate-pulse" />
-        </div>
-        <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white mb-2">Workspace Under Maintenance</h1>
-        <p className="text-zinc-600 dark:text-zinc-400 max-w-md mb-8">
-          The TakeoutFix restoration engine is currently undergoing system updates. Normal operations will resume shortly. Thank you for your patience!
-        </p>
-        <a href="/dashboard" className="px-6 py-2.5 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-800 dark:text-zinc-300 hover:text-indigo-600 dark:hover:text-white transition-all font-semibold shadow-xs">
-          Return to Dashboard
-        </a>
-      </div>
-    )
-  }
-
-  if (user && userData?.suspended) {
-    return (
-      <div className="min-h-screen bg-[#F6F6F8] dark:bg-[#101114] flex flex-col items-center justify-center p-6 text-center text-zinc-900 dark:text-white">
-        <div className="w-16 h-16 bg-red-500/10 border border-red-500/20 text-red-500 rounded-full flex items-center justify-center mb-6">
-          <AlertCircle className="w-8 h-8" />
-        </div>
-        <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white mb-2">Account Suspended</h1>
-        <p className="text-zinc-600 dark:text-zinc-400 max-w-md mb-8">
-          Your account has been suspended for violating our terms of service or due to an administrative hold. If you believe this is a mistake, please contact our support team.
-        </p>
-        <div className="flex gap-4">
-          <a href="/support" className="px-5 py-2 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-800 dark:text-zinc-300 hover:text-indigo-600 dark:hover:text-white transition-all shadow-xs">
-            Contact Support
+      <div className="min-h-[calc(100vh-64px)] bg-background px-6 py-16 text-foreground">
+        <section className="mx-auto max-w-xl" aria-labelledby="restore-unavailable-title">
+          <h1 id="restore-unavailable-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+            {maintenance ? "Restore tool under maintenance" : "Account suspended"}
+          </h1>
+          <p className="mt-3 text-muted-foreground">
+            {maintenance
+              ? "The online restore tool is temporarily unavailable. Try again later."
+              : "This account cannot start a restore. Contact support for help with your account."}
+          </p>
+          <a href={maintenance ? "/" : "/support"} className="mt-5 inline-flex min-h-11 items-center font-medium underline underline-offset-4">
+            {maintenance ? "Back to TakeoutFix home" : "Contact support"}
           </a>
-        </div>
+        </section>
       </div>
     )
   }
@@ -96,12 +71,10 @@ export function ToolWorkspaceContent() {
   return (
     <AdBlockGate>
       <div className="tool-workspace-root w-full min-h-[calc(100vh-64px)] h-auto flex flex-col bg-[#F6F6F8] dark:bg-[#101114] text-zinc-900 dark:text-zinc-100 transition-colors duration-150">
-        {/* Main content: 4 tool tabs */}
         <fieldset className="min-w-0" disabled={!interactive || (loading && !!user && !pipeline.isProcessing)}>
         <RestorePanel
-          activeToolTab={pipeline.activeToolTab}
           readiness={!interactive ? "Preparing…" : loading ? "Checking account…" : undefined}
-          setActiveToolTab={pipeline.setActiveToolTab}
+          restoreStatus={pipeline.restoreStatus}
           plan={pipeline.plan}
           takeoutFolder={pipeline.takeoutFolder}
           outputFolder={pipeline.outputFolder}
@@ -139,6 +112,7 @@ export function ToolWorkspaceContent() {
           downloadIssuesLog={pipeline.downloadIssuesLog}
           sessionFiles={pipeline.sessionFiles}
           sessionBytes={pipeline.sessionBytes}
+          currentUsedFiles={pipeline.currentUsedFiles}
           currentUsedBytes={pipeline.currentUsedBytes}
           formatByteSize={pipeline.formatByteSize}
         />
@@ -159,6 +133,7 @@ export function ToolWorkspaceContent() {
         handleModalConfirm={pipeline.handleModalConfirm}
         showRestoreComplete={showRestoreComplete}
         restoreCompleteStats={frozenStats}
+        onDownloadIssues={pipeline.downloadIssuesLog}
         onRestoreAnother={() => {
           setShowRestoreComplete(false)
           pipeline.resetForNewRestore()

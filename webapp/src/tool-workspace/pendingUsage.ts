@@ -9,7 +9,7 @@ export function pendingUsageKeys(uid: string, keys: string[]): string[] {
 
 export interface UnstoredUsage {
   key: string;
-  value: { uid: string; batchId: string; bytes: number; files: number; sessionId: string | null; takeoutName: string; historySessionId: string | null };
+  value: { uid: string; batchId: string; bytes: number; files: number };
 }
 
 export class PendingZipUsage {
@@ -87,7 +87,7 @@ export async function recoverAccountBatches(
     const batch = await load(key);
     if (!isCurrent()) return;
     if (!batch || batch.uid !== uid || !batch.batchId || !isValidUsageBatch(batch.batchId, batch.bytes, batch.files)) continue;
-    await apply({ ...batch, batchId: batch.batchId });
+    await apply({ uid: batch.uid, batchId: batch.batchId, bytes: batch.bytes, files: batch.files });
     if (!isCurrent()) return;
     await remove(key);
   }

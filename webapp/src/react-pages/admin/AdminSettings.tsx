@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from "react"
+import { Link } from "react-router-dom"
 import { useAuth } from "../../contexts/AuthContext"
 import { isVerifiedSuperAdmin } from "../../lib/adminAuth"
 import { db } from "../../firebase"
 import { doc, setDoc, onSnapshot, collection, addDoc } from "firebase/firestore"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card"
 import { Button } from "../../components/ui/button"
-import { Shield, Settings, MessageSquare, ChevronUp, ChevronDown, Plus, Trash2 } from "lucide-react"
+import { Settings, MessageSquare, ChevronUp, ChevronDown, Plus, Trash2 } from "lucide-react"
 import { useToastStore } from "../../store/useToastStore"
 import { useSettingsStore } from "../../store/useSettingsStore"
 
@@ -32,25 +33,36 @@ export default function AdminSettings() {
   const [maintenance, setMaintenance] = useState(false)
   const [reviewAutoApprove, setReviewAutoApprove] = useState(true)
   const [enablePricingAndPayments, setEnablePricingAndPayments] = useState(false)
+  const [promotionMessage, setPromotionMessage] = useState("")
+  const [promotionPath, setPromotionPath] = useState("/")
+  const [promotionExpiry, setPromotionExpiry] = useState("")
   const [ticketSlaHours, setTicketSlaHours] = useState("24")
   const [freeQuotaMB, setFreeQuotaMB] = useState("500")
   
   const { driveProfile, setDriveProfile } = useSettingsStore()
 
   const [savingGlobal, setSavingGlobal] = useState(false)
+  const [globalSettingsReady, setGlobalSettingsReady] = useState(false)
 
   // Load global settings and FAQs in real-time
   useEffect(() => {
-    const unsubGlobal = onSnapshot(doc(db, "settings", "global"), (snap) => {
+    const unsubGlobal = onSnapshot(doc(db, "settings", "global"), { includeMetadataChanges: true }, (snap) => {
       if (snap.exists()) {
         const data = snap.data()
         setMaintenance(data.maintenance ?? false)
         setReviewAutoApprove(data.reviewAutoApprove ?? true)
         setEnablePricingAndPayments(data.enablePricingAndPayments ?? false)
+        const promotion = data.desktopPromotion
+        setPromotionMessage(typeof promotion?.message === "string" ? promotion.message : "")
+        setPromotionPath(typeof promotion?.path === "string" ? promotion.path : "/")
+        const expiry = new Date(Number(promotion?.endsAt))
+        setPromotionExpiry(Number.isFinite(expiry.getTime()) && expiry.getTime() > 0 ? expiry.toISOString().slice(0, 10) : "")
         setTicketSlaHours(String(data.ticketSlaHours ?? "24"))
         setFreeQuotaMB(String(data.freeQuotaMB ?? "500"))
       }
+      setGlobalSettingsReady(!snap.metadata.fromCache)
     }, (err) => {
+      setGlobalSettingsReady(false)
       console.error("Settings listener error:", err)
     })
 
@@ -135,12 +147,22 @@ export default function AdminSettings() {
   };
 
   const handleSaveGlobalSettings = async () => {
+    if (!globalSettingsReady) return;
+    const message = promotionMessage.trim();
+    const path = promotionPath.trim();
+    const endsAt = Date.parse(promotionExpiry + "T00:00:00Z");
+    if (message && (!Number.isFinite(endsAt) || path.length > 120 ||
+        !/^\/(?:[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?)?$/.test(path))) {
+      useToastStore.getState().addToast("Set a UTC expiry date and a TakeoutFix page path for the desktop offer.", "error");
+      return;
+    }
     setSavingGlobal(true);
     try {
       await setDoc(doc(db, "settings", "global"), {
         maintenance,
         reviewAutoApprove,
         enablePricingAndPayments,
+        desktopPromotion: message ? { message, path, endsAt } : { message: "", path: "/", endsAt: 0 },
         ticketSlaHours: Number(ticketSlaHours),
         freeQuotaMB: Number(freeQuotaMB),
       }, { merge: true });
@@ -153,6 +175,18 @@ export default function AdminSettings() {
         description: `Updated global settings: Maintenance=${maintenance}, AutoApprove=${reviewAutoApprove}, SLA=${ticketSlaHours}h, FreeQuota=${freeQuotaMB}MB.`,
         timestamp: Date.now()
       });
+
+      try {
+        const token = await adminData?.getIdToken?.();
+        if (token) {
+          await fetch("/api/app-config", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+          });
+        }
+      } catch {
+        // Cloudflare cache will still auto-refresh within TTL.
+      }
 
       useToastStore.getState().addToast("System settings updated successfully.", "success");
     } catch (err: any) {
@@ -208,21 +242,21 @@ export default function AdminSettings() {
                   onClick={() => setDriveProfile('auto')}
                   className={`py-2 px-1 rounded-lg text-[10px] font-semibold border transition-all ${driveProfile === 'auto' ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm' : 'bg-zinc-100 dark:bg-zinc-900/50 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800/80 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
                 >
-                  ⚡ Auto-Adaptive
+                  Auto-Adaptive
                 </button>
                 <button
                   type="button"
                   onClick={() => setDriveProfile('ssd')}
                   className={`py-2 px-1 rounded-lg text-[10px] font-semibold border transition-all ${driveProfile === 'ssd' ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm' : 'bg-zinc-100 dark:bg-zinc-900/50 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800/80 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
                 >
-                  🚀 Turbo SSD
+                  Turbo SSD
                 </button>
                 <button
                   type="button"
                   onClick={() => setDriveProfile('hdd')}
                   className={`py-2 px-1 rounded-lg text-[10px] font-semibold border transition-all ${driveProfile === 'hdd' ? 'bg-amber-600 text-white border-amber-700 shadow-sm' : 'bg-zinc-100 dark:bg-zinc-900/50 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800/80 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
                 >
-                  🛡️ Low-Wear HDD
+                  Low-Wear HDD
                 </button>
               </div>
             </div>
@@ -316,11 +350,40 @@ export default function AdminSettings() {
       </div>
 
       {/* Global save footer */}
-      <div className="flex justify-end gap-3 border-t border-zinc-800 pt-6 mt-4">
+      <fieldset disabled={!globalSettingsReady || savingGlobal} className="grid gap-3 rounded-lg border border-zinc-800 p-4 sm:grid-cols-2">
+        <legend className="px-2 text-sm font-semibold text-zinc-200">Desktop offer</legend>
+        <label className="grid gap-1 text-sm text-zinc-200 sm:col-span-2">
+          Message
+          <input value={promotionMessage} maxLength={120} onChange={(event) => setPromotionMessage(event.target.value)}
+            placeholder="Leave empty to hide the offer" className="rounded border border-zinc-700 bg-zinc-950 px-3 py-2" />
+        </label>
+        <label className="grid gap-1 text-sm text-zinc-200">
+          TakeoutFix page path
+          <input value={promotionPath} maxLength={120} onChange={(event) => setPromotionPath(event.target.value)}
+            placeholder="/" className="rounded border border-zinc-700 bg-zinc-950 px-3 py-2" />
+        </label>
+        <label className="grid gap-1 text-sm text-zinc-200">
+          Hide at midnight UTC on
+          <input type="date" value={promotionExpiry} onChange={(event) => setPromotionExpiry(event.target.value)}
+            className="rounded border border-zinc-700 bg-zinc-950 px-3 py-2" />
+        </label>
+      </fieldset>
+      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-zinc-800 pt-6 mt-4">
+        <label className="flex items-start gap-3 text-sm text-zinc-200">
+          <input type="checkbox" className="mt-1 accent-indigo-500" checked={enablePricingAndPayments} disabled={!globalSettingsReady || savingGlobal}
+            onChange={(event) => setEnablePricingAndPayments(event.target.checked)} />
+          <span>
+            <span className="block font-semibold">Enable pricing and payments</span>
+            <span className="block text-xs text-zinc-400">Shows desktop license details after sync and allows an active desktop offer to appear.</span>
+          </span>
+        </label>
+        <Link to="/admin/payment-gateway?tab=preview" className="text-sm font-medium underline underline-offset-4">
+          Preview pricing and checkout
+        </Link>
         <Button 
           type="button"
           onClick={handleSaveGlobalSettings} 
-          disabled={savingGlobal}
+          disabled={!globalSettingsReady || savingGlobal}
           className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white px-6 h-10 text-xs font-semibold rounded-xl"
         >
           {savingGlobal ? "Saving System Settings..." : "Save System Settings"}

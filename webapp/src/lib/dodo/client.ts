@@ -9,14 +9,20 @@ export function resolveDodoHost(apiKey: string, testMode: boolean = false): { ho
   };
 }
 
+export function requestDodo(host: string, path: `/${string}`, apiKey: string, init: RequestInit = {}): Promise<Response> {
+  if (host !== 'test.dodopayments.com' && host !== 'live.dodopayments.com') throw new Error('Invalid payment host');
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${apiKey.trim()}`);
+  const timeout = AbortSignal.timeout(10_000);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  return fetch(`https://${host}${path}`, { ...init, headers, redirect: 'manual', signal });
+}
+
 export async function fetchDodoDiscounts(dodoHost: string, dodoApiKey: string): Promise<any[]> {
   const discounts: any[] = [];
   const pageSize = 100;
   for (let page = 0; page < 20; page++) {
-    const response = await fetch(`https://${dodoHost}/discounts?page_size=${pageSize}&page_number=${page}`, {
-      headers: { Authorization: `Bearer ${dodoApiKey.trim()}` },
-      signal: AbortSignal.timeout(10000)
-    });
+    const response = await requestDodo(dodoHost, `/discounts?page_size=${pageSize}&page_number=${page}`, dodoApiKey);
     if (!response.ok) throw new Error('Discount lookup failed');
     const data: any = await response.json();
     const items = Array.isArray(data) ? data : data?.items;
@@ -31,32 +37,25 @@ export async function fetchDodoDiscounts(dodoHost: string, dodoApiKey: string): 
  * Lists all products from Dodo Payments account.
  */
 export async function fetchDodoProducts(dodoHost: string, dodoApiKey: string): Promise<DodoRawProduct[]> {
-  const endpoints = [
-    `https://${dodoHost}/products`,
-    `https://${dodoHost}/v1/products`
-  ];
-
-  for (const url of endpoints) {
-    try {
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${dodoApiKey.trim()}`,
-          Accept: 'application/json'
-        }
-      });
-      if (response.ok) {
-        const body: any = await response.json();
-        if (Array.isArray(body)) return body;
-        if (Array.isArray(body.items)) return body.items;
-        if (Array.isArray(body.data)) return body.data;
-        if (Array.isArray(body.products)) return body.products;
-      }
-    } catch (err: any) {
-      console.warn(`Fetch error for ${url}:`, err.message);
+  const options = { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) };
+  const products: DodoRawProduct[] = [];
+  const pageSize = 100;
+  let endpoint: '/products' | '/v1/products' = '/products';
+  for (let page = 0; page < 20; page++) {
+    const query = `?page_size=${pageSize}&page_number=${page}`;
+    let response = await requestDodo(dodoHost, `${endpoint}${query}`, dodoApiKey, options);
+    if (page === 0 && response.status === 404) {
+      endpoint = '/v1/products';
+      response = await requestDodo(dodoHost, `${endpoint}${query}`, dodoApiKey, options);
     }
+    if (!response.ok) throw new Error('Product catalogue lookup failed');
+    const body = await response.json();
+    const items = Array.isArray(body) ? body : [body?.items, body?.data, body?.products].find(Array.isArray);
+    if (!items || items.length > pageSize) throw new Error('Invalid product catalogue page');
+    products.push(...items);
+    if (items.length < pageSize) return products;
   }
-  return [];
+  throw new Error('Product catalogue lookup exceeded the page limit');
 }
 
 /**
@@ -97,13 +96,9 @@ export async function createDodoProduct(
     price: priceObj
   };
 
-  const url = `https://${dodoHost}/products`;
-  const response = await fetch(url, {
+  const response = await requestDodo(dodoHost, '/products', dodoApiKey, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${dodoApiKey.trim()}`
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
 
@@ -128,6 +123,7 @@ export async function patchDodoProductPrice(
   currencyCode: string,
   dodoCfg: DodoPriceConfig = {}
 ): Promise<{ statusCode: number; body: string }> {
+  if (typeof productId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(productId)) throw new Error('Invalid product ID');
   let finalCurrency = currencyCode.toUpperCase();
   if (finalCurrency === 'JPY' || finalCurrency === 'CNY') {
     finalCurrency = 'USD';
@@ -152,14 +148,9 @@ export async function patchDodoProductPrice(
   }
 
   const payload = JSON.stringify({ price: priceObj });
-  const url = `https://${dodoHost}/products/${productId}`;
-
-  const response = await fetch(url, {
+  const response = await requestDodo(dodoHost, `/products/${encodeURIComponent(productId)}`, dodoApiKey, {
     method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${dodoApiKey.trim()}`
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: payload
   });
 

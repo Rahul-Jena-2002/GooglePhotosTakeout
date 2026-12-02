@@ -10,6 +10,10 @@ target/
 *.iml
 *.ipr
 *.zip
+!/webapp/public/samples/takeout-sample.zip
+!/webapp/public/samples/red-squirrel-takeout.zip
+!/webapp/public/samples/split-takeout-001.zip
+!/webapp/public/samples/split-takeout-002.zip
 
 ### Eclipse ###
 .apt_generated
@@ -93,3 +97,8 @@ takeoutfix/test-files/
 graphify-out/
 takeoutfix/webapp/graphify-out/
 takeoutfix/webapp/scripts/verify_slice1.cjs
+.gradle/
+takeoutfix/.gradle/
+node-compile-cache/
+webapp/node-compile-cache/
+**/credentials.properties
