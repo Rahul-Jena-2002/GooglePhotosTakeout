@@ -173,6 +173,7 @@ fun AppShell(
                             WorkspaceRoute.Extensions -> ExtensionsWorkspace(
                                 appState = appState,
                                 catalogService = pluginCatalogService,
+                                userSync = userSync,
                                 onNavigate = { appState.currentRoute = it }
                             )
                             WorkspaceRoute.Settings -> SettingsWorkspace(

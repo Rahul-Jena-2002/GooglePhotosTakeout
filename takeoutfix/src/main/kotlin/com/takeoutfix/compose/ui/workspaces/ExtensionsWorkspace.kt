@@ -36,6 +36,7 @@ import kotlinx.coroutines.withContext
 fun ExtensionsWorkspace(
     appState: TakeoutAppState,
     catalogService: PluginCatalogService,
+    userSync: com.takeoutfix.auth.UserSyncBridgeService? = null,
     onNavigate: (WorkspaceRoute) -> Unit
 ) {
     val colors = LocalTakeoutColors.current
@@ -213,11 +214,18 @@ fun ExtensionsWorkspace(
                                         }
                                     )
                                 } else {
+                                    @Suppress("UNUSED_VARIABLE") val rev = appState.profileRevision
+                                    val signedIn = userSync?.isSignedIn == true || com.takeoutfix.auth.UserController.hasSignedInCredentials()
                                     PrimaryButton(
-                                        text = "Install",
+                                        text = if (signedIn) "Install" else "Sign in to install",
                                         compact = true,
                                         modifier = Modifier.fillMaxWidth(),
                                         onClick = {
+                                            if (!signedIn) {
+                                                errorText = "Sign in to your TakeoutFix account to install plugins."
+                                                appState.signInDialogOpen = true
+                                                return@PrimaryButton
+                                            }
                                             installingId = plugin.id()
                                             installProgress = 0
                                             errorText = null

@@ -147,3 +147,9 @@ tasks.register("buildPluginJars") {
     description = "Builds all external downloadable TakeoutFix plugin JARs"
     dependsOn(pluginJarTasks)
 }
+
+tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().configureEach {
+    if (name.contains("Exe", ignoreCase = true) || name.contains("Msi", ignoreCase = true)) {
+        freeArgs.addAll("--resource-dir", project.file("src/main/resources/wix").absolutePath)
+    }
+}
