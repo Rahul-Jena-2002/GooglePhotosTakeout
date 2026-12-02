@@ -23,9 +23,9 @@ import java.util.function.Consumer;
 @Service
 public class UpdateCheckerService {
 
-    private static final String CDN_UPDATE_MANIFEST_URL = "https://takeoutfix-download.takeoutfix.workers.dev/update.json";
+    private static final String CDN_UPDATE_MANIFEST_URL = "https://takeoutfix.pages.dev/api/download?target=update";
     private static final String REPO_RELEASES_API = "https://api.github.com/repos/Rahul-Jena-2002/GooglePhotosTakeout/releases/latest";
-    private static final String RELEASES_PAGE = "https://github.com/Rahul-Jena-2002/GooglePhotosTakeout/releases/latest";
+    private static final String RELEASES_PAGE = PromotionService.WEBSITE_URL + "/download";
 
     public record UpdateInfo(
             String versionTag,
@@ -104,7 +104,7 @@ public class UpdateCheckerService {
                 JSONObject json = new JSONObject(response.body());
                 String tagName = json.optString("tag_name", "");
                 String releaseName = json.optString("name", tagName);
-                String htmlUrl = json.optString("html_url", RELEASES_PAGE);
+                String htmlUrl = RELEASES_PAGE;
                 String body = json.optString("body", "");
 
                 String downloadUrl = "";

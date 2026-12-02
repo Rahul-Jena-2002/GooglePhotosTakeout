@@ -1,0 +1,95 @@
+---
+export const prerender = true;
+import Layout from "../../layouts/Layout.astro";
+
+const articleSchema = {
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  headline: "TakeoutFix vs ExifTool, GPTH, and Paid Google Takeout Fixers",
+  description: "Compare GUI desktop apps, browser tools, GooglePhotosTakeoutHelper (GPTH), and manual ExifTool scripts for restoring Google Photos Takeout dates, GPS coordinates, and Live Photos.",
+  author: { "@type": "Organization", name: "TakeoutFix" },
+  publisher: { "@type": "Organization", name: "TakeoutFix", url: "https://takeoutfix.pages.dev" },
+  mainEntityOfPage: "https://takeoutfix.pages.dev/guides/google-takeout-metadata-fixer-vs-gpth-exiftool"
+};
+---
+
+<Layout
+  title="Google Takeout Metadata Fixer Comparison: TakeoutFix vs ExifTool & GPTH"
+  description="Compare TakeoutFix, manual ExifTool commands, GPTH CLI, and commercial metadata fixers for fixing wrong Google Photos Takeout dates, .supplemental-metadata.json files, HEIC, and MP4/MOV videos."
+>
+  <script type="application/ld+json" set:html={JSON.stringify(articleSchema)} />
+
+  <article class="bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <div class="mx-auto max-w-4xl space-y-8 px-5 py-12 sm:px-8 sm:py-16">
+      <header class="space-y-4">
+        <p class="text-sm font-medium text-zinc-600 dark:text-zinc-400">Guides / Tool Comparison</p>
+        <h1 class="text-4xl font-bold leading-tight tracking-tight sm:text-5xl">
+          Fixing Google Photos Takeout metadata: GUI apps vs GPTH vs ExifTool
+        </h1>
+        <p class="text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
+          When Google Photos Takeout downloads strip embedded capture dates or separate GPS data into <code>.json</code> files, people usually choose between writing manual ExifTool commands, running a CLI script like GooglePhotosTakeoutHelper (GPTH), or using a visual desktop app.
+        </p>
+      </header>
+
+      <section class="overflow-x-auto rounded-xl border border-zinc-200 bg-background dark:border-zinc-800">
+        <table class="w-full text-left text-sm">
+          <thead class="border-b border-zinc-200 bg-zinc-100/70 dark:border-zinc-800 dark:bg-zinc-900/70">
+            <tr>
+              <th class="px-4 py-3 font-semibold">Capability</th>
+              <th class="px-4 py-3 font-semibold">TakeoutFix (Web + Desktop)</th>
+              <th class="px-4 py-3 font-semibold">CLI Scripts (GPTH / Python)</th>
+              <th class="px-4 py-3 font-semibold">Manual ExifTool</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+            <tr>
+              <td class="px-4 py-3 font-medium">Visual GUI on Windows, Mac &amp; Linux</td>
+              <td class="px-4 py-3">Yes (plus browser WebAssembly tool)</td>
+              <td class="px-4 py-3">Terminal setup &amp; flags required</td>
+              <td class="px-4 py-3">Command-line only</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium"><code>.supplemental-metadata.json</code> &amp; 47-char truncation</td>
+              <td class="px-4 py-3">Handled automatically</td>
+              <td class="px-4 py-3">Varies by fork/version</td>
+              <td class="px-4 py-3">Requires custom regex script</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">HEIC, Live Photos &amp; QuickTime UTC videos</td>
+              <td class="px-4 py-3">Matches companion clips &amp; writes UTC tags</td>
+              <td class="px-4 py-3">Partial video / Live Photo support</td>
+              <td class="px-4 py-3">Requires format-specific flags</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">Local privacy (never uploads photos)</td>
+              <td class="px-4 py-3">100% local on device</td>
+              <td class="px-4 py-3">Local</td>
+              <td class="px-4 py-3">Local</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">Exact &amp; visually similar duplicate cleanup</td>
+              <td class="px-4 py-3">Optional desktop plugins</td>
+              <td class="px-4 py-3">Limited or separate tool needed</td>
+              <td class="px-4 py-3">Not included</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="space-y-4">
+        <h2 class="text-2xl font-bold tracking-tight">Why Takeout JSON matching fails in simple scripts</h2>
+        <p class="leading-relaxed text-zinc-700 dark:text-zinc-300">
+          Simple one-line scripts fail on real-world Google Takeout exports because Google truncates long JSON filenames around 46–47 characters, appends suffixes like <code>.supplemental-metadata.json</code> or <code>.suppl.json</code>, renumbers duplicate downloads such as <code>IMG_1234(1).jpg</code> alongside <code>IMG_1234.jpg(1).json</code>, and stores edited photos without matching JSON copies.
+        </p>
+        <p class="leading-relaxed text-zinc-700 dark:text-zinc-300">
+          TakeoutFix runs Phil Harvey’s ExifTool directly (via WebAssembly in your browser or bundled native ExifTool on desktop) paired with multi-pass sidecar matching so you keep your original archive untouched and verify every unmatched item in an Issues Report before importing into Apple Photos, Immich, or Synology Photos.
+        </p>
+      </section>
+
+      <div class="flex flex-wrap gap-4 border-t border-zinc-200 pt-6 dark:border-zinc-800">
+        <a href="/tool" class="btn-monochrome-primary inline-flex min-h-11 items-center rounded-lg px-5 font-semibold">Try Browser Restore Tool</a>
+        <a href="/download" class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Download Desktop App</a>
+      </div>
+    </div>
+  </article>
+</Layout>

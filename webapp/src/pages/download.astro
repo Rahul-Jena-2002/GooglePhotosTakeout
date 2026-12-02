@@ -3,44 +3,54 @@ export const prerender = true;
 import Layout from "../layouts/Layout.astro";
 import AdUnit from "../components/monetization/AdUnit";
 
-const repositoryUrl = "https://github.com/Rahul-Jena-2002/GooglePhotosTakeout";
-const releaseUrl = `${repositoryUrl}/releases/latest`;
 const packages = [
   {
     platform: "Windows",
     title: "TakeoutFix for Windows",
     requirement: "Windows 10 and 11 · 64-bit Intel or AMD",
-    file: "TakeoutFix.exe",
-    setup: "Open the portable EXE from your Downloads folder. If the release also lists TakeoutFix-Setup.msi, you can use that installer to add a Start menu shortcut.",
+    target: "windows",
+    file: "TakeoutFix-Setup.exe",
+    altTarget: "windows-msi",
+    altLabel: "Download MSI Installer (TakeoutFix-Setup.msi)",
+    setup: "Run TakeoutFix-Setup.exe to install with Start menu shortcuts and Windows Apps uninstaller support. If Windows Defender SmartScreen appears on an unsigned release, click More info → Run anyway.",
   },
   {
     platform: "macOS",
     title: "TakeoutFix for Mac",
-    requirement: "Apple silicon",
+    requirement: "macOS 11+ · Apple silicon & Intel",
+    target: "macos",
     file: "TakeoutFix.dmg",
-    setup: "Open the DMG and drag TakeoutFix into Applications. Launch it from Applications or Spotlight.",
+    altTarget: "",
+    altLabel: "",
+    setup: "Open TakeoutFix.dmg and drag TakeoutFix into Applications. If macOS Gatekeeper asks to confirm an unidentified developer, Control-click (right-click) TakeoutFix and choose Open.",
   },
   {
     platform: "Linux",
     title: "TakeoutFix for Linux",
-    requirement: "64-bit Intel or AMD",
-    file: "TakeoutFix.AppImage",
-    setup: "Open the downloaded file’s properties, allow it to run as a program, then open the AppImage. Check the release notes for distribution-specific requirements.",
+    requirement: "Ubuntu / Debian · 64-bit x86_64",
+    target: "linux",
+    file: "TakeoutFix.deb",
+    altTarget: "",
+    altLabel: "",
+    setup: "Install the package with sudo apt install ./TakeoutFix.deb (or double-click it in your software installer) and launch TakeoutFix from your applications menu.",
   },
 ];
 ---
 
-<Layout title="Download TakeoutFix Desktop Application" description="Download TakeoutFix for desktop. Review the available platform builds and release details before restoring Google Takeout photo metadata.">
+<Layout
+  title="Download TakeoutFix — Google Takeout Metadata Fixer for Windows, Mac & Linux"
+  description="Download the TakeoutFix desktop app for Windows, macOS, and Linux to restore Google Photos Takeout dates, EXIF, GPS locations, HEIC, Live Photos, and MP4/MOV video timestamps locally."
+>
   <div class="mx-auto w-full max-w-7xl space-y-10 px-4 py-12 sm:px-8">
     <header class="mx-auto max-w-3xl text-center">
-      <h1 class="text-4xl font-bold tracking-tight sm:text-5xl md:text-6xl">Download TakeoutFix</h1>
-      <p class="mt-4 text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">Restore large Google Takeout libraries on your computer. Choose the package that matches your operating system and processor.</p>
+      <h1 class="text-4xl font-bold tracking-tight sm:text-5xl md:text-6xl">Download TakeoutFix Desktop</h1>
+      <p class="mt-4 text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">Fix wrong photo dates and restore missing EXIF/GPS metadata across large multi-part Google Takeout archives locally on Windows, macOS, or Linux.</p>
     </header>
 
     <div class="rounded-2xl border border-zinc-200 bg-background p-4 sm:p-8 dark:border-zinc-800">
       <fieldset class="grid min-w-0 grid-cols-3 gap-2 sm:gap-3">
         <legend class="sr-only">Choose your operating system</legend>
-        {packages.map(({ platform, title, requirement, file, setup }, index) => (
+        {packages.map(({ platform, title, requirement, target, altTarget, altLabel, setup }, index) => (
           <>
             <input class="download-platform sr-only" id={`download-platform-${index}`} type="radio" name="download-platform" checked={index === 0} />
             <label for={`download-platform-${index}`} class="download-tab flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-muted px-2 text-sm font-semibold dark:border-zinc-800">
@@ -64,20 +74,24 @@ const packages = [
               </div>
               <h3 class="mt-5 text-sm font-semibold">Quick setup</h3>
               <p class="mt-2 max-w-xl text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">{setup}</p>
-              <a href={`${releaseUrl}/download/${file}`} class="btn-monochrome-primary mt-6 flex min-h-14 w-full items-center justify-center rounded-xl px-4 text-center text-sm font-bold">Download {title}</a>
+              <a href={`/api/download?target=${target}`} class="btn-monochrome-primary mt-6 flex min-h-14 w-full items-center justify-center rounded-xl px-4 text-center text-sm font-bold">Download {title}</a>
+              {altTarget && (
+                <p class="mt-3 text-center text-sm">
+                  <a href={`/api/download?target=${altTarget}`} class="underline underline-offset-4 text-zinc-700 dark:text-zinc-300">{altLabel}</a>
+                </p>
+              )}
             </section>
           </>
         ))}
       </fieldset>
-      <p class="mt-4 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">Compare your download’s SHA-256 with the digest in the <a class="font-medium underline underline-offset-4" href={releaseUrl}>GitHub release assets</a>. Releases with <code>SHA256SUMS.txt</code> list all package digests in one file.</p>
-      <p class="mt-2 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">See the <a class="font-medium underline underline-offset-4" href={`${repositoryUrl}/actions/workflows/release.yml`}>desktop build runs</a> and <a class="font-medium underline underline-offset-4" href="https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations#verifying-artifact-attestations-with-the-github-cli">how to verify build provenance</a> when an attestation is available. Packages may be unsigned. Review any security warning before opening one.</p>
+      <p class="mt-4 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">Verify your installer’s SHA-256 digest using <a class="font-medium underline underline-offset-4" href="/api/download?target=checksums">SHA256SUMS.txt</a>.</p>
     </div>
 
     <AdUnit client:only="react" placement="ARTICLE_TOP" />
 
     <section aria-labelledby="desktop-workflow" class="border-t border-zinc-200 pt-6 dark:border-zinc-800">
-      <h2 id="desktop-workflow" class="text-xl font-semibold tracking-tight">Restore from an extracted folder</h2>
-      <p class="mt-2 max-w-2xl leading-relaxed text-zinc-700 dark:text-zinc-300">Keep your original export and choose a separate folder for restored copies. Your media stays on your device. Guests can restore up to 100 files before signing in for free.</p>
+      <h2 id="desktop-workflow" class="text-xl font-semibold tracking-tight">Restore from ZIPs or extracted folders</h2>
+      <p class="mt-2 max-w-2xl leading-relaxed text-zinc-700 dark:text-zinc-300">Keep your original Google Takeout export untouched and save restored copies to a separate folder. Your photos stay on your device, and modular desktop plugins let you add Duplicate Finder, Image Fixer, Video Encoder, Metadata Editor, or Folder Comparison when you need them.</p>
       <div class="mt-3 flex flex-wrap gap-x-5 text-sm">
         <a class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4" href="/restore-data#before-after">Follow the sample walkthrough</a>
         <a class="inline-flex min-h-11 items-center underline underline-offset-4" href="/tool">Restore in your browser</a>

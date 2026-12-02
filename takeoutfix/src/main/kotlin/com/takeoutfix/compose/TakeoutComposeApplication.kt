@@ -89,7 +89,9 @@ fun main() {
                 Menu("Help") {
                     Item("TakeoutFix Website") { openExternalUrl(CANONICAL_WEBSITE) }
                     Item("Guides & Documentation") { openExternalUrl("$CANONICAL_WEBSITE/guides") }
-                    Item("View Plans & Pricing") { openExternalUrl("$CANONICAL_WEBSITE/pricing") }
+                    if (appState.pricingEnabled) {
+                        Item("View Plans & Pricing") { openExternalUrl("$CANONICAL_WEBSITE/pricing") }
+                    }
                     Item("Support") { openExternalUrl("$CANONICAL_WEBSITE/support") }
                     Separator()
                     Item("Send Feedback...") { appState.feedbackDialogOpen = true }

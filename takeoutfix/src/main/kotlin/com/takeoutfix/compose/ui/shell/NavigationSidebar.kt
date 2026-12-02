@@ -174,22 +174,22 @@ fun NavigationSidebar(
             }
         }
 
-        // Plan & Trial Quota Card (syncs live with Firestore settings/global)
+        // Account & Optional Plan Card (hides all pricing/plan UI cleanly when pricingEnabled == false)
         @Suppress("UNUSED_VARIABLE") val rev = state.profileRevision
         val signedIn = userSync?.isSignedIn == true
         val profile = UserController.getCurrentUserProfile()
         val pricingOn = state.pricingEnabled
-        val isFreeUnlimited = !pricingOn || profile["isFreeUnlimited"] == true
+        val isFreeUnlimited = pricingOn && profile["isFreeUnlimited"] == true
         val planLabel = when {
             !state.isOnline -> "Offline"
-            !pricingOn -> "Free Access"
+            !pricingOn -> if (signedIn) (userSync?.currentEmail?.substringBefore("@") ?: "Signed in") else "Guest account"
             isFreeUnlimited -> "Unlimited Access"
             signedIn -> (userSync?.currentPlan ?: "Pro").replaceFirstChar { it.uppercase() }
             else -> "Free trial"
         }
         val quotaSubtext = when {
             !state.isOnline -> "Internet connection required"
-            !pricingOn -> if (signedIn) (userSync?.currentEmail ?: "All tools unlocked") else "All tools unlocked"
+            !pricingOn -> if (signedIn) (userSync?.currentEmail ?: "Synced") else "Sign in to install plugins"
             isFreeUnlimited -> "All tools unlocked"
             signedIn -> userSync?.currentEmail ?: "Signed in"
             else -> "${GuestQuotaStore.getRemainingFiles()} / ${GuestQuotaStore.MAX_GUEST_FILES} files left"
@@ -231,7 +231,11 @@ fun NavigationSidebar(
                     )
                 }
                 Text(
-                    text = if (signedIn) "Manage account" else "I already have an account",
+                    text = when {
+                        signedIn -> "Manage account"
+                        pricingOn -> "I already have an account"
+                        else -> "Sign in"
+                    },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.accent,

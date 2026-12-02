@@ -25,6 +25,7 @@ const indexablePages = [
   { loc: "/guides/google-takeout-heic-live-photos-metadata" },
   { loc: "/guides/google-takeout-to-apple-photos-immich-synology" },
   { loc: "/guides/google-takeout-video-timestamps-quicktime-utc" },
+  { loc: "/guides/google-takeout-metadata-fixer-vs-gpth-exiftool" },
   { loc: "/restore-data" },
 ];
 

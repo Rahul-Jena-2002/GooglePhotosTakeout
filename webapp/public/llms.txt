@@ -35,6 +35,7 @@ The browser restore tool processes selected media on the user's device and does 
 - Desktop app downloads: https://takeoutfix.pages.dev/download
 - Restore walkthrough: https://takeoutfix.pages.dev/restore-data
 - Guides hub: https://takeoutfix.pages.dev/guides
+- Tool comparison (TakeoutFix vs ExifTool vs GPTH): https://takeoutfix.pages.dev/guides/google-takeout-metadata-fixer-vs-gpth-exiftool
 - Restore photo metadata (dates, GPS, EXIF): https://takeoutfix.pages.dev/guides/restore-photo-metadata
 - What Takeout JSON files contain: https://takeoutfix.pages.dev/guides/google-takeout-json-metadata-explained
 - HEIC, Live Photos, and Motion Photos: https://takeoutfix.pages.dev/guides/google-takeout-heic-live-photos-metadata
@@ -48,4 +49,3 @@ The browser restore tool processes selected media on the user's device and does 
 - Contact: https://takeoutfix.pages.dev/contact
 - Privacy Policy: https://takeoutfix.pages.dev/privacy
 - Terms of Service: https://takeoutfix.pages.dev/terms
-- GitHub source repository: https://github.com/Rahul-Jena-2002/GooglePhotosTakeout

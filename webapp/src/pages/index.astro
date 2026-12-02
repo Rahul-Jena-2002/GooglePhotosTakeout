@@ -3,8 +3,6 @@ export const prerender = true;
 import Layout from "../layouts/Layout.astro";
 import Compare from "../components/ui/Compare";
 
-const sourceUrl = "https://github.com/Rahul-Jena-2002/GooglePhotosTakeout";
-
 const faqSchema = {
   "@context": "https://schema.org",
   "@type": "FAQPage",
@@ -14,7 +12,15 @@ const faqSchema = {
       name: "How do I merge Google Takeout JSON files with photos without using ExifTool commands?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "Open TakeoutFix in your browser or desktop app, select your extracted Google Takeout folder or ZIPs, and choose an output folder. TakeoutFix runs ExifTool locally via WebAssembly (or native ExifTool on desktop) to match JSON sidecars—including truncated filenames and supplemental-metadata.json—and write dates, GPS, and descriptions into output copies."
+        text: "Open TakeoutFix in your browser or desktop app, select your extracted Google Takeout folder or ZIPs, and choose an output folder. TakeoutFix runs ExifTool locally via WebAssembly (or native ExifTool on desktop) to match JSON sidecars—including truncated 47-character filenames and .supplemental-metadata.json—and write dates, GPS, and descriptions into output copies."
+      }
+    },
+    {
+      "@type": "Question",
+      name: "How does TakeoutFix compare to GooglePhotosTakeoutHelper (GPTH) and ExifTool?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "TakeoutFix provides a visual GUI on Windows, macOS, Linux, and modern browsers instead of terminal flags, matches .supplemental-metadata.json and truncated filenames automatically, handles Live Photo video pairs and QuickTime UTC timestamps, and keeps your original archive untouched."
       }
     },
     {
@@ -30,7 +36,7 @@ const faqSchema = {
       name: "Why does the restored photo still show today’s date?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "Your file manager may be showing when the copy was created. Open the copy in your photo app and inspect its embedded EXIF DateTimeOriginal or QuickTime Keys:CreationDate tag."
+        text: "Your file manager may be showing when the copy was created. Open the copy in Apple Photos, Windows Photos, Immich, or Synology Photos and inspect its embedded EXIF DateTimeOriginal or QuickTime Keys:CreationDate tag."
       }
     },
     {
@@ -46,8 +52,8 @@ const faqSchema = {
 ---
 
 <Layout 
-  title="Google Takeout Metadata Fixer: Restore Photo Dates, GPS & EXIF | TakeoutFix"
-  description="Fix Google Takeout wrong photo dates and missing GPS metadata. Merge JSON sidecars into JPG, HEIC, PNG, MP4, and MOV locally in your browser or desktop app without uploading photos."
+  title="Google Photos Takeout Metadata Fixer — Fix Wrong Dates, EXIF & GPS | TakeoutFix"
+  description="Fix Google Photos Takeout wrong photo dates, .supplemental-metadata.json sidecars, HEIC, Live Photos, and MP4/MOV QuickTime timestamps. Restore EXIF locally in browser or Windows, Mac & Linux desktop app."
   showSideAds={false}
 >
   <script type="application/ld+json" set:html={JSON.stringify(faqSchema)} />
@@ -58,22 +64,22 @@ const faqSchema = {
       <div class="grid items-center gap-8 text-left lg:grid-cols-12 lg:gap-12">
         <div class="space-y-5 lg:col-span-7">
           <h1 class="max-w-[22ch] text-balance text-4xl font-bold leading-[1.08] tracking-tight text-foreground sm:text-5xl lg:text-6xl">
-            Restore photo dates from Google Takeout
+            Fix Google Takeout photo dates and EXIF metadata
           </h1>
-          <p class="text-lg sm:text-xl text-zinc-600 dark:text-zinc-400 font-normal leading-relaxed max-w-[52ch]">
-            Recover capture dates and locations from your Google Photos export’s JSON files. Your photos stay on your device.
+          <p class="text-lg sm:text-xl text-zinc-600 dark:text-zinc-400 font-normal leading-relaxed max-w-[54ch]">
+            Merge Google Photos <code>.json</code> and <code>.supplemental-metadata.json</code> sidecars back into JPG, HEIC, PNG, MP4, and MOV copies before importing into Apple Photos, Immich, or Synology—without uploading your photos.
           </p>
           <div class="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1">
             <a href="/tool" class="btn-monochrome-primary flex min-h-14 w-full items-center justify-center rounded-lg px-6 text-center font-bold sm:w-auto">
               Restore photos in your browser
             </a>
-            <a href="/restore-data" class="flex min-h-11 items-center justify-center font-semibold underline underline-offset-4">
-              Read the restore guide
+            <a href="/download" class="flex min-h-11 items-center justify-center font-semibold underline underline-offset-4">
+              Download Desktop App
             </a>
           </div>
           <div class="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-sm text-zinc-600 dark:text-zinc-400">
-            <span>Try up to 100 files without an account.</span>
-            <a href={sourceUrl} class="font-medium text-foreground underline underline-offset-4">Inspect the source on GitHub</a>
+            <span>Works in Chrome/Edge or natively on Windows, macOS &amp; Linux.</span>
+            <a href="/guides/google-takeout-metadata-fixer-vs-gpth-exiftool" class="font-medium text-foreground underline underline-offset-4">Compare TakeoutFix vs ExifTool &amp; GPTH</a>
           </div>
         </div>
         <figure class="mx-auto w-full max-w-md min-w-0 overflow-hidden rounded-xl border border-zinc-200 bg-background dark:border-zinc-800 lg:col-span-5 lg:max-w-none">
@@ -159,7 +165,7 @@ const faqSchema = {
       </p>
       <div class="mt-4 flex flex-wrap justify-center gap-x-6">
         <a href="/privacy" class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Read about account data and privacy</a>
-        <a href={sourceUrl} class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">See how local processing works</a>
+        <a href="/docs" class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">See how local processing works</a>
       </div>
     </section>
 
@@ -250,6 +256,10 @@ const faqSchema = {
           <details class="py-3">
             <summary class="cursor-pointer py-2 font-semibold">Why does the restored photo still show today’s date?</summary>
             <p class="pb-2 pt-1 text-zinc-700 dark:text-zinc-300">Your file manager may be showing when the copy was created. Open the copy in your photo app and look for the date taken in its photo details. <a href="/guides/verify-restored-photo-metadata" class="font-medium underline underline-offset-4">See how to verify restored dates</a>.</p>
+          </details>
+          <details class="py-3">
+            <summary class="cursor-pointer py-2 font-semibold">How does TakeoutFix compare to GooglePhotosTakeoutHelper (GPTH) and ExifTool?</summary>
+            <p class="pb-2 pt-1 text-zinc-700 dark:text-zinc-300">TakeoutFix gives you a clean GUI (no Python/CLI setup) while still using ExifTool under the hood, automatically matches <code>.supplemental-metadata.json</code> and 47-character truncated filenames, fixes QuickTime video UTC shifts, and lets you inspect every unmatched item. <a href="/guides/google-takeout-metadata-fixer-vs-gpth-exiftool" class="font-medium underline underline-offset-4">See the full tool comparison</a>.</p>
           </details>
           <details class="py-3">
             <summary class="cursor-pointer py-2 font-semibold">Can I recover a missing photo location?</summary>
