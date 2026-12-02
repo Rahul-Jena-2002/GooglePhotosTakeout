@@ -68,7 +68,7 @@ jobs:
           - os: windows-latest
             artifact_name: windows
             upload_paths: |
-              release-out/TakeoutFix.exe
+              release-out/TakeoutFix-Setup.exe
               release-out/TakeoutFix-Setup.msi
               release-out/plugins/*.jar
           - os: macos-latest
@@ -117,12 +117,16 @@ jobs:
       - name: Build macOS Installer (.dmg)
         if: matrix.os == 'macos-latest'
         working-directory: takeoutfix
-        run: ./gradlew packageDmg --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew packageDmg --no-daemon
 
-      - name: Build Linux Package (.deb)
+      - name: Build Linux Installer (.deb)
         if: matrix.os == 'ubuntu-latest'
         working-directory: takeoutfix
-        run: ./gradlew packageDeb --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew packageDeb --no-daemon
 
       - name: Clean temporary credentials file
         if: always()
@@ -134,7 +138,7 @@ jobs:
         run: |
           mkdir -p release-out/plugins
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            cp takeoutfix/build/compose/binaries/main/exe/*.exe release-out/TakeoutFix.exe
+            cp takeoutfix/build/compose/binaries/main/exe/*.exe release-out/TakeoutFix-Setup.exe
             cp takeoutfix/build/compose/binaries/main/msi/*.msi release-out/TakeoutFix-Setup.msi
             cp webapp/public/plugins/*.jar release-out/plugins/
           elif [ "${{ matrix.os }}" = "macos-latest" ]; then
@@ -177,7 +181,7 @@ jobs:
         working-directory: release-artifacts
         run: |
           $packages = @(
-            'TakeoutFix.exe',
+            'TakeoutFix-Setup.exe',
             'TakeoutFix-Setup.msi',
             'TakeoutFix.dmg',
             'TakeoutFix.deb'
@@ -187,16 +191,6 @@ jobs:
             "$hash  $package"
           }
           $checksums | Set-Content -LiteralPath 'SHA256SUMS.txt' -Encoding ascii
-
-      - name: Attest desktop release binaries (free GitHub provenance)
-        if: github.ref == format('refs/tags/{0}', env.RELEASE_TAG)
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: |
-            release-artifacts/TakeoutFix.exe
-            release-artifacts/TakeoutFix-Setup.msi
-            release-artifacts/TakeoutFix.dmg
-            release-artifacts/TakeoutFix.deb
 
           $base = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
           $msi = Get-Item -LiteralPath 'TakeoutFix-Setup.msi' -ErrorAction Stop
@@ -229,6 +223,16 @@ jobs:
           }
           $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath 'update.json' -Encoding utf8
 
+      - name: Attest desktop release binaries (free GitHub provenance)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-artifacts/TakeoutFix-Setup.exe
+            release-artifacts/TakeoutFix-Setup.msi
+            release-artifacts/TakeoutFix.dmg
+            release-artifacts/TakeoutFix.deb
+
       - name: Attach Installers to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -236,7 +240,7 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            release-artifacts/TakeoutFix.exe
+            release-artifacts/TakeoutFix-Setup.exe
             release-artifacts/TakeoutFix-Setup.msi
             release-artifacts/TakeoutFix.dmg
             release-artifacts/TakeoutFix.deb

@@ -110,6 +110,14 @@ compose.desktop {
                 shortcut = true
                 dirChooser = true
                 perUserInstall = true
+                iconFile.set(project.file("src/main/resources/icons/icon.ico"))
+            }
+            macOS {
+                bundleID = "com.takeoutfix.desktop"
+                iconFile.set(project.file("src/main/resources/icons/icon.icns"))
+            }
+            linux {
+                iconFile.set(project.file("src/main/resources/icons/icon.png"))
             }
         }
     }
