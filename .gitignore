@@ -1,6 +1,7 @@
 target/
 *.jar
 !.mvn/wrapper/maven-wrapper.jar
+!takeoutfix/gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
 
