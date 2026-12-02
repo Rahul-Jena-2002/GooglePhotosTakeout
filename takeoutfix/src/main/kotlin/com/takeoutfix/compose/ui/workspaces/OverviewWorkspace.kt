@@ -72,11 +72,13 @@ fun OverviewWorkspace(
                     icon = Icons.Outlined.Language,
                     onClick = { openExternalUrl(CANONICAL_WEBSITE) }
                 )
-                SecondaryButton(
-                    text = "Plans",
-                    icon = Icons.Outlined.WorkspacePremium,
-                    onClick = { openExternalUrl("$CANONICAL_WEBSITE/pricing") }
-                )
+                if (appState.pricingEnabled) {
+                    SecondaryButton(
+                        text = "Plans",
+                        icon = Icons.Outlined.WorkspacePremium,
+                        onClick = { openExternalUrl("$CANONICAL_WEBSITE/pricing") }
+                    )
+                }
                 PrimaryButton(
                     text = "+ New restoration",
                     onClick = { onNavigate(WorkspaceRoute.Restore) }
