@@ -2,11 +2,15 @@ package com.takeoutfix.restore.infrastructure;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
-import java.nio.ByteBuffer;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.InputStreamReader;
+import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -54,7 +58,7 @@ public class RestorationCheckpoint {
     private final AtomicLong processedBytes = new AtomicLong(0);
 
     private volatile boolean completed = false;
-    private boolean checkpointOwned = false;
+    private BasicFileAttributes ownedCheckpoint;
     private volatile boolean flushFailed = false;
     private volatile long lastFlushedTime = 0;
     private final AtomicInteger unpersistedFileCount = new AtomicInteger(0);
@@ -90,20 +94,18 @@ public class RestorationCheckpoint {
         if (!Files.exists(checkpointPath, LinkOption.NOFOLLOW_LINKS)) {
             return checkpoint;
         }
-        if (!Files.isRegularFile(checkpointPath, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalStateException("The restore checkpoint is not a regular file. Choose a new output folder.");
-        }
-
         try {
-            String content;
-            try (var input = Files.newInputStream(checkpointPath, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
-                content = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            BasicFileAttributes original = checkpointAttributes(checkpointPath);
+            JSONObject json;
+            try (var input = Files.newInputStream(checkpointPath, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+                 var reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder()))) {
+                json = new JSONObject(new JSONTokener(reader));
+                for (int ch; (ch = reader.read()) != -1;) {
+                    if (ch != ' ' && ch != '\n' && ch != '\r' && ch != '\t') {
+                        throw new IllegalStateException("The restore checkpoint contains unexpected data.");
+                    }
+                }
             }
-            if (content == null || content.isBlank()) {
-                throw new IllegalStateException("The restore checkpoint is empty. Choose a new output folder.");
-            }
-
-            JSONObject json = new JSONObject(content);
             String savedSource = json.optString("sourcePath", "");
 
             // A directory name alone does not identify a source export.
@@ -145,7 +147,8 @@ public class RestorationCheckpoint {
                 checkpoint.isFileAlreadyProcessed(relativePath);
             }
 
-            checkpoint.checkpointOwned = true;
+            checkpoint.ownedCheckpoint = original;
+            checkpoint.verifyOwnership();
             log.info("Loaded destination checkpoint: {} files already restored from source.", checkpoint.completedFiles.size());
         } catch (Exception e) {
             throw new IllegalStateException("Cannot safely resume this restore: " + e.getMessage(), e);
@@ -258,8 +261,6 @@ public class RestorationCheckpoint {
                     .put("directoryState", value.directoryState())));
             json.put("outputs", savedOutputs);
 
-            byte[] data = json.toString(2).getBytes(StandardCharsets.UTF_8);
-
             // Ensure destination directory exists
             File parentDir = checkpointFile.getParentFile();
             if (parentDir != null && !parentDir.exists()) {
@@ -269,14 +270,17 @@ public class RestorationCheckpoint {
             temporary = checkpointFile.toPath().resolveSibling(CHECKPOINT_FILENAME + "." + UUID.randomUUID() + ".tmp");
             try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 temporaryCreated = true;
-                ByteBuffer buffer = ByteBuffer.wrap(data);
-                while (buffer.hasRemaining()) channel.write(buffer);
-                channel.force(true);
+                try (var writer = new BufferedWriter(Channels.newWriter(channel, StandardCharsets.UTF_8))) {
+                    json.write(writer);
+                    writer.flush();
+                    channel.force(true);
+                }
             }
 
-            if (!checkpointOwned) {
+            if (ownedCheckpoint == null) {
                 Files.move(temporary, checkpointFile.toPath());
             } else {
+                verifyOwnership();
                 try {
                     Files.move(temporary, checkpointFile.toPath(),
                             StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -284,7 +288,8 @@ public class RestorationCheckpoint {
                     Files.move(temporary, checkpointFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
                 }
             }
-            checkpointOwned = true;
+            temporaryCreated = false;
+            ownedCheckpoint = checkpointAttributes(checkpointFile.toPath());
             flushFailed = false;
 
             unpersistedFileCount.set(0);
@@ -304,14 +309,32 @@ public class RestorationCheckpoint {
         return flushFailed;
     }
 
+    private static BasicFileAttributes checkpointAttributes(Path file) throws java.io.IOException {
+        var attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!attributes.isRegularFile()) throw new java.io.IOException("Expected a regular checkpoint file.");
+        return attributes;
+    }
+
+    // A different restore may have written a new checkpoint at the same path.
+    private void verifyOwnership() throws java.io.IOException {
+        var current = checkpointAttributes(checkpointFile.toPath());
+        if (!java.util.Objects.equals(current.fileKey(), ownedCheckpoint.fileKey())
+                || !current.creationTime().equals(ownedCheckpoint.creationTime())
+                || !current.lastModifiedTime().equals(ownedCheckpoint.lastModifiedTime())
+                || current.size() != ownedCheckpoint.size()) {
+            throw new java.io.IOException("The checkpoint changed during this restore.");
+        }
+    }
+
     /**
      * Deletes the checkpoint and any temporary checkpoint file once restoration finishes cleanly.
      */
     public synchronized void deleteCheckpointFile() {
         try {
-            if (checkpointOwned) {
+            if (ownedCheckpoint != null) {
+                verifyOwnership();
                 Files.deleteIfExists(checkpointFile.toPath());
-                checkpointOwned = false;
+                ownedCheckpoint = null;
             }
         } catch (Exception e) {
             log.warn("Failed to delete checkpoint file: {}", e.getClass().getSimpleName());
@@ -336,11 +359,19 @@ public class RestorationCheckpoint {
                     if (!attributes.isRegularFile()) continue;
                     String item = name + "\0" + attributes.size() + "\0" + attributes.lastModifiedTime().toMillis() + "\0";
                     digest.update(item.getBytes(StandardCharsets.UTF_8));
-                    if (name.toLowerCase(Locale.ROOT).endsWith(".json")) {
-                        try (var input = Files.newInputStream(path)) {
+                    // Oversized files cannot supply metadata. Their name, size and
+                    // modification time above still invalidate a changed directory.
+                    if (attributes.size() <= TakeoutSidecar.MAX_BYTES && name.toLowerCase(Locale.ROOT).endsWith(".json")) {
+                        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
                             byte[] buffer = new byte[8192];
-                            int count;
-                            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+                            long remaining = attributes.size();
+                            while (remaining > 0) {
+                                int count = input.read(buffer, 0, (int) Math.min(remaining, buffer.length));
+                                if (count < 0) throw new java.io.IOException("Metadata file shrank during the scan.");
+                                digest.update(buffer, 0, count);
+                                remaining -= count;
+                            }
+                            if (input.read() != -1) throw new java.io.IOException("Metadata file grew during the scan.");
                         }
                     }
                 }

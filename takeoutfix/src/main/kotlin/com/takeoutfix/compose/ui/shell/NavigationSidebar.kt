@@ -1,7 +1,11 @@
 package com.takeoutfix.compose.ui.shell
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,12 +23,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.takeoutfix.auth.GuestQuotaStore
 import com.takeoutfix.auth.UserController
 import com.takeoutfix.auth.UserSyncBridgeService
 import com.takeoutfix.compose.theme.LocalTakeoutColors
@@ -33,6 +35,11 @@ import com.takeoutfix.compose.theme.TakeoutSpacing
 import com.takeoutfix.compose.theme.TakeoutTextStyles
 import com.takeoutfix.compose.ui.components.PrimaryButton
 import com.takeoutfix.compose.ui.workspaces.openExternalUrl
+
+internal val takeoutLogo by lazy {
+    val stream = requireNotNull(TakeoutAppState::class.java.getResourceAsStream("/icons/icon.png"))
+    BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(stream.use { it.readBytes() }).toComposeImageBitmap())
+}
 
 @Composable
 fun NavigationSidebar(
@@ -43,16 +50,12 @@ fun NavigationSidebar(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalTakeoutColors.current
-    val width by animateDpAsState(
-        targetValue = if (state.sidebarCollapsed) TakeoutDimens.sidebarCollapsed else TakeoutDimens.sidebarExpanded,
-        animationSpec = tween(if (state.reduceMotion) 0 else 150)
-    )
+    val width = if (state.sidebarCollapsed) TakeoutDimens.sidebarCollapsed else TakeoutDimens.sidebarExpanded
 
     Column(
         modifier = modifier
             .width(width)
             .fillMaxHeight()
-            .background(colors.sidebar)
             .padding(vertical = TakeoutSpacing.md, horizontal = TakeoutSpacing.sm)
     ) {
         // Minimalist Brand Header
@@ -65,16 +68,7 @@ fun NavigationSidebar(
         ) {
             if (!state.sidebarCollapsed) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(colors.accentSoft)
-                            .border(1.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(6.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, tint = colors.accent, modifier = Modifier.size(15.dp))
-                    }
+                    Image(takeoutLogo, contentDescription = null, modifier = Modifier.size(28.dp))
                     Spacer(Modifier.width(TakeoutSpacing.sm))
                     Column {
                         Text("TakeoutFix", style = TakeoutTextStyles.cardHeading, color = colors.textPrimary)
@@ -128,26 +122,20 @@ fun NavigationSidebar(
         // Navigation groups
         val groups = listOf("WORKSPACE", "MANAGEMENT")
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            groups.forEachIndexed { gIdx, groupName ->
-                if (gIdx > 0) Spacer(Modifier.height(TakeoutSpacing.md))
-                if (!state.sidebarCollapsed) {
-                    Text(
-                        groupName,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+            groups.forEach { groupName ->
                 WorkspaceRoute.entries.filter { it.group == groupName && state.isRouteAvailable(it) }.forEach { route ->
                     val selected = state.currentRoute == route
+                    val highlight by animateColorAsState(
+                        if (selected) colors.accentSoft else colors.accentSoft.copy(alpha = 0f),
+                        animationSpec = tween(if (state.reduceMotion) 0 else 120)
+                    )
                     val itemShape = RoundedCornerShape(TakeoutDimens.buttonRadius)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(34.dp)
+                            .height(if (state.compactDensity) 30.dp else 38.dp)
                             .clip(itemShape)
-                            .background(if (selected) colors.accentSoft else Color.Transparent)
+                            .drawBehind { drawRect(highlight) }
                             .clickable { state.currentRoute = route }
                             .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -174,25 +162,18 @@ fun NavigationSidebar(
             }
         }
 
-        // Account & Optional Plan Card (hides all pricing/plan UI cleanly when pricingEnabled == false)
+        // Account card
         @Suppress("UNUSED_VARIABLE") val rev = state.profileRevision
         val signedIn = userSync?.isSignedIn == true
-        val profile = UserController.getCurrentUserProfile()
-        val pricingOn = state.pricingEnabled
-        val isFreeUnlimited = pricingOn && profile["isFreeUnlimited"] == true
         val planLabel = when {
-            !state.isOnline -> "Offline"
-            !pricingOn -> if (signedIn) (userSync?.currentEmail?.substringBefore("@") ?: "Signed in") else "Guest account"
-            isFreeUnlimited -> "Unlimited Access"
-            signedIn -> (userSync?.currentPlan ?: "Pro").replaceFirstChar { it.uppercase() }
-            else -> "Free trial"
+            !state.restoreSettingsAvailable -> if (signedIn) "Signed in" else "Guest account"
+            signedIn -> userSync?.currentEmail?.substringBefore("@") ?: "Signed in"
+            else -> "Guest account"
         }
-        val quotaSubtext = when {
-            !state.isOnline -> "Internet connection required"
-            !pricingOn -> if (signedIn) (userSync?.currentEmail ?: "Synced") else "Sign in to install plugins"
-            isFreeUnlimited -> "All tools unlocked"
+        val accountSubtext = when {
+            !state.restoreSettingsAvailable -> "Restore settings unavailable"
             signedIn -> userSync?.currentEmail ?: "Signed in"
-            else -> "${GuestQuotaStore.getRemainingFiles()} / ${GuestQuotaStore.MAX_GUEST_FILES} files left"
+            else -> "Sign in to sync activity"
         }
 
         if (!state.sidebarCollapsed) {
@@ -210,7 +191,7 @@ fun NavigationSidebar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(planLabel, style = TakeoutTextStyles.secondaryMedium, color = if (state.isOnline) colors.textPrimary else colors.warning)
+                    Text(planLabel, style = TakeoutTextStyles.secondaryMedium, color = colors.textPrimary)
                     IconButton(onClick = { state.toggleTheme() }, modifier = Modifier.size(22.dp)) {
                         Icon(
                             if (state.darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
@@ -220,20 +201,10 @@ fun NavigationSidebar(
                         )
                     }
                 }
-                Text(quotaSubtext, fontSize = 11.sp, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (pricingOn && !isFreeUnlimited && !signedIn) {
-                    Spacer(Modifier.height(2.dp))
-                    PrimaryButton(
-                        text = "View plans",
-                        compact = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { openExternalUrl("$CANONICAL_WEBSITE/pricing") }
-                    )
-                }
+                Text(accountSubtext, fontSize = 11.sp, color = if (state.restoreSettingsAvailable) colors.textSecondary else colors.warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     text = when {
                         signedIn -> "Manage account"
-                        pricingOn -> "I already have an account"
                         else -> "Sign in"
                     },
                     fontSize = 11.sp,

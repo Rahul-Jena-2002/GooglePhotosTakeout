@@ -17,7 +17,6 @@ public class AuthSessionTest {
                 "https://photos.google.com/p.jpg",
                 "idTokenABC",
                 "refreshTokenXYZ",
-                "pro",
                 System.currentTimeMillis() + 3600_000
         );
 
@@ -26,7 +25,6 @@ public class AuthSessionTest {
         assertEquals("uid-123", session.getUid());
         assertEquals("user@gmail.com", session.getEmail());
         assertEquals("John Doe", session.getDisplayName());
-        assertEquals("pro", session.getPlan());
         assertEquals("google", session.getProvider());
         assertEquals("AuthSession{authenticated=true}", session.toString());
         assertEquals("AuthSession{authenticated=false}", AuthSession.unauthenticated().toString());
@@ -39,7 +37,6 @@ public class AuthSessionTest {
         assertNotNull(restored);
         assertEquals(session.getUid(), restored.getUid());
         assertEquals(session.getEmail(), restored.getEmail());
-        assertEquals(session.getPlan(), restored.getPlan());
     }
 
     @Test
@@ -52,7 +49,6 @@ public class AuthSessionTest {
                 "",
                 "expiredToken",
                 "refreshMe",
-                "free",
                 System.currentTimeMillis() - 1000
         );
 

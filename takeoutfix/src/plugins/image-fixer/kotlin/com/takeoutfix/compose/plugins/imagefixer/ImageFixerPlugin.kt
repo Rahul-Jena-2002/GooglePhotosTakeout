@@ -17,13 +17,14 @@ import com.takeoutfix.compose.theme.TakeoutTextStyles
 import com.takeoutfix.compose.ui.components.*
 import com.takeoutfix.compose.ui.shell.TakeoutAppState
 import com.takeoutfix.compose.ui.shell.pickDirectory
+import com.takeoutfix.restore.infrastructure.MediaScanner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.image.BufferedImage
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import javax.imageio.ImageIO
 
 data class ImageRepairEntry(
@@ -46,7 +47,16 @@ class ImageFixerPlugin : TakeoutPlugin {
         var results by remember { mutableStateOf<List<ImageRepairEntry>>(emptyList()) }
         var statusText by remember { mutableStateOf<String?>(null) }
 
+        fun changeFolder(path: String) {
+            if (isRunning || folderPath == path) return
+            folderPath = path
+            results = emptyList()
+            statusText = null
+            progress = 0
+        }
+
         fun repairFolder() {
+            if (appState.activeTaskCount > 0 || appState.activePreparationCount > 0) return
             val dir = File(folderPath.trim())
             if (!dir.isDirectory) {
                 statusText = "Select an existing folder containing images."
@@ -57,30 +67,27 @@ class ImageFixerPlugin : TakeoutPlugin {
             statusText = null
             results = emptyList()
             appState.activeTaskCount = 1
-            appState.statusMessage = "Scanning & repairing images..."
+            appState.statusMessage = "Checking images…"
 
             scope.launch {
-                val scanned = withContext(Dispatchers.IO) {
-                    val images = dir.walkTopDown()
-                        .filter { it.isFile && it.extension.lowercase() in setOf("jpg", "jpeg", "png", "bmp") }
-                        .toList()
-                    val out = mutableListOf<ImageRepairEntry>()
-                    val backupDir = File(dir, "_TakeoutFix_ImageBackups")
-                    images.forEachIndexed { idx, file ->
-                        val entry = repairSingleImage(file, backupDir)
-                        out.add(entry)
-                        val pct = if (images.isNotEmpty()) ((idx + 1) * 100) / images.size else 100
-                        scope.launch { progress = pct }
+                try {
+                    val (output, scanned) = withContext(Dispatchers.IO) {
+                        repairImages(dir) { pct -> scope.launch { progress = pct } }
                     }
-                    out
+                    results = scanned
+                    val repaired = scanned.count { it.status == "Repaired copy saved" }
+                    val failed = scanned.count { !it.healthy }
+                    statusText = "Checked ${scanned.size} images. Saved $repaired repaired copies. $failed could not be repaired."
+                    if (output != null) statusText += " Output folder: ${output.name}."
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    statusText = "Couldn’t finish. Check folder access and choose a folder without linked files."
+                } finally {
+                    isRunning = false
+                    appState.activeTaskCount = 0
+                    appState.statusMessage = "Ready"
                 }
-                results = scanned
-                val repaired = scanned.count { it.status.startsWith("Repaired") }
-                val failed = scanned.count { !it.healthy }
-                statusText = "Checked ${scanned.size} image(s): $repaired repaired, $failed unreadable."
-                isRunning = false
-                appState.activeTaskCount = 0
-                appState.statusMessage = "Ready"
             }
         }
 
@@ -92,7 +99,7 @@ class ImageFixerPlugin : TakeoutPlugin {
                 Text("Plugins / Image Fixer", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
                 Text("Image Fixer", style = TakeoutTextStyles.pageHeading, color = colors.textPrimary)
                 Text(
-                    "Detects corrupted or malformed JPEG/PNG headers that fail metadata writes and rebuilds clean image containers.",
+                    "Checks images and saves repaired copies of readable, truncated JPEGs. Repaired copies may lose embedded metadata.",
                     style = TakeoutTextStyles.body,
                     color = colors.textSecondary
                 )
@@ -104,13 +111,13 @@ class ImageFixerPlugin : TakeoutPlugin {
                         label = "Folder to repair",
                         path = folderPath,
                         placeholder = "Select a folder with photos",
-                        onPathChange = { folderPath = it },
-                        onBrowse = { pickDirectory("Select photo folder", folderPath)?.let { folderPath = it.absolutePath } },
+                        onPathChange = ::changeFolder,
+                        onBrowse = { if (!isRunning) pickDirectory("Select photo folder", folderPath)?.let { changeFolder(it.absolutePath) } },
                         modifier = Modifier.weight(1f)
                     )
                     PrimaryButton(
                         text = if (isRunning) "Repairing $progress%" else "Scan & repair",
-                        enabled = folderPath.isNotBlank() && !isRunning,
+                        enabled = folderPath.isNotBlank() && !isRunning && appState.activeTaskCount == 0 && appState.activePreparationCount == 0,
                         onClick = { repairFolder() }
                     )
                 }
@@ -153,25 +160,60 @@ class ImageFixerPlugin : TakeoutPlugin {
     }
 }
 
-private fun repairSingleImage(file: File, backupDir: File): ImageRepairEntry {
+private fun repairImages(dir: File, onProgress: (Int) -> Unit): Pair<File?, List<ImageRepairEntry>> {
+    val outputPrefix = "_TakeoutFix_RepairedImages"
+    val extensions = setOf("jpg", "jpeg", "png", "bmp")
+    val images = MediaScanner().listMediaFiles(dir).filter { file ->
+        file.extension.lowercase() in extensions && file.relativeTo(dir).toPath().none {
+            it.toString().startsWith(outputPrefix, ignoreCase = true) ||
+                it.toString().equals("_TakeoutFix_ImageBackups", ignoreCase = true) ||
+                it.toString().equals("_TakeoutFix_Quarantine", ignoreCase = true)
+        }
+    }
+    val output = lazy { Files.createTempDirectory(dir.toPath(), "$outputPrefix-").toFile() }
+    val results = images.mapIndexed { index, file ->
+        val relative = file.relativeTo(dir)
+        val result = repairSingleImage(file, relative.path) { output.value.resolve(relative) }
+        onProgress((index + 1) * 100 / images.size)
+        result
+    }
+    return (if (output.isInitialized()) output.value else null) to results
+}
+
+private fun repairSingleImage(file: File, name: String, outputFile: () -> File): ImageRepairEntry {
     return try {
-        val bytes = file.readBytes()
-        val isJpeg = file.extension.lowercase() in setOf("jpg", "jpeg")
-        val hasValidEoi = !isJpeg || (bytes.size >= 4 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() &&
-            bytes[bytes.size - 2] == 0xFF.toByte() && bytes[bytes.size - 1] == 0xD9.toByte())
-        val img: BufferedImage? = ImageIO.read(file)
-        if (img == null) {
-            return ImageRepairEntry(file.name, "Corrupted (unreadable)", false)
-        }
-        if (hasValidEoi) {
-            return ImageRepairEntry(file.name, "Healthy", true)
-        }
-        backupDir.mkdirs()
-        Files.copy(file.toPath(), File(backupDir, file.name).toPath(), StandardCopyOption.REPLACE_EXISTING)
-        val fmt = if (file.extension.lowercase() == "png") "png" else "jpg"
-        ImageIO.write(img, fmt, file)
-        ImageRepairEntry(file.name, "Repaired (backup saved)", true)
-    } catch (e: Exception) {
-        ImageRepairEntry(file.name, "Failed: ${e.javaClass.simpleName}", false)
+        ImageIO.createImageInputStream(file)?.use { input ->
+            val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull()
+                ?: return ImageRepairEntry(name, "Could not read image", false)
+            try {
+                var truncatedJpeg = false
+                if (reader.formatName.equals("JPEG", ignoreCase = true)) {
+                    // Use the decoder warning so a valid JPEG with trailing motion data stays untouched.
+                    reader.addIIOReadWarningListener { _, warning ->
+                        if (warning == "Truncated File - Missing EOI marker") truncatedJpeg = true
+                    }
+                }
+                reader.setInput(input)
+                val image = reader.read(0)
+                if (!truncatedJpeg) return ImageRepairEntry(name, "Readable", true)
+
+                val output = outputFile().toPath()
+                Files.createDirectories(output.parent)
+                val staged = Files.createTempFile(output.parent, "image-", ".partial")
+                try {
+                    if (!ImageIO.write(image, "jpg", staged.toFile())) throw IOException("JPEG encoder unavailable")
+                    Files.move(staged, output)
+                } finally {
+                    Files.deleteIfExists(staged)
+                }
+                ImageRepairEntry(name, "Repaired copy saved", true)
+            } finally {
+                reader.dispose()
+            }
+        } ?: ImageRepairEntry(name, "Could not read image", false)
+    } catch (_: IOException) {
+        ImageRepairEntry(name, "Could not read or save image", false)
+    } catch (_: RuntimeException) {
+        ImageRepairEntry(name, "Could not repair image", false)
     }
 }

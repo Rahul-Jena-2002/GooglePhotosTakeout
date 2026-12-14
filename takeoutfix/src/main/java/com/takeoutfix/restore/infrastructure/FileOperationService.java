@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Instant;
@@ -135,18 +136,35 @@ public class FileOperationService {
      * Fast zero-copy file transfer using NIO FileChannel.
      */
     public void fastCopy(Path src, Path dst) throws IOException {
-        try (java.nio.channels.FileChannel in = java.nio.channels.FileChannel.open(src, StandardOpenOption.READ)) {
-            java.nio.channels.FileChannel out = java.nio.channels.FileChannel.open(dst, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            try (out) {
-                long size = in.size();
-                long position = 0;
-                while (position < size) {
-                    long transferred = in.transferTo(position, size - position, out);
-                    if (transferred <= 0) throw new IOException("Copy stopped before the entire source file was written.");
-                    position += transferred;
-                }
-            } catch (IOException error) {
-                throw new IOException("Could not finish copying " + src + ". A partial file may remain at " + dst + ".", error);
+        if (Files.exists(dst, LinkOption.NOFOLLOW_LINKS)) throw new FileAlreadyExistsException(dst.toString());
+        Path partial = Files.createTempFile(dst.toAbsolutePath().getParent(), ".takeoutfix-", ".partial");
+        try {
+            copyBytes(src, partial);
+            publishCopy(partial, dst);
+        } catch (IOException | RuntimeException error) {
+            try {
+                Files.deleteIfExists(partial);
+            } catch (IOException cleanupError) {
+                error.addSuppressed(cleanupError);
+            }
+            throw error;
+        }
+    }
+
+    // Serialize publication so parallel restore workers cannot race the no-replace move.
+    private static synchronized void publishCopy(Path partial, Path destination) throws IOException {
+        Files.move(partial, destination);
+    }
+
+    void copyBytes(Path src, Path partial) throws IOException {
+        try (FileChannel in = FileChannel.open(src, StandardOpenOption.READ);
+             FileChannel out = FileChannel.open(partial, StandardOpenOption.WRITE)) {
+            long size = in.size();
+            long position = 0;
+            while (position < size) {
+                long transferred = in.transferTo(position, size - position, out);
+                if (transferred <= 0) throw new IOException("Copy stopped before the entire source file was written.");
+                position += transferred;
             }
         }
     }
@@ -285,27 +303,44 @@ public class FileOperationService {
     }
 
     /**
-     * Recursively deletes a directory and its contents.
-     *
-     * @param directoryToBeDeleted The root directory to delete.
-     * @return true if successfully deleted.
+     * Deletes a directory tree without following linked directories.
+     * Returns false if any entry cannot be safely removed.
      */
     public boolean deleteDirectory(File directoryToBeDeleted) {
-        if (directoryToBeDeleted == null || !directoryToBeDeleted.exists()) {
+        if (directoryToBeDeleted == null) return false;
+        Path root = directoryToBeDeleted.toPath().toAbsolutePath().normalize();
+        if (root.getNameCount() <= 1 || !Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return false;
+        try {
+            Files.walkFileTree(root, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path directory, java.nio.file.attribute.BasicFileAttributes attributes)
+                        throws IOException {
+                    Path parent = directory.getParent();
+                    if (parent != null && !directory.toRealPath().equals(parent.toRealPath().resolve(directory.getFileName()))) {
+                        Files.delete(directory);
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attributes)
+                        throws IOException {
+                    Files.delete(file);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(Path directory, IOException error) throws IOException {
+                    if (error != null) throw error;
+                    Files.delete(directory);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+            return true;
+        } catch (IOException | SecurityException error) {
             return false;
         }
-        // Safety boundary check: Never delete a filesystem root or top-level directory
-        java.nio.file.Path normalized = directoryToBeDeleted.toPath().toAbsolutePath().normalize();
-        if (normalized.getNameCount() <= 1) {
-            System.err.println("[SECURITY] Refusing to delete a root or top-level directory.");
-            return false;
-        }
-        File[] allContents = directoryToBeDeleted.listFiles();
-        if (allContents != null) {
-            for (File file : allContents) {
-                deleteDirectory(file);
-            }
-        }
-        return directoryToBeDeleted.delete();
     }
+
 }

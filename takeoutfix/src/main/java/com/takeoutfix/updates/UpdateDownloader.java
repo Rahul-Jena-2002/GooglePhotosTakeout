@@ -8,12 +8,15 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Downloads OTA update packages in the background with progress reporting and cancellation.
@@ -21,11 +24,23 @@ import java.util.concurrent.TimeUnit;
 public class UpdateDownloader {
 
     public interface DownloadProgressListener {
-        void onProgress(long bytesRead, long totalBytes, double percentage, double speedMbPerSec);
+        void onProgress(long bytesRead, long totalBytes, double fraction, double speedMbPerSec);
     }
 
     private static final long PROGRESS_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
+    private static final Duration DOWNLOAD_TIMEOUT = Duration.ofSeconds(30);
+    private static final long NO_READ_PENDING = 0;
+    private static final long READ_TIMED_OUT = Long.MIN_VALUE;
+    private static final ScheduledThreadPoolExecutor WATCHDOG = new ScheduledThreadPoolExecutor(1, task -> {
+        Thread thread = new Thread(task, "TakeoutFix-UpdateWatchdog");
+        thread.setDaemon(true);
+        return thread;
+    });
+    static {
+        WATCHDOG.setRemoveOnCancelPolicy(true);
+    }
     private final Path updatesDir;
+    private final Duration timeout;
     private Thread downloadThread;
 
     public UpdateDownloader() {
@@ -33,7 +48,12 @@ public class UpdateDownloader {
     }
 
     UpdateDownloader(Path updatesDir) {
+        this(updatesDir, DOWNLOAD_TIMEOUT);
+    }
+
+    UpdateDownloader(Path updatesDir, Duration timeout) {
         this.updatesDir = updatesDir;
+        this.timeout = timeout;
     }
 
     public synchronized CompletableFuture<File> downloadAsync(String downloadUrl, String fileName, long expectedSize,
@@ -46,6 +66,7 @@ public class UpdateDownloader {
         }
         return CompletableFuture.supplyAsync(() -> {
             Path destination = null;
+            var readStarted = new AtomicLong(NO_READ_PENDING);
             try {
                 if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("Download cancelled by user");
                 Files.createDirectories(updatesDir);
@@ -57,6 +78,7 @@ public class UpdateDownloader {
 
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(downloadUrl))
+                        .timeout(timeout)
                         .header("User-Agent", "TakeoutFix-Desktop")
                         .GET()
                         .build();
@@ -77,32 +99,51 @@ public class UpdateDownloader {
                     }
                     destination = createDestination(updatesDir, fileName);
                     try (FileOutputStream out = new FileOutputStream(destination.toFile())) {
-                        byte[] buffer = new byte[32768];
-                        long totalRead = 0;
-                        int read;
-
-                        while ((read = in.read(buffer)) != -1) {
-                            if (Thread.currentThread().isInterrupted()) {
-                                throw new RuntimeException("Download cancelled by user");
+                        Thread download = Thread.currentThread();
+                        long timeoutNanos = timeout.toNanos();
+                        long checkInterval = Math.max(1, Math.min(TimeUnit.SECONDS.toNanos(1), timeoutNanos / 4));
+                        var watchdog = WATCHDOG.scheduleWithFixedDelay(() -> {
+                            long started = readStarted.get();
+                            if (started != NO_READ_PENDING && started != READ_TIMED_OUT
+                                    && System.nanoTime() - started >= timeoutNanos
+                                    && readStarted.compareAndSet(started, READ_TIMED_OUT)) {
+                                download.interrupt();
                             }
-                            if (read > expectedSize - totalRead) {
-                                throw new IOException("Update download exceeds the release size");
-                            }
+                        }, checkInterval, checkInterval, TimeUnit.NANOSECONDS);
+                        try {
+                            byte[] buffer = new byte[32768];
+                            long totalRead = 0;
+                            for (;;) {
+                                readStarted.set(System.nanoTime());
+                                int read = in.read(buffer);
+                                if (readStarted.getAndSet(NO_READ_PENDING) == READ_TIMED_OUT) {
+                                    throw new HttpTimeoutException("The update download stopped responding.");
+                                }
+                                if (read == -1) break;
+                                if (Thread.currentThread().isInterrupted()) {
+                                    throw new RuntimeException("Download cancelled by user");
+                                }
+                                if (read > expectedSize - totalRead) {
+                                    throw new IOException("Update download exceeds the release size");
+                                }
 
-                            out.write(buffer, 0, read);
-                            totalRead += read;
+                                out.write(buffer, 0, read);
+                                totalRead += read;
 
-                            long now = System.nanoTime();
-                            if (listener != null && now - lastProgress >= PROGRESS_INTERVAL_NANOS) {
-                                double pct = (double) totalRead / expectedSize;
-                                double elapsedSeconds = Math.max(0.001, (now - startTime) / 1_000_000_000.0);
-                                double mbPerSec = (totalRead / (1024.0 * 1024.0)) / elapsedSeconds;
-                                listener.onProgress(totalRead, expectedSize, pct, mbPerSec);
-                                lastProgress = now;
+                                long now = System.nanoTime();
+                                if (listener != null && now - lastProgress >= PROGRESS_INTERVAL_NANOS) {
+                                    double pct = (double) totalRead / expectedSize;
+                                    double elapsedSeconds = Math.max(0.001, (now - startTime) / 1_000_000_000.0);
+                                    double mbPerSec = (totalRead / (1024.0 * 1024.0)) / elapsedSeconds;
+                                    listener.onProgress(totalRead, expectedSize, pct, mbPerSec);
+                                    lastProgress = now;
+                                }
                             }
-                        }
-                        if (Thread.currentThread().isInterrupted() || totalRead != expectedSize) {
-                            throw new RuntimeException("Download cancelled or incomplete");
+                            if (Thread.currentThread().isInterrupted() || totalRead != expectedSize) {
+                                throw new RuntimeException("Download cancelled or incomplete");
+                            }
+                        } finally {
+                            watchdog.cancel(false);
                         }
                     }
                 }
@@ -115,6 +156,9 @@ public class UpdateDownloader {
                     } catch (Exception cleanupError) {
                         e.addSuppressed(cleanupError);
                     }
+                }
+                if (readStarted.get() == READ_TIMED_OUT || e instanceof HttpTimeoutException) {
+                    throw new RuntimeException("The update download stopped responding. Please try again.", e);
                 }
                 throw new RuntimeException("Error during OTA update download: " + e.getMessage(), e);
             } finally {

@@ -1,12 +1,12 @@
 package com.takeoutfix.compose.ui.workspaces
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.LinearProgressIndicator
@@ -16,7 +16,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.takeoutfix.compose.plugins.DynamicPluginLoader
 import com.takeoutfix.compose.theme.LocalTakeoutColors
 import com.takeoutfix.compose.theme.TakeoutDimens
 import com.takeoutfix.compose.theme.TakeoutSpacing
@@ -28,22 +32,23 @@ import com.takeoutfix.compose.ui.components.SurfaceCard
 import com.takeoutfix.compose.ui.shell.TakeoutAppState
 import com.takeoutfix.compose.ui.shell.WorkspaceRoute
 import com.takeoutfix.updates.PluginCatalogService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 @Composable
 fun ExtensionsWorkspace(
     appState: TakeoutAppState,
     catalogService: PluginCatalogService,
-    userSync: com.takeoutfix.auth.UserSyncBridgeService? = null,
     onNavigate: (WorkspaceRoute) -> Unit
 ) {
     val colors = LocalTakeoutColors.current
     val scope = rememberCoroutineScope()
 
     var plugins by remember { mutableStateOf(catalogService.getCachedOrDefaultCatalog()) }
-    var isRefreshing by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(true) }
     var installingId by remember { mutableStateOf<String?>(null) }
     var installProgress by remember { mutableStateOf(0) }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -51,6 +56,28 @@ fun ExtensionsWorkspace(
     fun reloadLocal() {
         plugins = catalogService.getCachedOrDefaultCatalog()
         appState.syncPluginsFromCatalog(catalogService)
+    }
+
+    fun install(plugin: PluginCatalogService.PluginDescriptor) {
+        if (installingId != null) return
+        installingId = plugin.id()
+        installProgress = 0
+        errorText = null
+        scope.launch {
+            try {
+                runInterruptible(Dispatchers.IO) {
+                    DynamicPluginLoader.unload(plugin.id())
+                    catalogService.installPlugin(plugin) { pct -> scope.launch { installProgress = pct } }
+                }
+                reloadLocal()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                errorText = "Couldn’t install this extension. Please try again."
+            } finally {
+                installingId = null
+            }
+        }
     }
 
     fun refreshMarketplace() {
@@ -78,7 +105,7 @@ fun ExtensionsWorkspace(
     }
 
     val installed = plugins.filter { !it.core() && it.installed() }
-    val marketplace = plugins.filter { !it.core() }
+    val marketplace = plugins.filter { !it.core() && !it.installed() }
 
     Column(
         modifier = Modifier
@@ -94,6 +121,7 @@ fun ExtensionsWorkspace(
                 style = TakeoutTextStyles.body,
                 color = colors.textSecondary
             )
+            errorText?.let { Text(it, style = TakeoutTextStyles.secondary, color = colors.error) }
         }
 
         // Installed section
@@ -106,6 +134,7 @@ fun ExtensionsWorkspace(
             } else {
                 installed.forEach { plugin ->
                     val target = routeForKey(plugin.routeKey())
+                    val installing = installingId == plugin.id()
                     SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -124,6 +153,7 @@ fun ExtensionsWorkspace(
                                 if (!plugin.core()) {
                                     Switch(
                                         checked = plugin.enabled(),
+                                        enabled = !installing,
                                         onCheckedChange = { enabled ->
                                             catalogService.setEnabled(plugin.id(), enabled)
                                             reloadLocal()
@@ -131,16 +161,26 @@ fun ExtensionsWorkspace(
                                     )
                                 }
                                 if (target != null && plugin.enabled()) {
-                                    SecondaryButton("Open", compact = true, onClick = { onNavigate(target) })
+                                    SecondaryButton("Open", compact = true, enabled = !installing, onClick = { onNavigate(target) })
                                 }
                                 if (!plugin.core()) {
-                                    SecondaryButton("Uninstall", compact = true, onClick = {
-                                        com.takeoutfix.compose.plugins.DynamicPluginLoader.unload(plugin.id())
+                                    SecondaryButton("Uninstall", compact = true, enabled = !installing, onClick = {
+                                        DynamicPluginLoader.unload(plugin.id())
                                         catalogService.uninstallPlugin(plugin.id())
                                         reloadLocal()
                                     })
                                 }
                             }
+                        }
+                        if (installing) {
+                            LinearProgressIndicator(progress = { installProgress / 100f }, modifier = Modifier.fillMaxWidth())
+                        } else if (catalogService.hasDownload(plugin.id())) {
+                            SecondaryButton(
+                                text = "Install version ${plugin.version()}",
+                                compact = true,
+                                enabled = installingId == null,
+                                onClick = { install(plugin) }
+                            )
                         }
                     }
                 }
@@ -164,8 +204,23 @@ fun ExtensionsWorkspace(
                 )
             }
 
-            errorText?.let {
-                Text(it, style = TakeoutTextStyles.secondary, color = colors.error)
+            if (marketplace.isEmpty()) {
+                if (isRefreshing) {
+                    Text(
+                        "Loading available plugins",
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = TakeoutTextStyles.secondary,
+                        color = colors.textSecondary
+                    )
+                    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)) {
+                            Spacer(Modifier.fillMaxWidth(0.4f).height(14.dp).background(colors.border, RoundedCornerShape(4.dp)))
+                            Spacer(Modifier.fillMaxWidth(0.25f).height(10.dp).background(colors.border, RoundedCornerShape(4.dp)))
+                        }
+                    }
+                } else {
+                    Text("No additional plugins are available.", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
+                }
             }
 
             // Card grid (3 across)
@@ -202,48 +257,13 @@ fun ExtensionsWorkspace(
                                         color = colors.accent,
                                         trackColor = colors.elevated
                                     )
-                                } else if (plugin.installed()) {
-                                    SecondaryButton(
-                                        text = "Uninstall",
-                                        compact = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onClick = {
-                                            com.takeoutfix.compose.plugins.DynamicPluginLoader.unload(plugin.id())
-                                            catalogService.uninstallPlugin(plugin.id())
-                                            reloadLocal()
-                                        }
-                                    )
                                 } else {
-                                    @Suppress("UNUSED_VARIABLE") val rev = appState.profileRevision
-                                    val signedIn = userSync?.isSignedIn == true || com.takeoutfix.auth.UserController.hasSignedInCredentials()
                                     PrimaryButton(
-                                        text = if (signedIn) "Install" else "Sign in to install",
+                                        text = "Install",
                                         compact = true,
                                         modifier = Modifier.fillMaxWidth(),
-                                        onClick = {
-                                            if (!signedIn) {
-                                                errorText = "Sign in to your TakeoutFix account to install plugins."
-                                                appState.signInDialogOpen = true
-                                                return@PrimaryButton
-                                            }
-                                            installingId = plugin.id()
-                                            installProgress = 0
-                                            errorText = null
-                                            scope.launch {
-                                                try {
-                                                    withContext(Dispatchers.IO) {
-                                                        catalogService.installPlugin(plugin) { pct ->
-                                                            scope.launch { installProgress = pct }
-                                                        }
-                                                    }
-                                                    reloadLocal()
-                                                } catch (e: Exception) {
-                                                    errorText = e.message ?: "Could not install ${plugin.name()}."
-                                                } finally {
-                                                    installingId = null
-                                                }
-                                            }
-                                        }
+                                        enabled = installingId == null,
+                                        onClick = { install(plugin) }
                                     )
                                 }
                             }

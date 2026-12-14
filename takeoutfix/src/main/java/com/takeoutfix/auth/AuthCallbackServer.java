@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
 public class AuthCallbackServer {
 
-    static final String WEB_ORIGIN = "https://takeoutfix.pages.dev";
+    static final String WEB_ORIGIN = com.takeoutfix.shared.Website.ORIGIN;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private HttpServer server;
@@ -101,6 +101,7 @@ public class AuthCallbackServer {
 
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
             exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+            exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
             var origins = exchange.getRequestHeaders().get("Origin");
             boolean trustedOrigin = java.util.List.of(WEB_ORIGIN).equals(origins);
             if ((webCallback || origins != null) && !trustedOrigin) {
@@ -163,9 +164,21 @@ public class AuthCallbackServer {
             {
                 String state = expectedState;
                 if (state == null || !state.equals(params.get("state"))) {
-                    String errorHtml = "<html><body style='background:#282a36;color:#ff5555;font-family:sans-serif;padding:40px;text-align:center;'><h2>Security Error: OAuth State Mismatch</h2><p>Authentication rejected due to invalid state token.</p></body></html>";
+                    String errorHtml = """
+                            <!doctype html>
+                            <html lang="en">
+                            <meta charset="utf-8">
+                            <meta name="viewport" content="width=device-width, initial-scale=1">
+                            <meta name="color-scheme" content="light dark">
+                            <title>TakeoutFix sign-in</title>
+                            <h1>Sign-in couldn’t finish</h1>
+                            <p>Return to TakeoutFix and start sign-in again.</p>
+                            </html>
+                            """;
                     byte[] errBytes = errorHtml.getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+                    exchange.getResponseHeaders().set("Content-Security-Policy",
+                            "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
                     exchange.sendResponseHeaders(400, errBytes.length);
                     try (OutputStream os = exchange.getResponseBody()) {
                         os.write(errBytes);
@@ -352,7 +365,7 @@ public class AuthCallbackServer {
                         </p>
 
                         <div class="links">
-                            <a href="https://takeoutfix.pages.dev/docs" target="_blank">Docs</a>
+                            <a href="https://takeoutfix.pages.dev/guides" target="_blank" rel="noopener">Guides</a>
                             <span class="sep">|</span>
                             <a href="https://takeoutfix.pages.dev/support" target="_blank">Support</a>
                             <span class="sep">|</span>
@@ -378,7 +391,6 @@ public class AuthCallbackServer {
 
             byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-            exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
             exchange.getResponseHeaders().set("Content-Security-Policy",
                     "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; "
                             + "style-src 'nonce-" + nonce + "'; script-src 'nonce-" + nonce + "'");

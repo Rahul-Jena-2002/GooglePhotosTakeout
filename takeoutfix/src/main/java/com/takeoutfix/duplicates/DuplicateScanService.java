@@ -7,7 +7,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -21,6 +22,19 @@ import java.util.function.IntConsumer;
  * Pure-Java exact SHA-256 duplicate media scanner and safe quarantine service.
  */
 public class DuplicateScanService {
+    public static final String QUARANTINE = "_TakeoutFix_Quarantine";
+
+    private record ListedFile(Object key, long size, FileTime created, FileTime modified) {}
+    private volatile Map<Path, ListedFile> listed = Map.of();
+
+    private static List<File> scanCandidates(File folder) {
+        for (Path part : folder.toPath().toAbsolutePath().normalize()) {
+            if (QUARANTINE.equalsIgnoreCase(part.toString())) {
+                throw new IllegalArgumentException("Choose a folder outside quarantine.");
+            }
+        }
+        return new MediaScanner().listMediaFiles(folder, QUARANTINE);
+    }
 
     public record DuplicateGroup(String hash, long fileSizeBytes, List<Path> files) {
         public long recoverableBytes() {
@@ -38,7 +52,7 @@ public class DuplicateScanService {
         if (folder == null || !folder.isDirectory()) {
             throw new IllegalArgumentException("Folder must be an existing directory.");
         }
-        List<File> mediaFiles = new MediaScanner().listMediaFiles(folder);
+        List<File> mediaFiles = scanCandidates(folder);
         int totalFiles = mediaFiles.size();
         Map<Long, List<Path>> bySize = new LinkedHashMap<>();
         for (File media : mediaFiles) {
@@ -103,7 +117,7 @@ public class DuplicateScanService {
         if (folder == null || !folder.isDirectory()) {
             throw new IllegalArgumentException("Folder must be an existing directory.");
         }
-        List<File> mediaFiles = new MediaScanner().listMediaFiles(folder);
+        List<File> mediaFiles = scanCandidates(folder);
         List<Path> images = new ArrayList<>();
         for (File f : mediaFiles) {
             String n = f.getName().toLowerCase();
@@ -189,12 +203,38 @@ public class DuplicateScanService {
      */
     public List<Path> quarantineFiles(List<Path> selectedFiles, Path quarantineDir) throws IOException {
         if (selectedFiles == null || selectedFiles.isEmpty()) return List.of();
-        Files.createDirectories(quarantineDir);
+        Path root = quarantineDir.toAbsolutePath().normalize().getParent();
+        requireDirectory(root);
+        if (Files.notExists(quarantineDir, LinkOption.NOFOLLOW_LINKS)) {
+            Files.createDirectory(quarantineDir);
+        }
+        return moveFiles(selectedFiles, root, quarantineDir, false);
+    }
+
+    private static void requireDirectory(Path dir) throws IOException {
+        if (dir == null || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
+                || !dir.toRealPath().equals(dir.toRealPath(LinkOption.NOFOLLOW_LINKS))) {
+            throw new IOException("Choose a folder without links.");
+        }
+    }
+
+    private List<Path> moveFiles(List<Path> files, Path root, Path destination, boolean restoring) throws IOException {
+        requireDirectory(destination);
+        Path realRoot = root.toRealPath();
+        Path realDestination = destination.toRealPath();
         List<Path> moved = new ArrayList<>();
-        for (Path source : selectedFiles) {
-            if (!Files.exists(source, LinkOption.NOFOLLOW_LINKS)) continue;
-            Path target = resolveUniqueTarget(quarantineDir, source.getFileName().toString());
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        for (Path source : files) {
+            if (Files.notExists(source, LinkOption.NOFOLLOW_LINKS)) continue;
+            Path realSource = source.toRealPath();
+            if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)
+                    || !realSource.startsWith(realRoot) || !realSource.equals(source.toRealPath(LinkOption.NOFOLLOW_LINKS))
+                    || (!restoring && realSource.startsWith(realDestination))
+                    || (restoring && !realSource.getParent().equals(realRoot))) {
+                throw new IOException("The selection changed. Scan the folder again.");
+            }
+            if (restoring && QUARANTINE.equalsIgnoreCase(realRoot.getFileName().toString())) requireListed(source);
+            Path target = resolveUniqueTarget(destination, source.getFileName().toString());
+            Files.move(source, target);
             moved.add(target);
         }
         return List.copyOf(moved);
@@ -204,9 +244,28 @@ public class DuplicateScanService {
      * Lists files currently inside the quarantine directory.
      */
     public List<Path> listQuarantinedFiles(Path quarantineDir) throws IOException {
-        if (quarantineDir == null || !Files.isDirectory(quarantineDir)) return List.of();
+        listed = Map.of();
+        if (quarantineDir == null || Files.notExists(quarantineDir, LinkOption.NOFOLLOW_LINKS)) return List.of();
+        requireDirectory(quarantineDir);
+        Map<Path, ListedFile> entries = new LinkedHashMap<>();
         try (var stream = Files.list(quarantineDir)) {
-            return stream.filter(Files::isRegularFile).sorted().toList();
+            for (Path path : stream.sorted().toList()) {
+                BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (attrs.isRegularFile()) entries.put(path, identity(attrs));
+            }
+        }
+        listed = Map.copyOf(entries);
+        return List.copyOf(entries.keySet());
+    }
+
+    private static ListedFile identity(BasicFileAttributes attrs) {
+        return new ListedFile(attrs.fileKey(), attrs.size(), attrs.creationTime(), attrs.lastModifiedTime());
+    }
+
+    private void requireListed(Path path) throws IOException {
+        BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!attrs.isRegularFile() || !identity(attrs).equals(listed.get(path))) {
+            throw new IOException("The file changed. Refresh quarantine and try again.");
         }
     }
 
@@ -214,7 +273,10 @@ public class DuplicateScanService {
      * Restores quarantined files back to a target directory.
      */
     public List<Path> restoreFromQuarantine(List<Path> quarantinedFiles, Path targetDir) throws IOException {
-        return quarantineFiles(quarantinedFiles, targetDir);
+        if (quarantinedFiles == null || quarantinedFiles.isEmpty()) return List.of();
+        Path quarantineDir = quarantinedFiles.getFirst().toAbsolutePath().normalize().getParent();
+        requireDirectory(quarantineDir);
+        return moveFiles(quarantinedFiles, quarantineDir, targetDir, true);
     }
 
     /**
@@ -224,7 +286,14 @@ public class DuplicateScanService {
         if (files == null || files.isEmpty()) return 0;
         int deleted = 0;
         for (Path p : files) {
-            if (p != null && Files.deleteIfExists(p)) deleted++;
+            if (p == null || Files.notExists(p, LinkOption.NOFOLLOW_LINKS)) continue;
+            Path parent = p.toAbsolutePath().normalize().getParent();
+            requireDirectory(parent);
+            if (parent.getFileName() == null || !QUARANTINE.equals(parent.getFileName().toString())) {
+                throw new IOException("Only files in quarantine can be deleted.");
+            }
+            requireListed(p);
+            if (Files.deleteIfExists(p)) deleted++;
         }
         return deleted;
     }

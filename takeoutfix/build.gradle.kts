@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "com.takeoutfix"
-version = "3.0.0"
+version = "3.0.1"
 
 java {
     toolchain {
@@ -47,7 +47,7 @@ dependencies {
     }
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("org.json:json:20260814")
-    implementation("org.xerial:sqlite-jdbc:3.49.1.0")
+    implementation("org.xerial:sqlite-jdbc:3.54.1.0")
     implementation("com.formdev:flatlaf:3.7.2")
     implementation("com.formdev:flatlaf-extras:3.7.2")
     implementation("org.slf4j:slf4j-api:2.0.17")
@@ -68,6 +68,7 @@ dependencies {
 }
 
 tasks.processResources {
+    inputs.property("appVersion", project.version.toString())
     val buildNumber = System.getenv("BUILD_NUMBER") ?: "0"
     val buildTimestamp = DateTimeFormatter.ISO_INSTANT.format(Instant.now().atOffset(ZoneOffset.UTC))
 
@@ -79,6 +80,11 @@ tasks.processResources {
         }
     }
 
+    from("../webapp/public") {
+        include("hero-graphic-light.webp", "hero-graphic-dark.webp")
+        into("illustrations")
+    }
+
     from("../webapp/public/samples") {
         include("takeout-sample.zip")
         into("samples")
@@ -87,6 +93,15 @@ tasks.processResources {
 
 tasks.test {
     useJUnitPlatform()
+    // Gradle offline mode alone doesn't cover HTTP clients in the test JVM.
+    if (gradle.startParameter.isOffline) {
+        for (protocol in listOf("http", "https")) {
+            systemProperty("$protocol.proxyHost", "127.0.0.1")
+            systemProperty("$protocol.proxyPort", "1")
+        }
+        systemProperty("http.nonProxyHosts", "localhost|127.*|[::1]")
+    }
+    inputs.files("../webapp/public/samples/split-takeout-001.zip", "../webapp/public/samples/split-takeout-002.zip")
     systemProperty("java.awt.headless", "false")
 }
 
@@ -140,6 +155,15 @@ val pluginJarTasks = pluginIds.map { pluginId ->
         archiveFileName.set("$pluginId.jar")
         destinationDirectory.set(layout.projectDirectory.dir("../webapp/public/plugins"))
     }
+}
+
+// Exercise plugin screens in Compose tests without packaging or publishing their JARs.
+dependencies {
+    testImplementation(sourceSets["plugin_metadata_editor"].output.classesDirs)
+    testImplementation(sourceSets["plugin_folder_compare"].output.classesDirs)
+    testImplementation(sourceSets["plugin_duplicate_finder"].output.classesDirs)
+    testImplementation(sourceSets["plugin_image_fixer"].output.classesDirs)
+    testImplementation(sourceSets["plugin_video_encoder"].output.classesDirs)
 }
 
 tasks.register("buildPluginJars") {

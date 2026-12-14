@@ -1,5 +1,7 @@
 package com.takeoutfix.updates;
 
+import com.takeoutfix.shared.Website;
+
 import com.takeoutfix.shared.util.AppVersion;
 import org.json.JSONObject;
 import org.springframework.stereotype.Service;
@@ -16,7 +18,7 @@ import java.time.Duration;
 @Service
 public class FeedbackService {
 
-    private static final String FEEDBACK_ENDPOINT = PromotionService.WEBSITE_URL + "/api/feedback";
+    private static final String FEEDBACK_ENDPOINT = Website.ORIGIN + "/api/feedback";
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
 
     public void submitFeedback(String category, String message, String email) throws Exception {

@@ -100,18 +100,26 @@ public class UpdateManifest {
      * Resolves the matching asset for the running operating system and architecture.
      */
     public PlatformAsset resolveCurrentPlatformAsset() {
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
+        return resolvePlatformAsset(System.getProperty("os.name", ""), System.getProperty("os.arch", ""));
+    }
 
-        String targetKey;
-        if (os.contains("win")) {
-            targetKey = arch.contains("aarch64") || arch.contains("arm") ? "windows-arm64" : "windows-x64";
-        } else if (os.contains("mac") || os.contains("darwin")) {
-            targetKey = arch.contains("aarch64") || arch.contains("arm") ? "macos-aarch64" : "macos-x64";
-        } else {
-            targetKey = arch.contains("aarch64") || arch.contains("arm") ? "linux-arm64" : "linux-x64";
+    PlatformAsset resolvePlatformAsset(String osName, String architecture) {
+        String arch = switch (architecture.toLowerCase(Locale.ROOT)) {
+            case "aarch64", "arm64" -> "arm64";
+            case "amd64", "x86_64", "x64" -> "x64";
+            default -> null;
+        };
+        if (arch == null) return null;
+
+        String os = osName.toLowerCase(Locale.ROOT);
+        if (os.startsWith("windows")) return platforms.get("windows-" + arch);
+        if (os.equals("linux")) return platforms.get("linux-" + arch);
+        if (os.startsWith("mac") || os.equals("darwin")) {
+            if (arch.equals("arm64") && platforms.containsKey("macos-aarch64")) {
+                return platforms.get("macos-aarch64");
+            }
+            return platforms.get("macos-" + arch);
         }
-
-        return platforms.get(targetKey);
+        return null;
     }
 }

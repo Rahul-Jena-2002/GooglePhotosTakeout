@@ -1,5 +1,6 @@
 package com.takeoutfix.ui.fx;
 
+import com.takeoutfix.auth.UserController;
 import com.takeoutfix.shared.history.OperationHistoryService;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
@@ -25,7 +26,6 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -37,6 +37,7 @@ import java.util.*;
  * with search, category filtering, structured details, and theme-adaptive raw log viewer.
  */
 public class HistoryView extends VBox {
+    private Path activityDirectory;
 
     public static class ActivityRecord {
         private final String id;
@@ -230,6 +231,7 @@ public class HistoryView extends VBox {
     private VBox buildListColumn() {
         VBox col = new VBox(10);
         col.getStyleClass().add("glass-card");
+        ContinuousCorners.apply(col);
         col.setStyle("-fx-border-radius: 8; -fx-background-radius: 8; -fx-padding: 14;");
         VBox.setVgrow(col, Priority.ALWAYS);
 
@@ -407,6 +409,7 @@ public class HistoryView extends VBox {
     private VBox buildDetailColumn() {
         VBox col = new VBox(12);
         col.getStyleClass().add("glass-card");
+        ContinuousCorners.apply(col);
         col.setStyle("-fx-border-radius: 8; -fx-background-radius: 8; -fx-padding: 16;");
         VBox.setVgrow(col, Priority.ALWAYS);
 
@@ -650,12 +653,19 @@ public class HistoryView extends VBox {
         Thread.ofVirtual().name("restore-report-reader").start(load);
     }
 
+    public void refreshActivityOwner() {
+        if (!UserController.activityDirectory().equals(activityDirectory)) {
+            loadActivityHistory();
+        }
+    }
+
     private void loadActivityHistory() {
         masterList.clear();
+        activityDirectory = UserController.activityDirectory();
 
         // 1. Load structured records from persistent OperationHistoryService
         com.takeoutfix.shared.history.OperationHistoryService historyService =
-                new com.takeoutfix.shared.history.OperationHistoryService();
+                new OperationHistoryService(activityDirectory.resolve("operations_history.json").toFile());
         List<com.takeoutfix.shared.history.OperationHistoryService.OperationRecord> opRecords =
                 historyService.loadRecords();
         for (var op : opRecords) {
@@ -663,30 +673,11 @@ public class HistoryView extends VBox {
         }
 
         // 2. Discover independent .log and .txt files (excluding .json database files)
-        List<File> logFiles = new ArrayList<>();
-
-        Path dotLogs = Paths.get(System.getProperty("user.home"), ".takeoutfix", "logs");
-        if (Files.exists(dotLogs)) {
-            File[] files = dotLogs.toFile().listFiles((dir, name) ->
-                    name.endsWith(".log") || name.endsWith(".txt"));
-            if (files != null) logFiles.addAll(List.of(files));
-        }
-
-        Path takeoutLogs = Paths.get(System.getProperty("user.home"), "TakeoutFix", "logs");
-        if (Files.exists(takeoutLogs)) {
-            File[] files = takeoutLogs.toFile().listFiles((dir, name) ->
-                    name.endsWith(".log") || name.endsWith(".txt"));
-            if (files != null) logFiles.addAll(List.of(files));
-        }
-
-        Path qManifest = Paths.get(System.getProperty("user.home"), "TakeoutFix", "quarantine", "quarantine_manifest.json");
-        if (Files.exists(qManifest)) {
-            logFiles.add(qManifest.toFile());
-        }
-
-        logFiles.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-        for (File f : logFiles) {
-            masterList.add(parseFileToRecord(f));
+        File[] logFiles = activityDirectory.toFile().listFiles((dir, name) ->
+                name.endsWith(".log") || name.endsWith(".txt"));
+        if (logFiles != null) {
+            Arrays.sort(logFiles, Comparator.comparingLong(File::lastModified).reversed());
+            for (File file : logFiles) masterList.add(parseFileToRecord(file));
         }
 
         int totalCount = masterList.size();
@@ -910,10 +901,7 @@ public class HistoryView extends VBox {
     }
 
     private void openLogsDirectory() {
-        Path dotLogs = Paths.get(System.getProperty("user.home"), ".takeoutfix", "logs");
-        Path takeoutLogs = Paths.get(System.getProperty("user.home"), "TakeoutFix", "logs");
-
-        Path target = Files.exists(takeoutLogs) ? takeoutLogs : (Files.exists(dotLogs) ? dotLogs : Paths.get(System.getProperty("user.home"), "TakeoutFix"));
+        Path target = UserController.activityDirectory();
         try {
             if (!Files.exists(target)) {
                 Files.createDirectories(target);

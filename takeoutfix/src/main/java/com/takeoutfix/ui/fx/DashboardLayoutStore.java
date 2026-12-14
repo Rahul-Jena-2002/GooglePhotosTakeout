@@ -190,8 +190,7 @@ public class DashboardLayoutStore {
                 try {
                     listener.accept(this);
                 } catch (Exception ex) {
-                    // Prevent single listener crash from breaking others
-                    ex.printStackTrace();
+                    System.err.println("Dashboard layout listener failed: " + ex.getClass().getSimpleName());
                 }
             }
         };

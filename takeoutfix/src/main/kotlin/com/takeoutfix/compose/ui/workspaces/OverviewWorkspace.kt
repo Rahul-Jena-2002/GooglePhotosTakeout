@@ -1,6 +1,11 @@
 package com.takeoutfix.compose.ui.workspaces
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -16,29 +21,39 @@ import com.takeoutfix.compose.theme.LocalTakeoutColors
 import com.takeoutfix.compose.theme.TakeoutDimens
 import com.takeoutfix.compose.theme.TakeoutSpacing
 import com.takeoutfix.compose.theme.TakeoutTextStyles
-import com.takeoutfix.compose.ui.components.MetricCard
+import androidx.compose.material3.VerticalDivider
+import com.takeoutfix.compose.ui.components.PartnerTipSection
 import com.takeoutfix.compose.ui.components.PrimaryButton
 import com.takeoutfix.compose.ui.components.SecondaryButton
-import com.takeoutfix.compose.ui.components.StatusBadge
 import com.takeoutfix.compose.ui.components.SurfaceCard
 import com.takeoutfix.compose.ui.shell.CANONICAL_WEBSITE
 import com.takeoutfix.compose.ui.shell.TakeoutAppState
 import com.takeoutfix.compose.ui.shell.WorkspaceRoute
 import com.takeoutfix.restore.SessionStatsService
 import com.takeoutfix.shared.history.OperationHistoryService
-import java.awt.Desktop
-import java.net.URI
+import com.takeoutfix.updates.DesktopSponsorService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.graphics.ImageBitmap
+import com.takeoutfix.shared.util.BrowserUtil
+import javax.swing.JOptionPane
 
 @Composable
 fun OverviewWorkspace(
     appState: TakeoutAppState,
     statsService: SessionStatsService,
     historyService: OperationHistoryService,
+    sponsorFeed: DesktopSponsorService.DesktopSponsorFeed = DesktopSponsorService.DesktopSponsorFeed.empty(),
+    dismissedSponsorKey: String? = null,
+    onDismissSponsor: (String) -> Unit = {},
     onNavigate: (WorkspaceRoute) -> Unit,
     onOpenOperation: (String) -> Unit
 ) {
     val colors = LocalTakeoutColors.current
-    val records = remember { historyService.loadRecords() }
+    val historyResult by produceState<Result<List<OperationHistoryService.OperationRecord>>?>(null, historyService) {
+        value = withContext(Dispatchers.IO) { runCatching { historyService.loadRecordsChecked() } }
+    }
+    val records = historyResult?.getOrNull().orEmpty()
     val totalFiles = remember { statsService.totalFiles }
     val totalBytes = remember { statsService.totalBytes }
     val completedCount = remember(records) { records.count { it.status().equals("SUCCESS", ignoreCase = true) } }
@@ -63,8 +78,6 @@ fun OverviewWorkspace(
         ) {
             Column {
                 Text("Overview", style = TakeoutTextStyles.pageHeading, color = colors.textPrimary)
-                Spacer(Modifier.height(TakeoutSpacing.xs))
-                Text("Your photo restoration workspace", style = TakeoutTextStyles.body, color = colors.textSecondary)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)) {
                 SecondaryButton(
@@ -72,76 +85,105 @@ fun OverviewWorkspace(
                     icon = Icons.Outlined.Language,
                     onClick = { openExternalUrl(CANONICAL_WEBSITE) }
                 )
-                if (appState.pricingEnabled) {
-                    SecondaryButton(
-                        text = "Plans",
-                        icon = Icons.Outlined.WorkspacePremium,
-                        onClick = { openExternalUrl("$CANONICAL_WEBSITE/pricing") }
-                    )
-                }
-                PrimaryButton(
-                    text = "+ New restoration",
-                    onClick = { onNavigate(WorkspaceRoute.Restore) }
-                )
             }
         }
 
-        // KPI Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.md)
-        ) {
-            MetricCard("Media processed", formatCount(totalFiles), Modifier.weight(1f))
-            MetricCard("Data processed", formatBytes(totalBytes), Modifier.weight(1f))
-            MetricCard("Completed operations", completedCount.toString(), Modifier.weight(1f), accentColor = colors.success)
-            MetricCard(
-                "Needs attention",
-                attentionCount.toString(),
-                Modifier.weight(1f),
-                accentColor = if (attentionCount > 0) colors.warning else colors.textPrimary
-            )
+        SurfaceCard(modifier = Modifier.fillMaxWidth(), padding = 0.dp) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val showArtwork = maxWidth >= 540.dp
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        modifier = Modifier.weight(1f).padding(TakeoutSpacing.xl),
+                        verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.md)
+                    ) {
+                        Text("Restore your photos", style = TakeoutTextStyles.pageHeading, color = colors.textPrimary)
+                        Text(
+                            "Use the matching JSON files in your Google Takeout export to recover dates and locations.",
+                            style = TakeoutTextStyles.body,
+                            color = colors.textSecondary
+                        )
+                        PrimaryButton(
+                            text = "Start a restore",
+                            icon = Icons.Outlined.Add,
+                            onClick = { onNavigate(WorkspaceRoute.Restore) }
+                        )
+                    }
+                    if (showArtwork) {
+                        val artwork = if (colors.isDark) "hero-graphic-dark.webp" else "hero-graphic-light.webp"
+                        val bitmap by produceState<ImageBitmap?>(null, artwork) {
+                            value = withContext(Dispatchers.IO) {
+                                val stream = requireNotNull(WorkspaceRoute::class.java.getResourceAsStream("/illustrations/$artwork"))
+                                stream.use { org.jetbrains.skia.Image.makeFromEncoded(it.readBytes()).toComposeImageBitmap() }
+                            }
+                        }
+                        Box(Modifier.size(204.dp)) {
+                            bitmap?.let { image ->
+                                Image(
+                                    image, contentDescription = null, modifier = Modifier.fillMaxSize(),
+                                    filterQuality = FilterQuality.High
+                                )
+                            }
+                            Spacer(Modifier.fillMaxHeight().width(28.dp).background(
+                                Brush.horizontalGradient(listOf(colors.card, colors.card.copy(alpha = 0f)))
+                            ))
+                        }
+                    }
+                }
+            }
         }
 
-        // Quick Actions
-        Column(verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.md)) {
-            Text("Quick actions", style = TakeoutTextStyles.sectionHeading, color = colors.textPrimary)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.md)
-            ) {
-                QuickActionCard(
-                    title = "Restore metadata",
-                    subtitle = "Recover photo dates, GPS, and details",
-                    icon = Icons.Outlined.AutoFixHigh,
-                    onClick = { onNavigate(WorkspaceRoute.Restore) },
-                    modifier = Modifier.weight(1f)
+        SurfaceCard(modifier = Modifier.fillMaxWidth(), padding = TakeoutSpacing.lg) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val metrics = listOf(
+                    "Media processed" to formatCount(totalFiles),
+                    "Data processed" to formatBytes(totalBytes),
+                    "Completed runs" to (if (historyResult == null) "Loading" else if (historyResult?.isFailure == true) "Unavailable" else completedCount.toString()),
+                    "Needs attention" to (if (historyResult == null) "Loading" else if (historyResult?.isFailure == true) "Unavailable" else attentionCount.toString())
                 )
-                if (appState.metadataEditorInstalled) {
-                    QuickActionCard(
-                        title = "Edit metadata",
-                        subtitle = "Batch edit tags, shifts & GPS privacy",
-                        icon = Icons.Outlined.EditNote,
-                        onClick = { onNavigate(WorkspaceRoute.MetadataEditor) },
-                        modifier = Modifier.weight(1f)
-                    )
+                metrics.forEachIndexed { index, (label, value) ->
+                    if (index > 0) VerticalDivider(Modifier.height(36.dp), color = colors.border)
+                    Column(Modifier.weight(1f).padding(horizontal = TakeoutSpacing.md)) {
+                        Text(value, style = TakeoutTextStyles.sectionHeading, color = colors.textPrimary)
+                        Text(label, style = TakeoutTextStyles.secondary, color = colors.textSecondary)
+                    }
                 }
-                if (appState.duplicatesInstalled) {
-                    QuickActionCard(
-                        title = "Find duplicates",
-                        subtitle = "Identify exact copies safely",
-                        icon = Icons.Outlined.ContentCopy,
-                        onClick = { onNavigate(WorkspaceRoute.Duplicates) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                if (appState.compareInstalled) {
-                    QuickActionCard(
-                        title = "Compare folders",
-                        subtitle = "Verify your backups",
-                        icon = Icons.AutoMirrored.Outlined.CompareArrows,
-                        onClick = { onNavigate(WorkspaceRoute.Compare) },
-                        modifier = Modifier.weight(1f)
-                    )
+            }
+        }
+
+        if (appState.metadataEditorInstalled || appState.duplicatesInstalled || appState.compareInstalled) {
+            Column(verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.md)) {
+                Text("Photo tools", style = TakeoutTextStyles.sectionHeading, color = colors.textPrimary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.md)
+                ) {
+                    if (appState.metadataEditorInstalled) {
+                        QuickActionCard(
+                            title = "Edit metadata",
+                            subtitle = "Change tags, dates, and location details",
+                            icon = Icons.Outlined.EditNote,
+                            onClick = { onNavigate(WorkspaceRoute.MetadataEditor) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (appState.duplicatesInstalled) {
+                        QuickActionCard(
+                            title = "Find duplicates",
+                            subtitle = "Find photos and videos with identical contents",
+                            icon = Icons.Outlined.ContentCopy,
+                            onClick = { onNavigate(WorkspaceRoute.Duplicates) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (appState.compareInstalled) {
+                        QuickActionCard(
+                            title = "Compare folders",
+                            subtitle = "Verify your backups",
+                            icon = Icons.AutoMirrored.Outlined.CompareArrows,
+                            onClick = { onNavigate(WorkspaceRoute.Compare) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -153,18 +195,22 @@ fun OverviewWorkspace(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Recent operations", style = TakeoutTextStyles.sectionHeading, color = colors.textPrimary)
+                Text("Recent runs", style = TakeoutTextStyles.sectionHeading, color = colors.textPrimary)
                 if (records.isNotEmpty()) {
                     SecondaryButton(text = "View all", compact = true, onClick = { onNavigate(WorkspaceRoute.Operations) })
                 }
             }
 
-            if (records.isEmpty()) {
+            if (historyResult == null) {
+                RunHistoryLoading("Loading recent runs")
+            } else if (historyResult?.isFailure == true) {
+                Text("Could not read recent runs. Your files are still on your device.", style = TakeoutTextStyles.secondary, color = colors.error)
+            } else if (records.isEmpty()) {
                 SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("No operations recorded yet.", style = TakeoutTextStyles.bodyMedium, color = colors.textPrimary)
+                    Text("No runs yet.", style = TakeoutTextStyles.bodyMedium, color = colors.textPrimary)
                     Spacer(Modifier.height(TakeoutSpacing.xs))
                     Text(
-                        "Start a metadata restoration to see throughput, verification results, and history here.",
+                        "Your restore history and results appear here.",
                         style = TakeoutTextStyles.body,
                         color = colors.textSecondary
                     )
@@ -172,18 +218,6 @@ fun OverviewWorkspace(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)) {
                     records.take(5).forEach { op ->
-                        val statusColor = when (op.status().uppercase()) {
-                            "SUCCESS" -> colors.success
-                            "NEEDS_REVIEW" -> colors.warning
-                            "FAILED" -> colors.error
-                            else -> colors.info
-                        }
-                        val statusLabel = when (op.status().uppercase()) {
-                            "SUCCESS" -> "Completed"
-                            "NEEDS_REVIEW" -> "Needs review"
-                            "FAILED" -> "Failed"
-                            else -> op.status()
-                        }
                         SurfaceCard(
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { onOpenOperation(op.id()) }
@@ -202,13 +236,20 @@ fun OverviewWorkspace(
                                         color = colors.textSecondary
                                     )
                                 }
-                                StatusBadge(statusLabel, statusColor)
+                                RunStatusBadge(op.status())
                             }
                         }
                     }
                 }
             }
         }
+
+        PartnerTipSection(
+            feed = sponsorFeed,
+            dismissedKey = dismissedSponsorKey,
+            onDismiss = onDismissSponsor,
+            onOpenUrl = { openExternalUrl(it) }
+        )
 
         // Privacy statement
         Row(
@@ -244,9 +285,8 @@ private fun QuickActionCard(
 }
 
 internal fun openExternalUrl(url: String) {
-    runCatching {
-        if (Desktop.isDesktopSupported()) {
-            Desktop.getDesktop().browse(URI(url))
-        }
+    if (!BrowserUtil.openBrowser(url)) {
+        JOptionPane.showMessageDialog(null, "Check that a default web browser is installed and try again.",
+            "Unable to open link", JOptionPane.WARNING_MESSAGE)
     }
 }

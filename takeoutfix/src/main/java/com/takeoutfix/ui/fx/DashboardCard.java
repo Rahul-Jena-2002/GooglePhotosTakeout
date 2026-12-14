@@ -51,6 +51,7 @@ public class DashboardCard extends VBox {
 
         setSpacing(6);
         getStyleClass().add("dashboard-card-wrapper");
+        ContinuousCorners.apply(this);
 
         // Subtle drop indicators (3px accent line, hidden by default)
         setupDropIndicators();

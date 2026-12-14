@@ -13,7 +13,8 @@ import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import java.io.File;
-import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.util.regex.Pattern;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -26,7 +27,8 @@ final class RestoreLogPanel extends VBox {
     private final BiConsumer<String, String> showAlert;
 
     // Logs & Diagnostics Model
-    private static class LogEntry {
+    static final class LogEntry {
+        private static final Pattern LINE_BREAK = Pattern.compile("\\R");
         final String timestamp;
         final String level;
         final String message;
@@ -34,7 +36,7 @@ final class RestoreLogPanel extends VBox {
         LogEntry(String level, String message) {
             this.timestamp = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
             this.level = level;
-            this.message = message;
+            this.message = LINE_BREAK.matcher(String.valueOf(message)).replaceAll(" ");
         }
 
         @Override
@@ -65,6 +67,7 @@ final class RestoreLogPanel extends VBox {
         this.stage = stage;
         this.showAlert = showAlert;
         getStyleClass().add("glass-card");
+        ContinuousCorners.apply(this);
         setStyle("-fx-background-radius: 8; -fx-border-radius: 8; -fx-border-width: 1; -fx-padding: 8 12 8 12;");
 
         FlowPane topRow = new FlowPane(8, 8);
@@ -171,7 +174,10 @@ final class RestoreLogPanel extends VBox {
         contentStack.setMinHeight(80);
         VBox.setVgrow(contentStack, Priority.ALWAYS);
 
-        getChildren().addAll(topRow, contentStack);
+        Label privacy = new Label("Copied and exported logs may include file names and dates. Review them before sharing.");
+        privacy.setWrapText(true);
+        privacy.getStyleClass().add("empty-state-sub");
+        getChildren().addAll(topRow, contentStack, privacy);
         setLogFilter("ALL");
     }
 
@@ -260,8 +266,11 @@ final class RestoreLogPanel extends VBox {
         Clipboard clipboard = Clipboard.getSystemClipboard();
         ClipboardContent content = new ClipboardContent();
         content.putString(sb.toString());
-        clipboard.setContent(content);
-        appendLog("INFO", "Copied " + allLogs.size() + " logs to clipboard.");
+        if (clipboard.setContent(content)) {
+            appendLog("INFO", "Copied " + allLogs.size() + " log entries to the clipboard.");
+        } else {
+            showAlert.accept("Could not copy logs", "Try again or export the logs to a file.");
+        }
     }
 
     private void exportLogsToFile() {
@@ -271,14 +280,16 @@ final class RestoreLogPanel extends VBox {
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Text Log (*.txt)", "*.txt"));
         File file = chooser.showSaveDialog(stage);
         if (file != null) {
-            try (PrintWriter writer = new PrintWriter(file)) {
-                for (LogEntry e : allLogs) {
-                    writer.println(e.toString());
+            try (var writer = Files.newBufferedWriter(file.toPath())) {
+                for (LogEntry entry : allLogs) {
+                    writer.write(entry.toString());
+                    writer.newLine();
                 }
-                appendLog("SUCCESS", "Diagnostic logs successfully exported to " + file.getName());
             } catch (Exception ex) {
-                showAlert.accept("Export Failed", "Could not export logs: " + ex.getMessage());
+                showAlert.accept("Could not export logs", "Choose a writable folder and check the available space.");
+                return;
             }
+            appendLog("INFO", "Exported the restore log.");
         }
     }
 

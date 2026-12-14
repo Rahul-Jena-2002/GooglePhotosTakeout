@@ -63,6 +63,7 @@ public class MetadataEditorService {
     }
 
     private final NativeExifToolEngine engine;
+    private final MediaScanner scanner = new MediaScanner();
 
     public MetadataEditorService() {
         this(NativeExifToolEngine.getDefault());
@@ -74,12 +75,12 @@ public class MetadataEditorService {
 
     public List<File> listEditableMedia(File folder) {
         if (folder == null || !folder.isDirectory()) return List.of();
-        return new MediaScanner().listMediaFiles(folder);
+        return scanner.listMediaFiles(folder);
     }
 
     public MediaMetadata readMetadata(File file) {
-        if (file == null || !file.isFile()) {
-            throw new IllegalArgumentException("File does not exist.");
+        if (!scanner.isMediaFile(file)) {
+            throw new IllegalArgumentException("Choose a supported photo or video.");
         }
         List<String> args = List.of(
                 "-j", "-n",
@@ -89,13 +90,15 @@ public class MetadataEditorService {
                 "-ImageDescription", "-Description", "-Copyright",
                 file.getAbsolutePath()
         );
-        List<String> lines = engine.executeWithOutput(args);
+        return parseMetadata(file, engine.executeWithOutput(args));
+    }
+
+    static MediaMetadata parseMetadata(File file, List<String> lines) {
         String jsonText = String.join("\n", lines).trim();
-        if (!jsonText.startsWith("[")) {
-            return new MediaMetadata(file, "", "", "", "", "", "", "");
+        JSONObject obj = jsonText.startsWith("[") ? new JSONArray(jsonText).optJSONObject(0) : null;
+        if (obj == null || obj.has("Error")) {
+            throw new IllegalStateException("Could not read the file.");
         }
-        JSONArray arr = new JSONArray(jsonText);
-        JSONObject obj = arr.isEmpty() ? new JSONObject() : arr.getJSONObject(0);
         String dt = firstNonBlank(obj.optString("DateTimeOriginal", ""), obj.optString("CreateDate", ""));
         String desc = firstNonBlank(obj.optString("ImageDescription", ""), obj.optString("Description", ""));
         return new MediaMetadata(
@@ -119,7 +122,7 @@ public class MetadataEditorService {
         int total = files.size();
         for (int i = 0; i < total; i++) {
             File f = files.get(i);
-            if (f != null && f.isFile()) {
+            if (scanner.isMediaFile(f)) {
                 List<String> args = new ArrayList<>(baseArgs);
                 args.add(f.getAbsolutePath());
                 if (engine.execute(args)) {

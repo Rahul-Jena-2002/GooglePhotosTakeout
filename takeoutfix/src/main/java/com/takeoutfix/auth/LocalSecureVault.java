@@ -17,6 +17,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -25,17 +28,19 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.Base64;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Local encrypted and process-locked SQLite vault (~/.takeoutfix/takeoutfix.db).
  * Values are sealed with AES-256-GCM using a Windows DPAPI-protected master key
- * (or local sealed key file on non-Windows) and protected by an exclusive file lock.
+ * (or an owner-only key file on macOS and Linux).
  */
 public final class LocalSecureVault {
 
     private static final Logger log = LoggerFactory.getLogger(LocalSecureVault.class);
     private static final int GCM_IV_LEN = 12;
     private static final int GCM_TAG_BITS = 128;
+    private static final Set<PosixFilePermission> KEY_PERMISSIONS = PosixFilePermissions.fromString("rw-------");
 
     private static final Path DEFAULT_DIR = Path.of(System.getProperty("user.home"), ".takeoutfix");
     private static final SecureRandom RNG = new SecureRandom();
@@ -47,10 +52,12 @@ public final class LocalSecureVault {
     private FileLock fileLock;
     private SecretKey masterKey;
 
-    private static final LocalSecureVault INSTANCE = new LocalSecureVault(DEFAULT_DIR);
+    private static final class DefaultVault {
+        static final LocalSecureVault INSTANCE = new LocalSecureVault(DEFAULT_DIR);
+    }
 
     public static LocalSecureVault getInstance() {
-        return INSTANCE;
+        return DefaultVault.INSTANCE;
     }
 
     LocalSecureVault(Path baseDir) {
@@ -67,7 +74,6 @@ public final class LocalSecureVault {
             this.masterKey = loadOrCreateMasterKey();
             try (Connection conn = openConnection(); Statement st = conn.createStatement()) {
                 st.execute("PRAGMA journal_mode=WAL");
-                st.execute("PRAGMA busy_timeout=5000");
                 st.execute("CREATE TABLE IF NOT EXISTS vault_kv (k TEXT PRIMARY KEY, v BLOB NOT NULL, updated_at INTEGER NOT NULL)");
             }
         } catch (Exception e) {
@@ -87,11 +93,19 @@ public final class LocalSecureVault {
     }
 
     private Connection openConnection() throws Exception {
-        return DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath());
+        Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath());
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("PRAGMA busy_timeout=5000");
+            return connection;
+        } catch (Exception failure) {
+            try { connection.close(); } catch (Exception closeFailure) { failure.addSuppressed(closeFailure); }
+            throw failure;
+        }
     }
 
     private SecretKey loadOrCreateMasterKey() throws Exception {
         if (Files.exists(keyPath)) {
+            if (!Platform.isWindows()) Files.setPosixFilePermissions(keyPath, KEY_PERMISSIONS);
             byte[] stored = Files.readAllBytes(keyPath);
             byte[] raw = Platform.isWindows()
                     ? Crypt32Util.cryptUnprotectData(stored)
@@ -105,7 +119,25 @@ public final class LocalSecureVault {
         byte[] out = Platform.isWindows()
                 ? Crypt32Util.cryptProtectData(raw)
                 : Base64.getEncoder().encode(raw);
-        Files.write(keyPath, out);
+        Path pending = Platform.isWindows()
+                ? Files.createTempFile(keyPath.getParent(), ".vault-", ".key")
+                : Files.createTempFile(keyPath.getParent(), ".vault-", ".key",
+                    PosixFilePermissions.asFileAttribute(KEY_PERMISSIONS));
+        try {
+            Files.write(pending, out);
+            // Publish the complete key without replacing one created by another process.
+            try {
+                if (Platform.isWindows()) {
+                    Files.move(pending, keyPath);
+                } else {
+                    Files.createLink(keyPath, pending);
+                }
+            } catch (FileAlreadyExistsException concurrentCreation) {
+                return loadOrCreateMasterKey();
+            }
+        } finally {
+            Files.deleteIfExists(pending);
+        }
         return key;
     }
 
@@ -129,7 +161,7 @@ public final class LocalSecureVault {
                 ps.executeUpdate();
             }
         } catch (Exception e) {
-            log.warn("LocalSecureVault write failed for {}: {}", key, e.getClass().getSimpleName());
+            log.warn("LocalSecureVault write failed: {}", e.getClass().getSimpleName());
         }
     }
 
@@ -152,7 +184,7 @@ public final class LocalSecureVault {
                 return Optional.of(new String(plain, StandardCharsets.UTF_8));
             }
         } catch (Exception e) {
-            log.debug("LocalSecureVault read failed for {}: {}", key, e.getClass().getSimpleName());
+            log.debug("LocalSecureVault read failed: {}", e.getClass().getSimpleName());
             return Optional.empty();
         }
     }

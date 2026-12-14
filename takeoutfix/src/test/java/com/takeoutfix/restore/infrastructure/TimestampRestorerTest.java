@@ -18,6 +18,36 @@ import static org.junit.jupiter.api.Assertions.*;
 public class TimestampRestorerTest {
 
     @Test
+    void fallbackOnlyUsesPlausibleCreationDatesFor1970(@TempDir Path root) throws IOException {
+        var json = root.resolve("video.mp4.json");
+        String pair = """
+                {"photoTakenTime":{"timestamp":%d},"creationTime":{"timestamp":%d}}
+                """;
+        for (long creation : new long[]{0, 123456, 253402300799L, 1701533422}) {
+            Files.writeString(json, pair.formatted(260216, creation));
+            var sidecar = TakeoutSidecar.read(json, Optional.of(Instant.ofEpochSecond(1701533422)), true);
+            assertEquals(TakeoutSidecar.DateReview.KEPT_1970, sidecar.review());
+            assertEquals(Instant.ofEpochSecond(260216), sidecar.timestamp().orElseThrow());
+        }
+        Files.writeString(json, pair.formatted(31536000, 1701533422));
+        var valid = TakeoutSidecar.read(json, Optional.empty(), true);
+        assertEquals(TakeoutSidecar.DateReview.NONE, valid.review());
+        assertEquals(Instant.parse("1971-01-01T00:00:00Z"), valid.timestamp().orElseThrow());
+    }
+
+    @Test
+    void onlyCompleteTopLevelMetadataCanSupplyADate(@TempDir Path root) throws IOException {
+        var json = root.resolve("photo.jpg.json");
+        var restorer = new TimestampRestorer();
+        String valid = "{\"photoTakenTime\":{\"timestamp\":1623751200}}";
+        for (String invalid : new String[]{valid + "{}", valid.substring(0, valid.length() - 1),
+                "{\"nested\":" + valid + "}", "{\"nested\":" + "[".repeat(80) + valid + "]".repeat(80) + "}"}) {
+            Files.writeString(json, invalid);
+            assertTrue(restorer.parseJsonTimestamp(json.toFile(), Optional.empty()).isEmpty());
+        }
+    }
+
+    @Test
     void boundsSidecarReadsByUtf8BytesAndLeavesMediaUntouchedOnFailure(@TempDir Path tempDir) throws IOException {
         var json = tempDir.resolve("photo.jpg.json");
         var media = Files.createFile(tempDir.resolve("photo.jpg"));

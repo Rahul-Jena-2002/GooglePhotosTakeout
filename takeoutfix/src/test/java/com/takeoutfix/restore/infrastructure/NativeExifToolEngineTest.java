@@ -269,6 +269,23 @@ class NativeExifToolEngineTest {
     }
 
     @Test
+    void outputReadTimeoutStopsAProcessThatClosesOutputButKeepsRunning() throws Exception {
+        AtomicBoolean stopped = new AtomicBoolean();
+        Process stalled = new Process() {
+            @Override public OutputStream getOutputStream() { return OutputStream.nullOutputStream(); }
+            @Override public InputStream getInputStream() { return InputStream.nullInputStream(); }
+            @Override public InputStream getErrorStream() { return InputStream.nullInputStream(); }
+            @Override public int waitFor() { return 0; }
+            @Override public boolean waitFor(long timeout, java.util.concurrent.TimeUnit unit) { return false; }
+            @Override public int exitValue() { throw new IllegalThreadStateException(); }
+            @Override public void destroy() { stopped.set(true); }
+            @Override public Process destroyForcibly() { stopped.set(true); return this; }
+        };
+        assertTrue(NativeExifToolEngine.readProcessOutput(stalled, 50).isEmpty());
+        assertTrue(stopped.get());
+    }
+
+    @Test
     void readyMarkerDoesNotHideFailedOrMissingStatus() throws Exception {
         long deadline = System.currentTimeMillis() + 10000;
         assertTrue(NativeExifToolEngine.readCommandStatus(new BufferedReader(new StringReader(

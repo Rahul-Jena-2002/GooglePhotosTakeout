@@ -1,10 +1,13 @@
 package com.takeoutfix.compose.ui.shell
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -12,10 +15,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.VerticalDivider
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import com.takeoutfix.compose.theme.ContinuousCardShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import com.takeoutfix.auth.UserSyncBridgeService
+import com.takeoutfix.auth.UserSyncBridgeService.RestoreSettingsStatus
 import com.takeoutfix.compose.theme.LocalTakeoutColors
 import com.takeoutfix.compose.theme.TakeoutTheme
 import com.takeoutfix.compose.plugins.DynamicPluginHost
@@ -32,17 +39,15 @@ fun AppShell(
     appState: TakeoutAppState,
     springContext: ConfigurableApplicationContext?
 ) {
+    val restoreCompletionScope = rememberCoroutineScope()
     val extractionService = remember(springContext) {
         runCatching { springContext?.getBean(ExtractionService::class.java) }.getOrNull() ?: ExtractionService()
-    }
-    val statsService = remember(springContext) {
-        runCatching { springContext?.getBean(SessionStatsService::class.java) }.getOrNull() ?: SessionStatsService()
     }
     val updateChecker = remember(springContext) {
         runCatching { springContext?.getBean(UpdateCheckerService::class.java) }.getOrNull() ?: UpdateCheckerService()
     }
-    val promotionService = remember(springContext) {
-        runCatching { springContext?.getBean(PromotionService::class.java) }.getOrNull() ?: PromotionService()
+    val desktopSponsorService = remember(springContext) {
+        runCatching { springContext?.getBean(DesktopSponsorService::class.java) }.getOrNull() ?: DesktopSponsorService()
     }
     val pluginCatalogService = remember(springContext) {
         runCatching { springContext?.getBean(PluginCatalogService::class.java) }.getOrNull() ?: PluginCatalogService()
@@ -53,32 +58,59 @@ fun AppShell(
     val userSync = remember(springContext) {
         runCatching { springContext?.getBean(UserSyncBridgeService::class.java) }.getOrNull()
     }
-    val historyService = remember { OperationHistoryService() }
+    var activityDirectory by remember { mutableStateOf(com.takeoutfix.auth.UserController.activityDirectory()) }
+    DisposableEffect(userSync) {
+        val listener = java.util.function.Consumer<Map<String, Any>> {
+            val owner = com.takeoutfix.auth.UserController.activityDirectory()
+            if (owner != activityDirectory) {
+                appState.selectedOperationId = null
+                appState.pendingResumeRun = null
+                activityDirectory = owner
+            }
+            appState.refreshProfile()
+        }
+        userSync?.addListener(listener)
+        onDispose { userSync?.removeListener(listener) }
+    }
+    val historyService = remember(activityDirectory) {
+        OperationHistoryService(activityDirectory.resolve("operations_history.json").toFile())
+    }
+    val statsService = remember(historyService) {
+        SessionStatsService(activityDirectory.resolve("totals.json").toFile(), historyService)
+    }
 
-    var activePromotion by remember { mutableStateOf<PromotionService.Promotion?>(null) }
-    var dismissedPromoMessage by remember { mutableStateOf<String?>(null) }
     var availableUpdate by remember { mutableStateOf<UpdateCheckerService.UpdateInfo?>(null) }
+    var verifiedUpdate by remember { mutableStateOf<VerifiedUpdate?>(null) }
     var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
+    var sponsorFeed by remember { mutableStateOf(DesktopSponsorService.DesktopSponsorFeed.empty()) }
+    var dismissedSponsorKey by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         appState.syncPluginsFromCatalog(pluginCatalogService)
-        promotionService.addListener { opt -> activePromotion = opt.orElse(null) }
-        promotionService.fetchAsync()
-        updateChecker.addListener { info ->
-            if (info.isUpdateAvailable) availableUpdate = info
-        }
+        desktopSponsorService.addListener { feed -> sponsorFeed = feed }
+        desktopSponsorService.startPeriodicRefresh()
+
+    }
+
+    fun acceptUpdate(info: UpdateCheckerService.UpdateInfo) {
+        if (verifiedUpdate?.matches(info) != true) verifiedUpdate = null
+        availableUpdate = info
+    }
+
+    LaunchedEffect(updateChecker) {
+        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { updateChecker.checkForUpdates() }
+        if (result != null && availableUpdate == null) acceptUpdate(result)
     }
 
     LaunchedEffect(userSync) {
         if (userSync != null) {
+            userSync.verifyStartupSession(null)
             while (true) {
-                val (online, _) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val net = userSync.checkOnlineConnectivity()
-                    val synced = if (net) userSync.firebaseSyncService.syncGlobalSettings() else false
-                    net to synced
+                val status = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    userSync.checkRestoreSettings()
                 }
-                appState.isOnline = online
-                appState.syncPricingFromProfile()
+                appState.restoreSettingsAvailable = status != RestoreSettingsStatus.UNAVAILABLE
+                appState.refreshProfile()
                 kotlinx.coroutines.delay(30_000L)
             }
         }
@@ -96,14 +128,14 @@ fun AppShell(
     ) {
         val colors = LocalTakeoutColors.current
         Column(modifier = Modifier.fillMaxSize().background(colors.background)) {
-            val promo = activePromotion
             val upd = availableUpdate
-            if (promo != null && promo.message() != dismissedPromoMessage) {
+            val ready = verifiedUpdate?.matches(upd) == true
+            if (ready && upd != null && upd.versionTag != dismissedUpdateTag) {
                 AnnouncementBanner(
-                    message = promo.message(),
-                    actionLabel = "See offer",
-                    onAction = { openExternalUrl(promo.fullUrl()) },
-                    onDismiss = { dismissedPromoMessage = promo.message() }
+                    message = "TakeoutFix ${upd.versionTag} is ready to install.",
+                    actionLabel = "Restart to update…",
+                    onAction = { appState.otaDialogOpen = true },
+                    onDismiss = { dismissedUpdateTag = upd.versionTag }
                 )
             } else if (upd != null && upd.isUpdateAvailable && upd.versionTag != dismissedUpdateTag) {
                 AnnouncementBanner(
@@ -114,7 +146,7 @@ fun AppShell(
                 )
             }
 
-            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Row(modifier = Modifier.weight(1f).fillMaxWidth().background(colors.sidebar)) {
                 NavigationSidebar(
                     state = appState,
                     userSync = userSync,
@@ -127,61 +159,81 @@ fun AppShell(
                         }
                     }
                 )
-                VerticalDivider(color = colors.border)
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    AnimatedContent(
-                        targetState = appState.currentRoute,
-                        transitionSpec = {
-                            if (appState.reduceMotion) {
-                                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                            } else {
-                                (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 32 }) togetherWith fadeOut(tween(110))
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .background(colors.background)
+                ) {
+                    key(activityDirectory) {
+                        val ease = remember { CubicBezierEasing(0.30f, 0.08f, 0.28f, 1f) }
+                        val glide = tween<Float>(if (appState.reduceMotion) 0 else 260, easing = ease)
+                        AnimatedContent(
+                            targetState = appState.currentRoute,
+                            transitionSpec = { fadeIn(glide) togetherWith fadeOut(glide) }
+                        ) { route ->
+                            val offset by transition.animateFloat(
+                                transitionSpec = { glide }, label = "Workspace offset"
+                            ) { phase ->
+                                when (phase) {
+                                    EnterExitState.PreEnter -> 8f
+                                    EnterExitState.Visible -> 0f
+                                    EnterExitState.PostExit -> -8f
+                                }
                             }
-                        }
-                    ) { route ->
-                        when (route) {
-                            WorkspaceRoute.Overview -> OverviewWorkspace(
-                                appState = appState,
-                                statsService = statsService,
-                                historyService = historyService,
-                                onNavigate = { appState.currentRoute = it },
-                                onOpenOperation = { id ->
-                                    appState.selectedOperationId = id
-                                    appState.currentRoute = WorkspaceRoute.Operations
+                            Box(Modifier.fillMaxSize().graphicsLayer {
+                                translationY = if (appState.reduceMotion) 0f else offset.dp.toPx()
+                            }) {
+                                when (route) {
+                                    WorkspaceRoute.Overview -> OverviewWorkspace(
+                                        appState = appState,
+                                        statsService = statsService,
+                                        historyService = historyService,
+                                        sponsorFeed = sponsorFeed,
+                                        dismissedSponsorKey = dismissedSponsorKey,
+                                        onDismissSponsor = { dismissedSponsorKey = it },
+                                        onNavigate = { appState.currentRoute = it },
+                                        onOpenOperation = { id ->
+                                            appState.selectedOperationId = id
+                                            appState.currentRoute = WorkspaceRoute.Operations
+                                        }
+                                    )
+                                    WorkspaceRoute.Restore -> RestoreWorkspace(
+                                        appState = appState,
+                                        extractionService = extractionService,
+                                        statsService = statsService,
+                                        historyService = historyService,
+                                        userSync = userSync,
+                                        completionScope = restoreCompletionScope,
+                                        workspaceOwner = activityDirectory,
+                                        sponsorFeed = sponsorFeed,
+                                        dismissedSponsorKey = dismissedSponsorKey,
+                                        onDismissSponsor = { dismissedSponsorKey = it }
+                                    )
+                                    WorkspaceRoute.MetadataEditor -> DynamicPluginHost("metadata-editor", "Edit metadata", appState, pluginCatalogService) { appState.currentRoute = WorkspaceRoute.Extensions }
+                                    WorkspaceRoute.Duplicates -> DynamicPluginHost("duplicate-finder", "Find duplicates", appState, pluginCatalogService) { appState.currentRoute = WorkspaceRoute.Extensions }
+                                    WorkspaceRoute.Compare -> DynamicPluginHost("folder-compare", "Compare folders", appState, pluginCatalogService) { appState.currentRoute = WorkspaceRoute.Extensions }
+                                    WorkspaceRoute.ImageFixer -> DynamicPluginHost("image-fixer", "Image Fixer", appState, pluginCatalogService) { appState.currentRoute = WorkspaceRoute.Extensions }
+                                    WorkspaceRoute.VideoEncoder -> DynamicPluginHost("video-encoder", "Video Encoder", appState, pluginCatalogService) { appState.currentRoute = WorkspaceRoute.Extensions }
+                                    WorkspaceRoute.Operations -> OperationsWorkspace(
+                                        historyService = historyService,
+                                        initialSelectedId = appState.selectedOperationId,
+                                        onResumeRun = { run ->
+                                            appState.pendingResumeRun = run
+                                            appState.currentRoute = WorkspaceRoute.Restore
+                                        }
+                                    )
+                                    WorkspaceRoute.Extensions -> ExtensionsWorkspace(
+                                        appState = appState,
+                                        catalogService = pluginCatalogService,
+                                        onNavigate = { appState.currentRoute = it }
+                                    )
+                                    WorkspaceRoute.Settings -> SettingsWorkspace(
+                                        appState = appState,
+                                        userSync = userSync,
+                                        updateChecker = updateChecker,
+                                        onOpenSignIn = { appState.signInDialogOpen = true }
+                                    )
                                 }
-                            )
-                            WorkspaceRoute.Restore -> RestoreWorkspace(
-                                appState = appState,
-                                extractionService = extractionService,
-                                statsService = statsService,
-                                historyService = historyService,
-                                userSync = userSync
-                            )
-                            WorkspaceRoute.MetadataEditor -> DynamicPluginHost("metadata-editor", "Edit metadata", appState) { appState.currentRoute = WorkspaceRoute.Extensions }
-                            WorkspaceRoute.Duplicates -> DynamicPluginHost("duplicate-finder", "Find duplicates", appState) { appState.currentRoute = WorkspaceRoute.Extensions }
-                            WorkspaceRoute.Compare -> DynamicPluginHost("folder-compare", "Compare folders", appState) { appState.currentRoute = WorkspaceRoute.Extensions }
-                            WorkspaceRoute.ImageFixer -> DynamicPluginHost("image-fixer", "Image Fixer", appState) { appState.currentRoute = WorkspaceRoute.Extensions }
-                            WorkspaceRoute.VideoEncoder -> DynamicPluginHost("video-encoder", "Video Encoder", appState) { appState.currentRoute = WorkspaceRoute.Extensions }
-                            WorkspaceRoute.Operations -> OperationsWorkspace(
-                                historyService = historyService,
-                                initialSelectedId = appState.selectedOperationId,
-                                onResumeRun = { run ->
-                                    appState.pendingResumeRun = run
-                                    appState.currentRoute = WorkspaceRoute.Restore
-                                }
-                            )
-                            WorkspaceRoute.Extensions -> ExtensionsWorkspace(
-                                appState = appState,
-                                catalogService = pluginCatalogService,
-                                userSync = userSync,
-                                onNavigate = { appState.currentRoute = it }
-                            )
-                            WorkspaceRoute.Settings -> SettingsWorkspace(
-                                appState = appState,
-                                userSync = userSync,
-                                updateChecker = updateChecker,
-                                onOpenSignIn = { appState.signInDialogOpen = true }
-                            )
+                            }
                         }
                     }
                 }
@@ -215,7 +267,7 @@ fun AppShell(
                         appState.currentRoute = WorkspaceRoute.Compare
                     }
                 } else null,
-                PaletteCommand("Operations", "Inspect past runs, files, and resume unfinished exports", Icons.Outlined.History, "Ctrl+6") {
+                PaletteCommand("Runs", "See past restores or continue an unfinished one", Icons.Outlined.History, "Ctrl+6") {
                     appState.currentRoute = WorkspaceRoute.Operations
                 },
                 PaletteCommand("Extensions", "Browse marketplace and manage installed plugins", Icons.Outlined.Extension, "Ctrl+7") {
@@ -250,18 +302,25 @@ fun AppShell(
             )
         }
 
-        if (appState.otaDialogOpen) {
-            OtaUpdateDialog(
-                initialUpdate = availableUpdate,
+        OtaUpdateDialog(
+                updateInfo = availableUpdate,
+                onChecked = ::acceptUpdate,
+                verified = verifiedUpdate,
+                onVerified = { prepared ->
+                    verifiedUpdate = prepared?.takeIf { it.matches(availableUpdate) }
+                    if (verifiedUpdate != null) dismissedUpdateTag = null
+                },
                 updateChecker = updateChecker,
+                visible = appState.otaDialogOpen,
+                canRestart = { appState.canRestartForUpdate },
                 onDismiss = { appState.otaDialogOpen = false }
             )
-        }
 
         if (appState.feedbackDialogOpen) {
             FeedbackDialog(
                 feedbackService = feedbackService,
                 defaultEmail = userSync?.currentEmail ?: "",
+                owner = activityDirectory,
                 onDismiss = { appState.feedbackDialogOpen = false }
             )
         }

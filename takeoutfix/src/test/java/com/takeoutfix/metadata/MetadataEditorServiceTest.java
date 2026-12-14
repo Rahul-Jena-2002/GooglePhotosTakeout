@@ -1,14 +1,42 @@
 package com.takeoutfix.metadata;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MetadataEditorServiceTest {
+
+    @Test
+    void unsupportedFilesNeverReachExifTool(@TempDir Path folder) throws IOException {
+        var other = Files.writeString(folder.resolve("profile.json"), "private").toFile();
+        var editor = new MetadataEditorService(null);
+        var patch = new MetadataEditorService.MetadataPatch("", "", "", "", "", "Test", "");
+        assertThrows(IllegalArgumentException.class, () -> editor.readMetadata(other));
+        assertEquals(0, editor.applyMetadata(List.of(other), patch, false, null));
+        assertEquals("private", Files.readString(other.toPath()));
+    }
+
+    @Test
+    void distinguishesMissingTagsFromReadFailures() {
+        File file = new File("sample.jpg");
+        var empty = MetadataEditorService.parseMetadata(file, List.of("[{\"SourceFile\":\"sample.jpg\"}]"));
+        assertEquals("", empty.dateTimeOriginal());
+        for (String result : List.of("", "[]", "[null]", "[{\"Error\":\"private file name\"}]")) {
+            var failure = assertThrows(IllegalStateException.class,
+                    () -> MetadataEditorService.parseMetadata(file, List.of(result)));
+            assertEquals("Could not read the file.", failure.getMessage());
+        }
+    }
 
     @Test
     void buildsExifToolWriteArgsForNonBlankFieldsOnly() {

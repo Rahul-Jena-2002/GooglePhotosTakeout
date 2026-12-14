@@ -14,8 +14,6 @@ import java.util.TimeZone;
 @Component
 public class MetadataInjector {
 
-    private static final long MAX_EXIF_EPOCH_SECONDS = 253402300799L; // End of year 9999.
-
     private NativeExifToolEngine exifToolEngine;
 
     public MetadataInjector() {
@@ -37,14 +35,21 @@ public class MetadataInjector {
      */
     public boolean injectMetadataAndAlbum(File mediaFile, File jsonFile, String albumName, String albumDescription) {
         try {
-            String jsonContent = TakeoutSidecar.read(jsonFile.toPath());
-            JSONObject json = new JSONObject(jsonContent);
+            return injectSidecar(mediaFile, TakeoutSidecar.read(jsonFile.toPath(), java.util.Optional.empty()), albumName, albumDescription);
+        } catch (java.io.IOException unreadable) {
+            return false;
+        }
+    }
+
+    boolean injectSidecar(File mediaFile, TakeoutSidecar sidecar, String albumName, String albumDescription) {
+        try {
+            JSONObject json = sidecar.metadata();
 
             List<String> args = new ArrayList<>();
             args.add("-overwrite_original");
 
             boolean isVideo = isVideoFile(mediaFile);
-            long timestamp = extractBestTimestamp(json);
+            long timestamp = sidecar.timestamp().map(java.time.Instant::getEpochSecond).orElse(0L);
 
             // 1. Timestamp (Photo Taken Time or Creation Time fallback)
             if (timestamp > 0) {
@@ -63,9 +68,10 @@ public class MetadataInjector {
                     args.add("-MediaCreateDate=" + utcDate);
                     args.add("-MediaModifyDate=" + utcDate);
                     args.add("-Keys:CreationDate=" + formattedIso);
-                    args.add("-UserData:DateTimeOriginal=" + formattedDate);
-                    args.add("-XMP-xmp:CreateDate=" + formattedDate);
-                    args.add("-XMP-xmp:ModifyDate=" + formattedDate);
+                    args.add("-UserData:DateTimeOriginal=" + utcDate);
+                    args.add("-XMP-exif:DateTimeOriginal=" + utcDate);
+                    args.add("-XMP-xmp:CreateDate=" + utcDate);
+                    args.add("-XMP-xmp:ModifyDate=" + utcDate);
                 }
             }
 
@@ -223,48 +229,6 @@ public class MetadataInjector {
         double lon = geo.optDouble("longitude", Double.NaN);
         return Double.isFinite(lat) && Double.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
                 && (lat != 0.0 || lon != 0.0);
-    }
-
-    private long extractBestTimestamp(JSONObject json) {
-        if (json.has("photoTakenTime") && !json.isNull("photoTakenTime")) {
-            JSONObject pt = json.optJSONObject("photoTakenTime");
-            if (pt != null) {
-                long ts = parseTimestampField(pt);
-                if (ts > 0) return ts;
-            }
-        }
-        if (json.has("creationTime") && !json.isNull("creationTime")) {
-            JSONObject ct = json.optJSONObject("creationTime");
-            if (ct != null) {
-                long ts = parseTimestampField(ct);
-                if (ts > 0) return ts;
-            }
-        }
-        if (json.has("modificationTime") && !json.isNull("modificationTime")) {
-            JSONObject mt = json.optJSONObject("modificationTime");
-            if (mt != null) {
-                long ts = parseTimestampField(mt);
-                if (ts > 0) return ts;
-            }
-        }
-        return 0L;
-    }
-
-    private long parseTimestampField(JSONObject obj) {
-        if (obj.has("timestamp")) {
-            Object raw = obj.get("timestamp");
-            if (raw instanceof Number num) {
-                double value = num.doubleValue();
-                return Double.isFinite(value) && value > 0 && value <= MAX_EXIF_EPOCH_SECONDS ? num.longValue() : 0L;
-            }
-            if (raw instanceof String str) {
-                try {
-                    long value = Long.parseLong(str.trim());
-                    return value > 0 && value <= MAX_EXIF_EPOCH_SECONDS ? value : 0L;
-                } catch (NumberFormatException ignored) {}
-            }
-        }
-        return 0L;
     }
 
     private String formatExifDate(long unixTimestamp) {

@@ -1,5 +1,10 @@
 package com.takeoutfix.compose.ui.components
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -26,15 +31,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.takeoutfix.compose.theme.ContinuousCardShape
 import com.takeoutfix.compose.theme.LocalTakeoutColors
 import com.takeoutfix.compose.theme.TakeoutDimens
 import com.takeoutfix.compose.theme.TakeoutSpacing
 import com.takeoutfix.compose.theme.TakeoutTextStyles
+import com.takeoutfix.updates.DesktopSponsorService
 
 @Composable
 fun SurfaceCard(
@@ -45,7 +53,7 @@ fun SurfaceCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = LocalTakeoutColors.current
-    val shape = RoundedCornerShape(TakeoutDimens.cardRadius)
+    val shape = ContinuousCardShape
     val bg = if (elevated) colors.elevated else colors.card
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -191,6 +199,28 @@ fun CompactTextField(
     placeholder: String,
     modifier: Modifier = Modifier,
     leadingIcon: ImageVector? = null
+) = CompactTextField(value, onValueChange, placeholder, modifier, leadingIcon, accessibleName = null)
+
+@Composable
+fun CompactTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    accessibleName: String?
+) = CompactTextField(value, onValueChange, placeholder, modifier, leadingIcon, accessibleName, VisualTransformation.None)
+
+// Keep both existing overloads available to separately packaged plugins.
+@Composable
+internal fun CompactTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier,
+    leadingIcon: ImageVector?,
+    accessibleName: String?,
+    visualTransformation: VisualTransformation
 ) {
     val colors = LocalTakeoutColors.current
     val shape = RoundedCornerShape(TakeoutDimens.buttonRadius)
@@ -215,9 +245,12 @@ fun CompactTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
+                visualTransformation = visualTransformation,
                 textStyle = TakeoutTextStyles.body.copy(color = colors.textPrimary),
                 cursorBrush = SolidColor(colors.accent),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().semantics {
+                    if (accessibleName != null) contentDescription = accessibleName
+                }
             )
         }
     }
@@ -246,7 +279,8 @@ fun FolderPickerField(
                 onValueChange = onPathChange,
                 placeholder = placeholder,
                 leadingIcon = Icons.Outlined.FolderOpen,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                accessibleName = label
             )
             SecondaryButton(text = "Browse", onClick = onBrowse)
         }
@@ -258,9 +292,19 @@ fun FolderPickerField(
 }
 
 @Composable
+fun WorkspaceHeading(title: String, subtitle: String, modifier: Modifier = Modifier) {
+    val colors = LocalTakeoutColors.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = TakeoutTextStyles.pageHeading, color = colors.textPrimary)
+        Text(subtitle, style = TakeoutTextStyles.body, color = colors.textSecondary)
+    }
+}
+
+@Composable
 fun StepProgressBar(
     steps: List<String>,
     currentStepIndex: Int,
+    reduceMotion: Boolean,
     onSelectStep: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -273,11 +317,11 @@ fun StepProgressBar(
         steps.forEachIndexed { index, title ->
             val isActive = index == currentStepIndex
             val isCompleted = index < currentStepIndex
-            val pillColor = when {
+            val pillColor by animateColorAsState(when {
                 isActive -> colors.accent
                 isCompleted -> colors.success
                 else -> colors.elevated
-            }
+            }, animationSpec = tween(if (reduceMotion) 0 else 150))
             val textColor = when {
                 isActive -> colors.textPrimary
                 isCompleted -> colors.success
@@ -383,7 +427,7 @@ fun ConfirmModal(
                         onClick = onConfirm,
                         modifier = Modifier.height(TakeoutDimens.buttonHeight),
                         shape = RoundedCornerShape(TakeoutDimens.buttonRadius),
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onAccent),
                         elevation = null
                     ) {
                         Text(confirmLabel, style = TakeoutTextStyles.bodyMedium)
@@ -404,9 +448,10 @@ fun SegmentedTabs(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalTakeoutColors.current
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = modifier
+            .selectableGroup()
             .clip(shape)
             .background(colors.elevated)
             .border(1.dp, colors.border, shape)
@@ -417,11 +462,11 @@ fun SegmentedTabs(
             val selected = idx == selectedIndex
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(9.dp))
                     .background(if (selected) colors.card else Color.Transparent)
-                    .then(if (selected) Modifier.border(1.dp, colors.border, RoundedCornerShape(6.dp)) else Modifier)
-                    .clickable { onSelect(idx) }
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                    .then(if (selected) Modifier.border(1.dp, colors.border, RoundedCornerShape(9.dp)) else Modifier)
+                    .selectable(selected = selected, role = Role.Tab) { onSelect(idx) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -442,32 +487,144 @@ fun AnnouncementBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    val colors = LocalTakeoutColors.current
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(34.dp)
-            .background(Color(0xFF111827))
-            .padding(horizontal = TakeoutSpacing.lg)
+            .heightIn(min = 36.dp)
+            .background(colors.elevated)
+            .padding(start = TakeoutSpacing.lg, end = TakeoutSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier.weight(1f).padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.md)
+            horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.md, Alignment.CenterHorizontally)
         ) {
-            Text(message, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFFF3F4F6))
+            Text(
+                message, style = TakeoutTextStyles.secondaryMedium, color = colors.textPrimary,
+                modifier = Modifier.weight(1f, fill = false), maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
             Text(
                 actionLabel,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFFBBF24),
-                modifier = Modifier.clickable(onClick = onAction)
+                color = colors.accent,
+                modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onAction)
+                    .padding(vertical = 6.dp, horizontal = 4.dp)
             )
         }
         IconButton(
             onClick = onDismiss,
-            modifier = Modifier.align(Alignment.CenterEnd).size(24.dp)
+            modifier = Modifier.size(32.dp)
         ) {
-            Icon(Icons.Outlined.Close, contentDescription = "Dismiss banner", tint = Color(0xFF9CA3AF), modifier = Modifier.size(14.dp))
+            Icon(Icons.Outlined.Close, contentDescription = "Dismiss banner", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
         }
     }
+}
+
+@Composable
+fun PartnerTipCard(
+    sponsor: DesktopSponsorService.Sponsor?,
+    guide: DesktopSponsorService.GuideLink?,
+    onDismiss: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val targetUrl = sponsor?.destinationUrl() ?: guide?.url() ?: return
+    val title = sponsor?.title() ?: guide?.title() ?: return
+    val description = sponsor?.description() ?: "Step-by-step TakeoutFix guide on takeoutfix.pages.dev."
+    val badgeLabel = if (sponsor != null) "Sponsored" else "Guide"
+    val tagLabel = sponsor?.tag()?.takeIf { it.isNotBlank() } ?: "Helpful Guide"
+    val ctaLabel = sponsor?.ctaText()?.takeIf { it.isNotBlank() } ?: "Read guide"
+    val colors = LocalTakeoutColors.current
+    val badgeColor = if (sponsor != null) colors.accent else colors.info
+
+    SurfaceCard(modifier = modifier.fillMaxWidth(), padding = TakeoutSpacing.md) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)
+            ) {
+                StatusBadge(text = badgeLabel, color = badgeColor)
+                Text(
+                    text = tagLabel,
+                    style = TakeoutTextStyles.secondary,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(24.dp)
+            ) {
+                Icon(
+                    Icons.Outlined.Close,
+                    contentDescription = "Dismiss recommendation",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(TakeoutSpacing.sm))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).padding(end = TakeoutSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = TakeoutTextStyles.cardHeading,
+                    color = colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (description.isNotBlank()) {
+                    Text(
+                        text = description,
+                        style = TakeoutTextStyles.secondary,
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            SecondaryButton(
+                text = ctaLabel,
+                compact = true,
+                onClick = { onOpenUrl(targetUrl) }
+            )
+        }
+    }
+}
+
+@Composable
+fun PartnerTipSection(
+    feed: DesktopSponsorService.DesktopSponsorFeed,
+    dismissedKey: String?,
+    onDismiss: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val sponsor = if (feed.enabled()) feed.sponsors().firstOrNull() else null
+    val guide = if (sponsor == null) feed.guides().firstOrNull() else null
+    val key = sponsor?.let { "sponsor:${it.id()}" } ?: guide?.let { "guide:${it.url()}" } ?: return
+    if (key == dismissedKey) return
+
+    PartnerTipCard(
+        sponsor = sponsor,
+        guide = guide,
+        onDismiss = { onDismiss(key) },
+        onOpenUrl = onOpenUrl,
+        modifier = modifier
+    )
 }

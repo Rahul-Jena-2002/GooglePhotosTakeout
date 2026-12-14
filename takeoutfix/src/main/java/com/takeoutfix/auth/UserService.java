@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Authoritative business service for authentication, user management, and quota limits.
+ * Authoritative business service for authentication and user management.
  */
 @Service
 public class UserService {
@@ -88,40 +88,9 @@ public class UserService {
         UserController.getCurrentUserProfile().clear();
     }
 
-    /**
-     * Authoritative backend authorization check for restorations.
-     */
-    public boolean isAllowedToExtract(long nextFilesCount, long nextBytesCount) {
-        if (nextFilesCount < 0 || nextBytesCount < 0) return false;
-        Map<String, Object> profile = UserController.getCurrentUserProfile();
-        boolean signedIn = UserController.hasSignedInCredentials();
-        if (!signedIn) {
-            return nextFilesCount <= GuestQuotaStore.getRemainingFiles();
-        }
-        boolean pricingEnabled = Boolean.TRUE.equals(profile.get("enablePricingAndPayments"));
-        boolean unlimited = !pricingEnabled
-                || Boolean.TRUE.equals(profile.get("isFreeUnlimited"))
-                || Boolean.TRUE.equals(profile.get("isAdmin"));
-        if (unlimited) {
-            return true;
-        }
-        String plan = String.valueOf(profile.getOrDefault("plan", "free"));
-        @SuppressWarnings("unchecked")
-        Map<String, long[]> thresholds = (Map<String, long[]>) profile.get("tierThresholds");
-        long maxFiles = thresholds != null && thresholds.containsKey(plan) ? thresholds.get(plan)[0] : 250L;
-        long maxMB = thresholds != null && thresholds.containsKey(plan) ? thresholds.get(plan)[1] : 500L;
-        long maxBytes = maxMB == Long.MAX_VALUE ? Long.MAX_VALUE : maxMB * 1024L * 1024L;
-        long usedFiles = toLong(profile.get("usedFiles"));
-        long usedBytes = toLong(profile.get("usedBytes"));
-        boolean filesOk = maxFiles == Long.MAX_VALUE || (usedFiles + nextFilesCount) <= maxFiles;
-        boolean bytesOk = maxBytes == Long.MAX_VALUE || (usedBytes + nextBytesCount) <= maxBytes;
-        return filesOk && bytesOk;
+    static long limitBytes(long megabytes) {
+        return megabytes > (Long.MAX_VALUE >> 20) ? Long.MAX_VALUE : megabytes << 20;
     }
-
-    private static long toLong(Object v) {
-        return v instanceof Number n ? n.longValue() : 0L;
-    }
-
     public void recordUsage(long files, long bytes) {
         User user = getCurrentUser();
         if (user != null) {
@@ -132,17 +101,8 @@ public class UserService {
         }
     }
 
-    public void updateUserPlan(String plan) {
-        User user = getCurrentUser();
-        if (user != null) {
-            user.setPlan(plan);
-            userRepository.save(user);
-            syncToGuiBridge(user);
-        }
-    }
-
     /**
-     * Persist an arbitrary User object (e.g. after syncing quota from Firestore) and refresh the GUI.
+     * Persist an arbitrary User object (e.g. after syncing usage from Firestore) and refresh the GUI.
      */
     public void saveUser(User user) {
         userRepository.save(user);
@@ -158,7 +118,6 @@ public class UserService {
         map.put("displayName", user.getName());
         map.put("name", user.getName());
         map.put("photoURL", user.getProfilePicture());
-        map.put("plan", user.getPlan());
         map.put("usedFiles", user.getUsedFiles());
         map.put("usedBytes", user.getUsedBytes());
         UserController.updateUserProfile(map);

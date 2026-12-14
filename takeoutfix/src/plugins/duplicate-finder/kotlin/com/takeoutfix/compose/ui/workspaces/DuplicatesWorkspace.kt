@@ -3,7 +3,8 @@ package com.takeoutfix.compose.ui.workspaces
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -28,12 +29,14 @@ import com.takeoutfix.compose.ui.components.*
 import com.takeoutfix.compose.ui.shell.TakeoutAppState
 import com.takeoutfix.compose.ui.shell.pickDirectory
 import com.takeoutfix.duplicates.DuplicateScanService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.Path
 import javax.imageio.ImageIO
 
@@ -51,15 +54,33 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
     var folderPath by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
     var scanMode by remember { mutableStateOf(0) } // 0 = Exact SHA-256, 1 = Visually similar
+    var resultMode by remember { mutableStateOf(0) }
     var isScanning by remember { mutableStateOf(false) }
     var scanProgress by remember { mutableStateOf(0) }
     var scanResult by remember { mutableStateOf<DuplicateScanService.ScanResult?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var confirmQuarantine by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<Path?>(null) }
+    var deleting by remember { mutableStateOf(false) }
     var showQuarantineManager by remember { mutableStateOf(false) }
     var quarantinedItems by remember { mutableStateOf<List<Path>>(emptyList()) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     val selectedPaths = remember { mutableStateMapOf<Path, Boolean>() }
+
+    fun clearScan() {
+        scanResult = null
+        selectedPaths.clear()
+        searchQuery = ""
+        errorMessage = null
+        statusNotice = null
+    }
+
+    fun changeFolder(path: String) {
+        if (isScanning || deleting || folderPath == path) return
+        folderPath = path
+        clearScan()
+        quarantinedItems = emptyList()
+    }
 
     fun refreshQuarantineList() {
         val dir = File(folderPath.trim())
@@ -67,39 +88,53 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
             quarantinedItems = emptyList()
             return
         }
-        val qDir = dir.toPath().resolve("_TakeoutFix_Quarantine")
-        quarantinedItems = runCatching { service.listQuarantinedFiles(qDir) }.getOrDefault(emptyList())
+        val qDir = dir.toPath().resolve(DuplicateScanService.QUARANTINE)
+        quarantinedItems = try {
+            service.listQuarantinedFiles(qDir)
+        } catch (_: IOException) {
+            errorMessage = "Couldn’t open quarantine safely. Check the folder and scan again."
+            emptyList()
+        }
     }
 
+    fun canStart() = appState.activeTaskCount == 0 && appState.activePreparationCount == 0
+
     fun runScan() {
+        if (!canStart()) return
         val dir = File(folderPath.trim())
         if (!dir.isDirectory) {
             errorMessage = "Select an existing folder to scan."
             return
         }
-        errorMessage = null
-        statusNotice = null
+        clearScan()
         isScanning = true
         scanProgress = 0
-        selectedPaths.clear()
+        val requestedMode = scanMode
         appState.activeTaskCount = 1
         appState.statusMessage = "Scanning for duplicates..."
 
         scope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
-                    if (scanMode == 1) {
+                    if (requestedMode == 1) {
                         service.scanVisuallySimilar(dir, 6) { pct -> scope.launch { scanProgress = pct } }
                     } else {
                         service.scan(dir) { pct -> scope.launch { scanProgress = pct } }
                     }
                 }
-                scanResult = res
-                res.groups().forEach { group ->
-                    group.files().drop(1).forEach { copy -> selectedPaths[copy] = true }
+                if (File(folderPath.trim()) == dir) {
+                    scanResult = res
+                    resultMode = requestedMode
+                    if (requestedMode == 0) {
+                        res.groups().forEach { group ->
+                            group.files().drop(1).forEach { copy -> selectedPaths[copy] = true }
+                        }
+                    }
                 }
-            } catch (e: Exception) {
-                errorMessage = e.message ?: "Scan failed."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                errorMessage = "Couldn’t scan this folder. Choose a readable folder outside quarantine without linked files."
             } finally {
                 isScanning = false
                 appState.activeTaskCount = 0
@@ -115,13 +150,13 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
         else groups.filter { g -> g.files().any { it.toString().contains(searchQuery, ignoreCase = true) } }
     }
 
-    val checkedFiles = selectedPaths.filterValues { it }.keys.toList()
-    val selectedBytes = remember(checkedFiles, scanResult) {
-        val sizeByPath = scanResult?.groups().orEmpty()
-            .flatMap { g -> g.files().map { it to g.fileSizeBytes() } }
+    val checkedFiles = filteredGroups.flatMap { group -> group.files().filter { selectedPaths[it] == true } }
+    val sizeByPath = remember(scanResult) {
+        scanResult?.groups().orEmpty()
+            .flatMap { g -> g.files().map { it to if (resultMode == 1) it.toFile().length() else g.fileSizeBytes() } }
             .toMap()
-        checkedFiles.sumOf { sizeByPath[it] ?: 0L }
     }
+    val selectedBytes = checkedFiles.sumOf { sizeByPath[it] ?: 0L }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(TakeoutDimens.pagePadding),
@@ -129,7 +164,7 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.xs)) {
             Text("Duplicate Finder", style = TakeoutTextStyles.pageHeading, color = colors.textPrimary)
-            Text("Identify identical media files and reclaim storage safely.", style = TakeoutTextStyles.body, color = colors.textSecondary)
+            Text("Find identical files or review visually similar photos.", style = TakeoutTextStyles.body, color = colors.textSecondary)
         }
 
         SurfaceCard(modifier = Modifier.fillMaxWidth()) {
@@ -138,13 +173,13 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
                     label = "Folder to scan",
                     path = folderPath,
                     placeholder = "Select a photo library or Takeout folder",
-                    onPathChange = { folderPath = it },
-                    onBrowse = { pickDirectory("Select folder to scan", folderPath)?.let { folderPath = it.absolutePath } },
+                    onPathChange = ::changeFolder,
+                    onBrowse = { if (!isScanning && !deleting) pickDirectory("Select folder to scan", folderPath)?.let { changeFolder(it.absolutePath) } },
                     modifier = Modifier.weight(1f)
                 )
                 PrimaryButton(
                     text = if (isScanning) "Scanning ${scanProgress}%" else "Scan folder",
-                    enabled = folderPath.isNotBlank() && !isScanning,
+                    enabled = folderPath.isNotBlank() && !isScanning && !deleting && canStart(),
                     onClick = { runScan() }
                 )
             }
@@ -156,9 +191,9 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
             ) {
                 Text("Match mode", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
                 SegmentedTabs(
-                    options = listOf("Exact (SHA-256)", "Visually similar"),
+                    options = listOf("Identical files", "Visually similar"),
                     selectedIndex = scanMode,
-                    onSelect = { scanMode = it }
+                    onSelect = { if (!isScanning && !deleting && scanMode != it) { clearScan(); scanMode = it } }
                 )
             }
             if (isScanning) {
@@ -185,7 +220,7 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
             MetricCard("Files scanned", formatCount((scanResult?.totalFilesScanned() ?: 0).toLong()), Modifier.weight(1f))
             MetricCard("Duplicate groups", formatCount((scanResult?.groups()?.size ?: 0).toLong()), Modifier.weight(1f))
             MetricCard(
-                "Recoverable",
+                if (resultMode == 1) "Potential space" else "Recoverable",
                 formatBytes(scanResult?.recoverableBytes() ?: 0L),
                 Modifier.weight(1f),
                 accentColor = colors.accent
@@ -195,7 +230,8 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
         CompactTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = "Search duplicate groups...",
+            placeholder = "Search duplicate groups…",
+            accessibleName = "Search duplicate groups",
             leadingIcon = Icons.Outlined.Search,
             modifier = Modifier.fillMaxWidth()
         )
@@ -204,7 +240,7 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (scanResult == null && !isScanning) {
                 SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("Choose a folder and run a SHA-256 scan to inspect exact duplicate groups.", style = TakeoutTextStyles.body, color = colors.textSecondary)
+                    Text("Choose a folder and scan for matching files.", style = TakeoutTextStyles.body, color = colors.textSecondary)
                 }
             } else if (filteredGroups.isEmpty() && !isScanning) {
                 SurfaceCard(modifier = Modifier.fillMaxWidth()) {
@@ -228,26 +264,30 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
                                     color = colors.textPrimary
                                 )
                                 Text(
-                                    "${group.files().size} identical files · ${formatBytes(group.fileSizeBytes() * group.files().size)}",
+                                    if (resultMode == 1) "${group.files().size} visually similar photos"
+                                    else "${group.files().size} identical files · ${formatBytes(group.fileSizeBytes() * group.files().size)}",
                                     style = TakeoutTextStyles.secondary,
                                     color = colors.textSecondary
                                 )
                             }
                             Spacer(Modifier.height(TakeoutSpacing.sm))
-                            group.files().forEachIndexed { fileIdx, path ->
+                            val remaining = group.files().count { selectedPaths[it] != true }
+                            group.files().forEach { path ->
                                 val isChecked = selectedPaths[path] == true
+                                val selectable = !deleting && (isChecked || remaining > 1)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(6.dp))
-                                        .clickable { selectedPaths[path] = !isChecked }
+                                        .toggleable(value = isChecked, enabled = selectable, role = Role.Checkbox) { selectedPaths[path] = it }
                                         .padding(vertical = 6.dp, horizontal = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.md)
                                 ) {
                                     Checkbox(
                                         checked = isChecked,
-                                        onCheckedChange = { selectedPaths[path] = it }
+                                        enabled = selectable,
+                                        onCheckedChange = null
                                     )
                                     ThumbnailBox(path)
                                     Column(modifier = Modifier.weight(1f)) {
@@ -255,10 +295,10 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
                                         Text(path.parent?.toString() ?: "", style = TakeoutTextStyles.secondary, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     StatusBadge(
-                                        text = if (fileIdx == 0) "Original" else "Exact copy",
-                                        color = if (fileIdx == 0) colors.success else colors.textSecondary
+                                        text = if (isChecked) "Move" else "Keep",
+                                        color = if (isChecked) colors.textSecondary else colors.success
                                     )
-                                    Text(formatBytes(group.fileSizeBytes()), style = TakeoutTextStyles.secondary, color = colors.textSecondary)
+                                    Text(formatBytes(sizeByPath[path] ?: 0L), style = TakeoutTextStyles.secondary, color = colors.textSecondary)
                                 }
                             }
                         }
@@ -274,7 +314,7 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                "${checkedFiles.size} files selected · ${formatBytes(selectedBytes)}",
+                "${checkedFiles.size} ${if (checkedFiles.size == 1) "file" else "files"} selected · ${formatBytes(selectedBytes)}",
                 style = TakeoutTextStyles.bodyMedium,
                 color = colors.textSecondary
             )
@@ -282,28 +322,34 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
                 if (quarantinedItems.isNotEmpty()) {
                     SecondaryButton(
                         text = "Manage Quarantine (${quarantinedItems.size})",
+                        enabled = !deleting && !isScanning && canStart(),
                         onClick = {
                             refreshQuarantineList()
-                            showQuarantineManager = true
+                            showQuarantineManager = quarantinedItems.isNotEmpty()
                         }
                     )
                 }
                 PrimaryButton(
                     text = "Move selected to quarantine",
-                    enabled = checkedFiles.isNotEmpty() && !isScanning,
+                    enabled = checkedFiles.isNotEmpty() && !isScanning && !deleting && canStart(),
                     onClick = { confirmQuarantine = true }
                 )
             }
         }
     }
 
-    if (showQuarantineManager) {
+    if (showQuarantineManager && pendingDelete == null) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { showQuarantineManager = false }) {
             SurfaceCard(modifier = Modifier.width(520.dp), padding = TakeoutSpacing.xl) {
                 Text("Quarantine Manager", style = TakeoutTextStyles.sectionHeading, color = colors.textPrimary)
                 Spacer(Modifier.height(TakeoutSpacing.xs))
                 Text(
                     "${quarantinedItems.size} file(s) in _TakeoutFix_Quarantine",
+                    style = TakeoutTextStyles.secondary,
+                    color = colors.textSecondary
+                )
+                Text(
+                    "Restore moves a file to the scanned folder. You can then move it to its original subfolder.",
                     style = TakeoutTextStyles.secondary,
                     color = colors.textSecondary
                 )
@@ -317,21 +363,30 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
                         ) {
                             Text(item.fileName.toString(), style = TakeoutTextStyles.mono, color = colors.textPrimary, modifier = Modifier.weight(1f))
                             Row(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.xs)) {
-                                SecondaryButton("Restore", compact = true, onClick = {
+                                SecondaryButton("Restore", compact = true, enabled = !deleting, onClick = {
+                                    if (!canStart()) return@SecondaryButton
                                     val targetDir = File(folderPath.trim()).toPath()
+                                    appState.activeTaskCount++
+                                    deleting = true
+                                    statusNotice = null
+                                    errorMessage = null
                                     scope.launch {
-                                        withContext(Dispatchers.IO) { service.restoreFromQuarantine(listOf(item), targetDir) }
-                                        refreshQuarantineList()
-                                        statusNotice = "Restored ${item.fileName}."
+                                        try {
+                                            val restored = withContext(Dispatchers.IO) { service.restoreFromQuarantine(listOf(item), targetDir) }
+                                            clearScan()
+                                            statusNotice = if (restored.isEmpty()) "This file is no longer in quarantine."
+                                                else "Moved ${restored.first().fileName} to the scanned folder."
+                                        } catch (_: IOException) {
+                                            showQuarantineManager = false
+                                            errorMessage = "Could not restore ${item.fileName}. Check that the folder is available and try again."
+                                        } finally {
+                                            appState.activeTaskCount--
+                                            deleting = false
+                                            refreshQuarantineList()
+                                        }
                                     }
                                 })
-                                SecondaryButton("Delete", compact = true, onClick = {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) { service.deletePermanently(listOf(item)) }
-                                        refreshQuarantineList()
-                                        statusNotice = "Deleted ${item.fileName}."
-                                    }
-                                })
+                                SecondaryButton("Delete", compact = true, enabled = !deleting, onClick = { pendingDelete = item })
                             }
                         }
                     }
@@ -344,21 +399,71 @@ fun DuplicatesWorkspace(appState: TakeoutAppState) {
         }
     }
 
+    pendingDelete?.let { item ->
+        ConfirmModal(
+            title = "Permanently delete this file?",
+            message = "${item.fileName} will be removed from quarantine. This action cannot be undone.",
+            confirmLabel = "Delete permanently",
+            isDestructive = true,
+            onConfirm = {
+                if (pendingDelete == item && canStart()) {
+                    pendingDelete = null
+                    appState.activeTaskCount++
+                    deleting = true
+                    statusNotice = null
+                    errorMessage = null
+                    scope.launch {
+                        try {
+                            val count = withContext(Dispatchers.IO) { service.deletePermanently(listOf(item)) }
+                            statusNotice = if (count == 1) "Deleted ${item.fileName}." else "This file is no longer in quarantine."
+                        } catch (_: IOException) {
+                            showQuarantineManager = false
+                            errorMessage = "Could not delete ${item.fileName}. Check that the file is available and try again."
+                        } finally {
+                            appState.activeTaskCount--
+                            deleting = false
+                            refreshQuarantineList()
+                        }
+                    }
+                }
+            },
+            onDismiss = { pendingDelete = null }
+        )
+    }
+
     if (confirmQuarantine) {
         ConfirmModal(
             title = "Move duplicates to quarantine?",
-            message = "${checkedFiles.size} selected file(s) (${formatBytes(selectedBytes)}) will be moved into _TakeoutFix_Quarantine inside the scanned folder. Nothing is permanently deleted.",
+            message = "Move ${checkedFiles.size} ${if (checkedFiles.size == 1) "file" else "files"} (${formatBytes(selectedBytes)}) to quarantine in the scanned folder? You can restore them later.",
             confirmLabel = "Move to quarantine",
             onConfirm = {
                 confirmQuarantine = false
+                if (!canStart()) return@ConfirmModal
+                if (filteredGroups.any { group -> group.files().all { selectedPaths[it] == true } }) {
+                    errorMessage = "Keep at least one file in each group."
+                    return@ConfirmModal
+                }
                 val root = File(folderPath.trim()).toPath()
-                val quarantineDir = root.resolve("_TakeoutFix_Quarantine")
+                val quarantineDir = root.resolve(DuplicateScanService.QUARANTINE)
+                appState.activeTaskCount++
+                deleting = true
                 scope.launch {
-                    val moved = withContext(Dispatchers.IO) {
-                        service.quarantineFiles(checkedFiles, quarantineDir)
+                    val moved = try {
+                        withContext(Dispatchers.IO) {
+                            service.quarantineFiles(checkedFiles, quarantineDir)
+                        }
+                    } catch (_: IOException) {
+                        scanResult = null
+                        selectedPaths.clear()
+                        refreshQuarantineList()
+                        errorMessage = "Some files could not be moved. Check quarantine and scan the folder again."
+                        return@launch
+                    } finally {
+                        appState.activeTaskCount--
+                        deleting = false
                     }
-                    statusNotice = "Moved ${moved.size} file(s) to ${quarantineDir.fileName}."
                     runScan()
+                    statusNotice = if (moved.size == 1) "Moved one file to quarantine." else "Moved ${moved.size} files to quarantine."
                 }
             },
             onDismiss = { confirmQuarantine = false }

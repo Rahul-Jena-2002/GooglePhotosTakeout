@@ -27,6 +27,15 @@ public class UserController {
         return currentUserProfile;
     }
 
+    public static synchronized java.nio.file.Path activityDirectory() {
+        Object uid = currentUserProfile.getOrDefault("uid", currentUserProfile.get("googleId"));
+        String owner = "guest";
+        if (hasSignedInCredentials() && uid instanceof String id && !id.isBlank()) {
+            owner = "account-" + java.util.UUID.nameUUIDFromBytes(id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        return java.nio.file.Path.of(System.getProperty("user.home"), ".takeoutfix", "activity", owner);
+    }
+
     public static boolean hasSignedInCredentials() {
         return hasSignedInCredentials(currentUserProfile);
     }
@@ -152,10 +161,8 @@ public class UserController {
                 String email = (String) profile.getOrDefault("email", "");
                 String name = (String) profile.getOrDefault("displayName", profile.getOrDefault("name", ""));
                 String picture = (String) profile.getOrDefault("photoURL", profile.getOrDefault("picture", ""));
-                String plan = (String) profile.getOrDefault("plan", "free");
 
                 com.takeoutfix.auth.User user = userService.loginOrCreateUser(googleId, email, name, picture);
-                user.setPlan(plan);
 
                 long rawFiles = toLong(profile.get("usedFiles"));
                 long procFiles = toLong(profile.get("totalFilesProcessed"));

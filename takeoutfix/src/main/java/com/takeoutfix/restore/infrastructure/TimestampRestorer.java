@@ -11,8 +11,6 @@ import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Responsible for parsing metadata from JSON files and applying
@@ -20,10 +18,6 @@ import java.util.regex.Pattern;
  */
 @Component
 public class TimestampRestorer {
-
-    private static final Pattern PHOTO_TAKEN_PATTERN = Pattern.compile("\"photoTakenTime\"\\s*:\\s*\\{[^}]*\"timestamp\"\\s*:\\s*(?:\"(\\d+)\"|(\\d+)(?=\\s*[,}]))", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-    private static final Pattern CREATION_TIME_PATTERN = Pattern.compile("\"creationTime\"\\s*:\\s*\\{[^}]*\"timestamp\"\\s*:\\s*(?:\"(\\d+)\"|(\\d+)(?=\\s*[,}]))", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-    private static final Pattern MODIFICATION_TIME_PATTERN = Pattern.compile("\"modificationTime\"\\s*:\\s*\\{[^}]*\"timestamp\"\\s*:\\s*(?:\"(\\d+)\"|(\\d+)(?=\\s*[,}]))", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     /**
      * Reads JSON, determines the best "Date Taken", and applies it to the file.
@@ -45,42 +39,8 @@ public class TimestampRestorer {
      * Extracts the target timestamp from the JSON without modifying any file.
      */
     public Instant parseInstantFromJson(File json, Optional<Instant> takeoutRef) throws IOException {
-        String jsonText = TakeoutSidecar.read(json.toPath());
-        final Instant takeoutDateStartOfDay = takeoutRef.orElse(null);
-
-        Optional<Long> takenTs = findEpoch(jsonText, PHOTO_TAKEN_PATTERN);
-        Optional<Long> creationTs = findEpoch(jsonText, CREATION_TIME_PATTERN);
-        Optional<Long> modificationTs = findEpoch(jsonText, MODIFICATION_TIME_PATTERN);
-
-        Optional<Long> creationTsFiltered = creationTs.filter(ts -> {
-            if (takeoutDateStartOfDay == null) return true;
-            Instant creationInstant = Instant.ofEpochSecond(ts).truncatedTo(java.time.temporal.ChronoUnit.DAYS);
-            return !creationInstant.equals(takeoutDateStartOfDay);
-        });
-
-        Optional<Long> modificationTsFiltered = modificationTs.filter(ts -> {
-            if (takeoutDateStartOfDay == null) return true;
-            Instant modInstant = Instant.ofEpochSecond(ts).truncatedTo(java.time.temporal.ChronoUnit.DAYS);
-            return !modInstant.equals(takeoutDateStartOfDay);
-        });
-
-        long chosen = takenTs
-                .or(() -> creationTsFiltered)
-                .or(() -> modificationTsFiltered)
-                .orElseThrow(() -> new IOException("No usable timestamp in metadata: " + json));
-
-        return Instant.ofEpochSecond(chosen);
-    }
-
-    private Optional<Long> findEpoch(String json, Pattern pattern) {
-        Matcher m = pattern.matcher(json);
-        if (m.find()) {
-            try {
-                long timestamp = Long.parseLong(m.group(1) != null ? m.group(1) : m.group(2));
-                return timestamp > 0 && timestamp <= 253402300799L ? Optional.of(timestamp) : Optional.empty();
-            } catch (NumberFormatException ignored) {}
-        }
-        return Optional.empty();
+        return TakeoutSidecar.read(json.toPath(), takeoutRef).timestamp()
+                .orElseThrow(() -> new IOException("No usable timestamp in metadata."));
     }
 
     public void applyInstant(File file, Instant when) throws IOException {

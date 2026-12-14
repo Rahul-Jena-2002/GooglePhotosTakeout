@@ -30,8 +30,6 @@ public class SettingsView extends VBox {
 
     // Section panels
     private final VBox profilePane = new VBox(14);
-    private final VBox licenseCard = createCard();
-    private final Label licenseStatus = new Label();
     private final VBox generalPane = new VBox(14);
     private final VBox processingPane = new VBox(14);
     private final VBox updatesPane = new VBox(14);
@@ -99,9 +97,6 @@ public class SettingsView extends VBox {
         centered.setAlignment(Pos.TOP_CENTER);
         VBox.setVgrow(centered, Priority.ALWAYS);
         getChildren().add(centered);
-        if (userService != null) {
-            userService.addListener(profile -> Platform.runLater(this::refreshLicenseDetails));
-        }
     }
 
     public void selectCategory(String name) {
@@ -206,64 +201,13 @@ public class SettingsView extends VBox {
         userBox.getChildren().addAll(avatar, userDetails, authBtn);
         identityCard.getChildren().add(userBox);
 
-        // 2. Storage Quota & Entitlements Card
-        VBox quotaCard = createCard();
-        Label quotaTitle = new Label("Restoration access");
-        quotaTitle.setStyle("-fx-font-size: 16px; -fx-font-weight: 700;");
-        quotaTitle.getStyleClass().add("card-title");
-
-        VBox quotaContent = new VBox(10);
-        if (signedIn) {
-            boolean paymentsEnabled = userService != null && userService.isPaymentsEnabled();
-            String currentPlan = userService != null ? userService.getCurrentPlan() : "free";
-            String planTitle = !paymentsEnabled
-                    ? "Guest limit lifted"
-                    : (currentPlan.substring(0, 1).toUpperCase() + currentPlan.substring(1).replace("_", " ") + " plan");
-            Label unlimitedLbl = new Label(planTitle);
-            unlimitedLbl.getStyleClass().add("text-primary");
-            unlimitedLbl.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 700;");
-
-            long maxFiles = userService != null ? userService.getMaxFiles() : Long.MAX_VALUE;
-            long usedFiles = userService != null ? userService.getUsedFiles() : 0L;
-            String subMsg = (maxFiles == Long.MAX_VALUE)
-                    ? "Unlimited files. Available storage and memory still affect how much you can restore at once."
-                    : String.format("%,d of %,d files used on your %s.", usedFiles, maxFiles, planTitle.toLowerCase());
-            Label unlimitedSub = new Label(subMsg);
-            unlimitedSub.getStyleClass().add("text-muted");
-            unlimitedSub.setWrapText(true);
-            quotaContent.getChildren().addAll(unlimitedLbl, unlimitedSub);
-
-            if (paymentsEnabled && userService != null && !userService.isProOrSuper()) {
-                Button upgradeBtn = new Button("Upgrade plan");
-                upgradeBtn.getStyleClass().add("btn-primary");
-                upgradeBtn.setStyle("-fx-font-size: 13px; -fx-font-weight: 600; -fx-pref-height: 34px; -fx-padding: 0 14 0 14; -fx-background-radius: 6; -fx-cursor: hand;");
-                upgradeBtn.setOnAction(ev -> com.takeoutfix.shared.util.BrowserUtil.openBrowser("https://takeoutfix.pages.dev/pricing"));
-                quotaContent.getChildren().add(upgradeBtn);
-            }
-        } else {
-            int usedFiles = com.takeoutfix.auth.GuestQuotaStore.getRestoredFiles();
-            int maxFiles = com.takeoutfix.auth.GuestQuotaStore.MAX_GUEST_FILES;
-            int displayedFiles = Math.min(usedFiles, maxFiles);
-            double pct = displayedFiles / (double) maxFiles;
-
-            Label qUsedLbl = new Label(String.format("%d of %d files used", displayedFiles, maxFiles));
-            qUsedLbl.setStyle("-fx-font-size: 14.5px; -fx-font-weight: 700;");
-            qUsedLbl.getStyleClass().add("text-primary");
-
-            ProgressBar qBar = new ProgressBar(pct);
-            qBar.setAccessibleText("Guest restoration allowance");
-            qBar.setMaxWidth(Double.MAX_VALUE);
-            qBar.setStyle("-fx-accent: " + (pct >= 1.0 ? "-color-danger-fg" : "-color-accent-emphasis") + "; -fx-pref-height: 8px;");
-
-            Label qNote = new Label("Sign in for free to lift the guest limit.");
-            qNote.setStyle("-fx-font-size: 13.5px;");
-            qNote.getStyleClass().add("text-muted");
-            qNote.setWrapText(true);
-
-            quotaContent.getChildren().addAll(qUsedLbl, qBar, qNote);
-        }
-        quotaCard.getChildren().addAll(quotaTitle, quotaContent);
-
+        VBox accessCard = createCard();
+        Label accessTitle = new Label("Restoration access");
+        accessTitle.getStyleClass().add("card-title");
+        Label accessDescription = new Label("Restore files for free. Available storage and memory affect how much you can restore at once.");
+        accessDescription.getStyleClass().add("text-muted");
+        accessDescription.setWrapText(true);
+        accessCard.getChildren().addAll(accessTitle, accessDescription);
         // 3. Cloud Synchronization Card
         VBox syncCard = createCard();
         syncCard.setVisible(signedIn);
@@ -326,27 +270,7 @@ public class SettingsView extends VBox {
 
         keyringCard.getChildren().addAll(keyTitle, keyDesc, storageNote);
 
-        Label licenseTitle = new Label("License & billing");
-        licenseTitle.getStyleClass().add("card-title");
-        licenseStatus.getStyleClass().add("text-muted");
-        licenseStatus.setWrapText(true);
-        Button account = new Button("Open account on website");
-        account.getStyleClass().add("btn-secondary");
-        account.setOnAction(event -> openUrl("https://takeoutfix.pages.dev/profile"));
-        licenseCard.getChildren().setAll(licenseTitle, licenseStatus, account);
-        refreshLicenseDetails();
-        profilePane.getChildren().addAll(identityCard, quotaCard, licenseCard, syncCard, keyringCard);
-    }
-
-    private void refreshLicenseDetails() {
-        boolean enabled = userService != null && userService.isPaymentsEnabled();
-        licenseCard.setVisible(enabled);
-        licenseCard.setManaged(enabled);
-        if (enabled) {
-            licenseStatus.setText(userService.isSignedIn()
-                    ? "Open your TakeoutFix account to check your current plan and purchase access."
-                    : "Sign in with the account you used for your purchase.");
-        }
+        profilePane.getChildren().addAll(identityCard, accessCard, syncCard, keyringCard);
     }
 
     private void buildGeneralPane() {
@@ -590,14 +514,7 @@ public class SettingsView extends VBox {
         btnSupport.setStyle("-fx-font-size: 12px;");
         btnSupport.setOnAction(e -> openUrl("https://takeoutfix.pages.dev/support"));
 
-        Button btnSponsor = new Button("Sponsor Project");
-        btnSponsor.setMinWidth(Region.USE_PREF_SIZE);
-        btnSponsor.getStyleClass().add("btn-primary");
-        btnSponsor.setGraphic(UiIcons.createSvgIcon(UiIcons.HEART, 13, "currentColor"));
-        btnSponsor.setStyle("-fx-font-size: 12px;");
-        btnSponsor.setOnAction(e -> openUrl("https://github.com/sponsors/Rahul-Jena-2002"));
-
-        btnRow.getChildren().addAll(btnGithub, btnSupport, btnSponsor);
+        btnRow.getChildren().addAll(btnGithub, btnSupport);
         brandBox.getChildren().addAll(appName, appSub, btnRow);
 
         card.getChildren().add(brandBox);

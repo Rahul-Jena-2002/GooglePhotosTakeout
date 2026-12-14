@@ -24,6 +24,10 @@ public class MediaScanner {
      * @return A list of discovered media files.
      */
     public List<File> listMediaFiles(File root) {
+        return listMediaFiles(root, null);
+    }
+
+    public List<File> listMediaFiles(File root, String excludedDirectoryName) {
         if (root == null || Files.isSymbolicLink(root.toPath())) {
             throw new IllegalArgumentException("Select a source folder that is not a symbolic link.");
         }
@@ -50,6 +54,7 @@ public class MediaScanner {
                     continue;
                 }
                 if (k.isDirectory()) {
+                    if (k.getName().equalsIgnoreCase(excludedDirectoryName)) continue;
                     if (isLinkedDirectory(k.toPath())) {
                         throw new IllegalStateException("Source contains a linked folder that cannot be scanned safely: " + k);
                     }

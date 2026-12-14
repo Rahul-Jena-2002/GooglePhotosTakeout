@@ -1,7 +1,6 @@
 package com.takeoutfix.ui.fx;
 
 import com.takeoutfix.auth.UserSyncBridgeService;
-import com.takeoutfix.restore.SessionStatsService;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
@@ -16,7 +15,6 @@ import java.util.function.Consumer;
 public class SidebarNav extends VBox {
 
     private final Consumer<WorkspaceType> onSelect;
-    private final SessionStatsService statsService;
     private final UserSyncBridgeService userService;
     private final Runnable onAuthChanged;
     private final Map<WorkspaceType, Button> navButtons = new HashMap<>();
@@ -25,16 +23,14 @@ public class SidebarNav extends VBox {
     private WorkspaceType activeWorkspace = WorkspaceType.TAKEOUT_RESTORE;
     private boolean duplicateFinderOpen;
 
-    public SidebarNav(Consumer<WorkspaceType> onSelect, SessionStatsService statsService) {
-        this(onSelect, statsService, null, null);
+    public SidebarNav(Consumer<WorkspaceType> onSelect) {
+        this(onSelect, null, null);
     }
 
     public SidebarNav(Consumer<WorkspaceType> onSelect,
-                      SessionStatsService statsService,
                       UserSyncBridgeService userService,
                       Runnable onAuthChanged) {
         this.onSelect = onSelect;
-        this.statsService = statsService;
         this.userService = userService;
         this.onAuthChanged = onAuthChanged;
 
@@ -60,11 +56,7 @@ public class SidebarNav extends VBox {
         styleNavButton(websiteBtn, UiIcons.GLOBE);
         websiteBtn.setOnAction(e -> com.takeoutfix.shared.util.BrowserUtil.openBrowser("https://takeoutfix.pages.dev"));
 
-        Button sponsorBtn = new Button("Sponsor");
-        styleNavButton(sponsorBtn, UiIcons.HEART);
-        sponsorBtn.setOnAction(e -> com.takeoutfix.shared.util.BrowserUtil.openBrowser("https://github.com/sponsors/Rahul-Jena-2002"));
-
-        VBox footerBox = new VBox(4, websiteBtn, sponsorBtn);
+        VBox footerBox = new VBox(4, websiteBtn);
         if (userService != null) {
             styleNavButton(accountBtn, UiIcons.USER);
             accountBtn.setOnAction(e -> handleAccountClick());
@@ -116,7 +108,7 @@ public class SidebarNav extends VBox {
         if (userService == null || getScene() == null) return;
         var owner = getScene().getWindow() instanceof javafx.stage.Stage st ? st : null;
         if (userService.isSignedIn()) {
-            new ProfileDashboardDialog(owner, userService, statsService, () -> {
+            new ProfileDashboardDialog(owner, userService, () -> {
                 userService.signOut();
                 updateAccountLabel();
                 if (onAuthChanged != null) onAuthChanged.run();

@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * Communicates directly with Google's Firebase Auth & Firestore REST APIs
  * using the project's Firebase credentials, keeping the desktop app 100%
- * in sync with cloud quotas, tier changes, and admin status even when
+ * in sync with cloud usage and admin status even when
  * the webapp is closed.
  */
 public class FirebaseSyncService {
@@ -65,7 +65,7 @@ public class FirebaseSyncService {
     }
 
     private volatile String currentRefreshToken = "";
-    private final String desktopSessionId = "desktop-" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    private final String sessionSeed = java.util.UUID.randomUUID().toString();
     private volatile SyncState currentSyncState = SyncState.IDLE;
     private volatile String lastSyncError = "";
     private Consumer<SyncState> syncStateListener = null;
@@ -248,7 +248,7 @@ public class FirebaseSyncService {
     }
 
     /**
-     * Synchronizes user quota, tier, and promo state directly from Firestore.
+     * Synchronizes account activity and staff status from Firestore.
      */
     public synchronized void syncWithFirebase() {
         if (!hasActiveUserSession()) {
@@ -260,6 +260,14 @@ public class FirebaseSyncService {
     }
 
     private synchronized boolean performSync() {
+        return performSync(false);
+    }
+
+    public synchronized boolean verifyCurrentAccountForRestore() {
+        return hasActiveUserSession() && performSync(true);
+    }
+
+    private synchronized boolean performSync(boolean requireFreshToken) {
         Map<String, Object> profile = UserController.getCurrentUserProfile();
         final String uid;
         final long sessionVersion;
@@ -275,11 +283,11 @@ public class FirebaseSyncService {
         notifySyncState(SyncState.SYNCING, "");
 
         // 1. Refresh ID Token if we have a refresh token
-        String tokenToUse = ensureFreshIdToken(uid, sessionVersion);
+        String tokenToUse = ensureFreshIdToken(uid, sessionVersion, requireFreshToken);
         if ((tokenToUse == null || tokenToUse.isBlank()) && UserController.isCurrentSession(uid, sessionVersion)) {
             // Check session file directly as fallback
             loadTokensFromSession(false, sessionVersion);
-            tokenToUse = ensureFreshIdToken(uid, sessionVersion);
+            tokenToUse = ensureFreshIdToken(uid, sessionVersion, requireFreshToken);
         }
 
         if (!UserController.isCurrentSession(uid, sessionVersion)) return false;
@@ -287,10 +295,6 @@ public class FirebaseSyncService {
             notifySyncState(SyncState.FAILED, "Unable to sync: no valid account token is available.");
             return false;
         }
-
-        // 2. Sync Global Settings FIRST so enablePricingAndPayments and tierThresholds are known
-        // before applying user profile data
-        syncGlobalSettings(uid, sessionVersion, tokenToUse);
 
         if (!UserController.isCurrentSession(uid, sessionVersion)) return false;
 
@@ -308,7 +312,7 @@ public class FirebaseSyncService {
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
             if (!UserController.isCurrentSession(uid, sessionVersion)) return false;
             if (resp.statusCode() == 401) {
-                String refreshed = ensureFreshIdToken(uid, sessionVersion);
+                String refreshed = ensureFreshIdToken(uid, sessionVersion, requireFreshToken);
                 if (refreshed != null && !refreshed.isBlank()) {
                     tokenToUse = refreshed;
                     HttpRequest retryReq = HttpRequest.newBuilder()
@@ -335,7 +339,7 @@ public class FirebaseSyncService {
 
         if (!UserController.isCurrentSession(uid, sessionVersion)) return false;
         if (userSuccess) {
-            registerDesktopSession(uid, tokenToUse, String.valueOf(UserController.getCurrentUserProfile().getOrDefault("email", "")));
+            registerDesktopSession(uid, tokenToUse);
             notifySyncState(SyncState.SYNCED, "");
         } else {
             notifySyncState(SyncState.FAILED, "Account data could not be synced. Your local session is still available.");
@@ -343,152 +347,7 @@ public class FirebaseSyncService {
         return userSuccess;
     }
 
-    public boolean syncGlobalSettings() {
-        return syncGlobalSettings(null, 0L, null);
-    }
-
-    private boolean syncGlobalSettings(String uid, long sessionVersion, String tokenToUse) {
-        // 1. Prefer Cloudflare edge/KV/D1 cache (/api/app-config) to avoid exhausting Firestore daily reads
-        try {
-            String edgeUrl = System.getProperty("takeoutfix.appconfig.url",
-                    com.takeoutfix.updates.PromotionService.WEBSITE_URL + "/api/app-config");
-            HttpRequest edgeReq = HttpRequest.newBuilder()
-                    .uri(URI.create(edgeUrl))
-                    .timeout(Duration.ofSeconds(6))
-                    .GET()
-                    .build();
-            HttpResponse<String> edgeResp = httpClient.send(edgeReq, HttpResponse.BodyHandlers.ofString());
-            if (edgeResp.statusCode() == 200) {
-                JSONObject doc = new JSONObject(edgeResp.body());
-                JSONObject fields = doc.optJSONObject("fields");
-                if (fields != null) {
-                    applyGlobalSettings(fields, uid, sessionVersion);
-                    return true;
-                }
-            }
-        } catch (Exception e) {
-            log.debug("Cloudflare app-config sync fallback to Firestore: {}", e.getClass().getSimpleName());
-        }
-
-        // 2. Fallback to Firestore settings/global directly
-        try {
-            String settingsUrl = getFirestoreBaseUrl() + "/settings/global";
-            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
-                    .uri(URI.create(settingsUrl))
-                    .timeout(Duration.ofSeconds(6))
-                    .GET();
-            if (tokenToUse != null && !tokenToUse.isBlank()) {
-                reqBuilder.header("Authorization", "Bearer " + tokenToUse);
-            }
-            HttpResponse<String> setResp = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
-            if (setResp.statusCode() == 200) {
-                JSONObject doc = new JSONObject(setResp.body());
-                JSONObject fields = doc.optJSONObject("fields");
-                if (fields != null) {
-                    applyGlobalSettings(fields, uid, sessionVersion);
-                    return true;
-                }
-            }
-        } catch (Exception e) {
-            log.debug("Global settings sync skipped: {}", e.getClass().getSimpleName());
-        }
-        return false;
-    }
-
-    void applyGlobalSettings(JSONObject fields, String uid, long sessionVersion) {
-        Map<String, Object> globalUpdates = new HashMap<>();
-
-        // Check if pricing and payments are enabled globally in Firestore settings/global
-        boolean enablePricingAndPayments = getBoolean(fields, "enablePricingAndPayments", false);
-        globalUpdates.put("enablePricingAndPayments", enablePricingAndPayments);
-
-        // 1. Free Unlimited Promo Window
-        boolean isFreePromo = false;
-        if (fields.has("freeUnlimitedPromo")) {
-            JSONObject promoObj = fields.optJSONObject("freeUnlimitedPromo");
-            if (promoObj != null && promoObj.has("mapValue")) {
-                JSONObject promoFields = promoObj.getJSONObject("mapValue").optJSONObject("fields");
-                if (promoFields != null) {
-                    boolean enabled = getBoolean(promoFields, "enabled", false);
-                    long endsAt = getLong(promoFields, "endsAt");
-                    isFreePromo = enabled && (endsAt == 0 || endsAt > System.currentTimeMillis());
-                }
-            }
-        }
-        globalUpdates.put("isFreePromoActive", isFreePromo);
-
-        // 2. Feature unlock setting (100% unlocked when pricing is disabled)
-        boolean unlockFeatures = !enablePricingAndPayments || getBoolean(fields, "unlockFreeFeatures", false);
-        globalUpdates.put("unlockFreeFeatures", unlockFeatures);
-
-        // 3. Direct freeUnlimited flag
-        boolean directFreeUnlimited = getBoolean(fields, "freeUnlimited", false) || getBoolean(fields, "unlimitedFree", false);
-
-        // 4. Tier Thresholds (Admin Plan Thresholds across all plans)
-        Map<String, long[]> tierThresholds = new HashMap<>();
-        tierThresholds.put("free", new long[]{250L, 500L});
-        tierThresholds.put("recovery_pass", new long[]{3000L, 3072L});
-        tierThresholds.put("pro", new long[]{50000L, 51200L});
-        tierThresholds.put("super", new long[]{100000L, 102400L});
-        boolean thresholdsUnlimited = false;
-
-        if (!enablePricingAndPayments) {
-            thresholdsUnlimited = true;
-            for (String pKey : tierThresholds.keySet()) {
-                tierThresholds.put(pKey, new long[]{Long.MAX_VALUE, Long.MAX_VALUE});
-            }
-        } else if (fields.has("tierThresholds")) {
-            JSONObject ttObj = fields.optJSONObject("tierThresholds");
-            if (ttObj != null && ttObj.has("mapValue")) {
-                JSONObject ttFields = ttObj.getJSONObject("mapValue").optJSONObject("fields");
-                if (ttFields != null) {
-                    for (String pKey : new String[]{"free", "recovery_pass", "pro", "super"}) {
-                        if (ttFields.has(pKey) && ttFields.optJSONObject(pKey) != null) {
-                            JSONObject planObj = ttFields.optJSONObject(pKey);
-                            if (planObj.has("mapValue")) {
-                                JSONObject planFields = planObj.getJSONObject("mapValue").optJSONObject("fields");
-                                if (planFields != null) {
-                                    long mf = getLong(planFields, "maxFiles");
-                                    long ms = getLong(planFields, "maxSizeMB");
-                                    long resolvedFiles = (mf == 0 || mf >= 999999) ? Long.MAX_VALUE : mf;
-                                    long resolvedMB = (ms == 0 || ms >= 999999) ? Long.MAX_VALUE : ms;
-                                    tierThresholds.put(pKey, new long[]{resolvedFiles, resolvedMB});
-                                    if ("free".equals(pKey) && resolvedFiles == Long.MAX_VALUE) {
-                                        thresholdsUnlimited = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        long[] freeLimits = tierThresholds.get("free");
-        long freeMaxFiles = freeLimits[0];
-        long freeMaxSizeMB = freeLimits[1];
-        boolean isFreeUnlimited = !enablePricingAndPayments || isFreePromo || directFreeUnlimited || thresholdsUnlimited;
-        globalUpdates.put("isFreeUnlimited", isFreeUnlimited);
-        globalUpdates.put("tierThresholds", tierThresholds);
-        globalUpdates.put("freeMaxFiles", freeMaxFiles);
-        globalUpdates.put("freeMaxBytes", freeMaxSizeMB == Long.MAX_VALUE ? Long.MAX_VALUE : (freeMaxSizeMB * 1024L * 1024L));
-        if (!enablePricingAndPayments) {
-            globalUpdates.put("plan", "free");
-        }
-
-        if (uid == null || uid.isBlank()) {
-            UserController.updateUserProfile(globalUpdates);
-        } else {
-            UserController.updateUserProfileIfCurrent(uid, sessionVersion, globalUpdates);
-        }
-    }
-
     void applyFirestoreUserData(JSONObject fields, String uid, String token, long sessionVersion) {
-        boolean enablePricing = Boolean.TRUE.equals(UserController.getCurrentUserProfile().get("enablePricingAndPayments"));
-        String plan = getString(fields, "plan", "free");
-        if (!enablePricing) {
-            plan = "free";
-        }
         long remoteUsedFiles = getLong(fields, "usedFiles");
         long remoteTotalFiles = getLong(fields, "totalFilesProcessed");
         long remoteLifetimeFiles = getLong(fields, "lifetimeFiles");
@@ -510,14 +369,6 @@ public class FirebaseSyncService {
                 Math.max(remoteBytesProcessed, remoteTotalBytesAll))));
 
         boolean isAdmin = checkIfAdmin(uid, token);
-        boolean userUnlimited = getBoolean(fields, "unlimited", false) || getBoolean(fields, "isFreeUnlimited", false);
-
-        if (!enablePricing) {
-            plan = "free";
-        } else if (isAdmin) {
-            plan = "super";
-        }
-
         // Compare with local session usage so local progress is NEVER wiped by 0 from cloud!
         Map<String, Object> localProfile = UserController.getCurrentUserProfile();
         long localFiles = Math.max(toLong(localProfile.get("usedFiles")),
@@ -533,7 +384,6 @@ public class FirebaseSyncService {
         long bestBytes = Math.max(remoteBestBytes, localBytes);
 
         Map<String, Object> updates = new HashMap<>();
-        updates.put("plan", plan);
         updates.put("usedFiles", bestFiles);
         updates.put("usedBytes", bestBytes);
         updates.put("filesProcessed", bestFiles);
@@ -545,9 +395,6 @@ public class FirebaseSyncService {
         updates.put("lifetimeFiles", bestFiles);
         updates.put("lifetimeBytes", bestBytes);
         updates.put("isAdmin", isAdmin);
-        if (userUnlimited) {
-            updates.put("isFreeUnlimited", true);
-        }
 
         if (!UserController.updateUserProfileIfCurrent(uid, sessionVersion, updates)) {
             log.debug("Discarded Firebase user data for an inactive account.");
@@ -577,6 +424,10 @@ public class FirebaseSyncService {
      * Refreshes the ID Token using the stored refresh token against Google's Secure Token API.
      */
     private String ensureFreshIdToken(String expectedUid, long version) {
+        return ensureFreshIdToken(expectedUid, version, false);
+    }
+
+    private String ensureFreshIdToken(String expectedUid, long version, boolean requireFreshToken) {
         final String refToken;
         synchronized (UserController.class) {
             if (!UserController.isCurrentSession(expectedUid, version)) return null;
@@ -587,7 +438,7 @@ public class FirebaseSyncService {
             currentTokenUid = expectedUid;
             currentIdToken = idToken == null ? "" : idToken;
             currentRefreshToken = refToken == null ? "" : refToken;
-            if (currentRefreshToken.isBlank()) return currentIdToken;
+            if (currentRefreshToken.isBlank()) return requireFreshToken ? null : currentIdToken;
         }
 
         try {
@@ -610,6 +461,7 @@ public class FirebaseSyncService {
             log.warn("Firebase token refresh or credential save failed: {}", error.getClass().getSimpleName());
         }
 
+        if (requireFreshToken) return null;
         synchronized (UserController.class) {
             return UserController.isCurrentSession(expectedUid, version) ? this.currentIdToken : null;
         }
@@ -650,7 +502,7 @@ public class FirebaseSyncService {
         if (session == null || uid == null || uid.isBlank() || !uid.equals(session.getUid())) {
             return;
         }
-        store.saveSession(session.withNewTokens(idToken, refreshToken, System.currentTimeMillis() + 3600_000L, session.getPlan()));
+        store.saveSession(session.withNewTokens(idToken, refreshToken, System.currentTimeMillis() + 3600_000L));
     }
 
     private static long getLong(JSONObject fields, String key) {
@@ -674,26 +526,6 @@ public class FirebaseSyncService {
             }
         }
         return 0L;
-    }
-
-    private static String getString(JSONObject fields, String key, String def) {
-        if (fields.has(key)) {
-            JSONObject obj = fields.optJSONObject(key);
-            if (obj != null && obj.has("stringValue")) {
-                return obj.getString("stringValue");
-            }
-        }
-        return def;
-    }
-
-    private static boolean getBoolean(JSONObject fields, String key, boolean def) {
-        if (fields.has(key)) {
-            JSONObject obj = fields.optJSONObject(key);
-            if (obj != null && obj.has("booleanValue")) {
-                return obj.getBoolean("booleanValue");
-            }
-        }
-        return def;
     }
 
     /**
@@ -743,23 +575,27 @@ public class FirebaseSyncService {
             catch (java.io.IOException e) { return true; }
         }
     }
-    private void registerDesktopSession(String uid, String token, String email) {
+    private String desktopSessionId(String uid) {
+        // Stable for this account during one app run, even if a previous account's record still exists.
+        var id = java.util.UUID.nameUUIDFromBytes((sessionSeed + uid).getBytes(StandardCharsets.UTF_8));
+        return "desktop-" + id.toString().replace("-", "").substring(0, 16);
+    }
+
+    JSONObject desktopSessionFields(String uid, long now) {
+        JSONObject fields = new JSONObject();
+        fields.put("uid", new JSONObject().put("stringValue", uid));
+        fields.put("sessionId", new JSONObject().put("stringValue", desktopSessionId(uid)));
+        fields.put("status", new JSONObject().put("stringValue", "active"));
+        fields.put("createdAt", new JSONObject().put("integerValue", String.valueOf(now)));
+        fields.put("lastSeen", new JSONObject().put("integerValue", String.valueOf(now)));
+        return fields;
+    }
+
+    private void registerDesktopSession(String uid, String token) {
         if (uid == null || uid.isBlank() || token == null || token.isBlank()) return;
         try {
-            long now = System.currentTimeMillis();
-            String hostName;
-            try { hostName = java.net.InetAddress.getLocalHost().getHostName(); } catch (Exception ignored) { hostName = "Desktop"; }
-            String os = System.getProperty("os.name", "Desktop");
-            String url = getFirestoreBaseUrl() + "/active_sessions/" + URLEncoder.encode(desktopSessionId, StandardCharsets.UTF_8);
-            JSONObject fields = new JSONObject();
-            fields.put("uid", new JSONObject().put("stringValue", uid));
-            fields.put("sessionId", new JSONObject().put("stringValue", desktopSessionId));
-            fields.put("deviceName", new JSONObject().put("stringValue", hostName + " (" + os + ")"));
-            fields.put("userAgent", new JSONObject().put("stringValue", "TakeoutFix-Desktop/" + com.takeoutfix.shared.util.AppVersion.getVersion() + " (" + os + ")"));
-            if (email != null && !email.isBlank()) fields.put("email", new JSONObject().put("stringValue", email));
-            fields.put("status", new JSONObject().put("stringValue", "active"));
-            fields.put("createdAt", new JSONObject().put("integerValue", String.valueOf(now)));
-            fields.put("lastSeen", new JSONObject().put("integerValue", String.valueOf(now)));
+            String url = getFirestoreBaseUrl() + "/active_sessions/" + desktopSessionId(uid);
+            JSONObject fields = desktopSessionFields(uid, System.currentTimeMillis());
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .header("Authorization", "Bearer " + token)
@@ -767,36 +603,50 @@ public class FirebaseSyncService {
                     .timeout(Duration.ofSeconds(6))
                     .method("PATCH", HttpRequest.BodyPublishers.ofString(new JSONObject().put("fields", fields).toString()))
                     .build();
-            httpClient.sendAsync(req, HttpResponse.BodyHandlers.discarding());
-        } catch (Exception ignored) {}
+            httpClient.sendAsync(req, HttpResponse.BodyHandlers.discarding()).whenComplete((response, error) -> {
+                if (error != null || response.statusCode() / 100 != 2) log.debug("Desktop session registration failed.");
+            });
+        } catch (RuntimeException e) {
+            log.debug("Could not prepare desktop session registration: {}", e.getClass().getSimpleName());
+        }
     }
 
     public void clearDesktopSession() {
         try {
-            Map<String, Object> profile = UserController.getCurrentUserProfile();
-            Object id = profile.getOrDefault("uid", profile.get("googleId"));
-            if (!(id instanceof String uid) || uid.isBlank()) return;
-            String token = currentIdToken;
-            if (token == null || token.isBlank()) return;
-            String url = getFirestoreBaseUrl() + "/active_sessions/" + URLEncoder.encode(desktopSessionId, StandardCharsets.UTF_8);
+            final String token;
+            final String sessionId;
+            synchronized (UserController.class) {
+                Map<String, Object> profile = UserController.getCurrentUserProfile();
+                Object id = profile.getOrDefault("uid", profile.get("googleId"));
+                if (!(id instanceof String uid) || uid.isBlank() || !uid.equals(currentTokenUid)) return;
+                token = currentIdToken;
+                if (token == null || token.isBlank()) return;
+                sessionId = desktopSessionId(uid);
+            }
+            String url = getFirestoreBaseUrl() + "/active_sessions/" + sessionId;
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .header("Authorization", "Bearer " + token)
                     .timeout(Duration.ofSeconds(4))
                     .DELETE()
                     .build();
-            httpClient.send(req, HttpResponse.BodyHandlers.discarding());
-        } catch (Exception ignored) {}
+            var response = httpClient.send(req, HttpResponse.BodyHandlers.discarding());
+            if (response.statusCode() / 100 != 2) log.debug("Desktop session cleanup failed.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            log.debug("Desktop session cleanup failed: {}", e.getClass().getSimpleName());
+        }
     }
 
     /**
      * Syncs a completed desktop restoration summary to Firestore recoveries/{uuid}.
      */
-    public boolean pushRecoveryToCloud(int scanned, int matched, int unmatched, int errors, long bytesProcessed, long durationMs) {
+    public boolean pushRecoveryToCloud(java.nio.file.Path activityOwner, int scanned, int matched, int unmatched, int errors, long bytesProcessed, long durationMs) {
         final String uid;
         final long version;
         synchronized (UserController.class) {
-            if (!UserController.hasSignedInCredentials()) return false;
+            if (!UserController.hasSignedInCredentials() || !UserController.activityDirectory().equals(activityOwner)) return false;
             Map<String, Object> profile = UserController.getCurrentUserProfile();
             Object id = profile.getOrDefault("uid", profile.get("googleId"));
             if (!(id instanceof String value) || value.isBlank()) return false;

@@ -10,6 +10,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RestorationCheckpointTest {
     @Test
+    void checkpointRequiresOneCompleteUtf8Document(@TempDir Path root) throws Exception {
+        Path source = Files.createDirectory(root.resolve("旅の写真"));
+        RestorationCheckpoint checkpoint = RestorationCheckpoint.load(root.toFile(), source.toFile());
+        checkpoint.flush(false);
+        Path file = root.resolve(RestorationCheckpoint.CHECKPOINT_FILENAME);
+        String saved = Files.readString(file);
+        Files.writeString(file, saved + "\r\n ");
+        assertDoesNotThrow(() -> RestorationCheckpoint.load(root.toFile(), source.toFile()));
+        for (String tail : new String[]{"{}", "\0", "broken"}) {
+            Files.writeString(file, saved + tail);
+            assertThrows(IllegalStateException.class, () -> RestorationCheckpoint.load(root.toFile(), source.toFile()));
+        }
+        Files.writeString(file, saved);
+        Files.write(file, new byte[]{(byte) 0xFF}, java.nio.file.StandardOpenOption.APPEND);
+        assertThrows(IllegalStateException.class, () -> RestorationCheckpoint.load(root.toFile(), source.toFile()));
+    }
+
+    @Test
     void unexpectedCheckpointCreatedAfterLoadIsNotOverwrittenOrDeleted(@TempDir Path root) throws Exception {
         RestorationCheckpoint checkpoint = RestorationCheckpoint.load(root.toFile(), root.toFile());
         Path existing = Files.writeString(root.resolve(RestorationCheckpoint.CHECKPOINT_FILENAME), "keep this file");
@@ -22,6 +40,28 @@ class RestorationCheckpointTest {
         Files.delete(existing);
         checkpoint.flush(false);
         assertFalse(checkpoint.hasFlushFailed());
+    }
+
+    @Test
+    void olderRestoreCannotReplaceOrDeleteAnotherRunsCheckpoint(@TempDir Path root) throws Exception {
+        Path source = Files.createDirectory(root.resolve("source"));
+        Files.writeString(source.resolve("photo.jpg"), "source");
+        Path output = Files.writeString(root.resolve("photo.jpg"), "restored");
+        Path file = root.resolve(RestorationCheckpoint.CHECKPOINT_FILENAME);
+        var first = RestorationCheckpoint.load(root.toFile(), source.toFile());
+        first.flush(false);
+        var second = RestorationCheckpoint.load(root.toFile(), source.toFile());
+        second.recordCompletedFile("photo.jpg", true, false, false, 6, output);
+        second.flush(false);
+        assertFalse(second.hasFlushFailed());
+        String latest = Files.readString(file);
+        first.flush(true);
+        assertTrue(first.hasFlushFailed());
+        first.deleteCheckpointFile();
+        assertEquals(latest, Files.readString(file));
+        assertTrue(RestorationCheckpoint.load(root.toFile(), source.toFile()).isFileAlreadyProcessed("photo.jpg"));
+        second.deleteCheckpointFile();
+        assertFalse(Files.exists(file));
     }
 
     @Test
@@ -181,6 +221,26 @@ class RestorationCheckpointTest {
         checkpoint.flush(false);
         assertTrue(RestorationCheckpoint.load(outputDir.toFile(), sourceDir.toFile(), "organize=true").isFileAlreadyProcessed("photo.jpg"));
         assertThrows(IllegalStateException.class, () -> RestorationCheckpoint.load(outputDir.toFile(), sourceDir.toFile(), "organize=false"));
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    void oversizedSidecarIsNotReadButReplacingItStopsResume(@TempDir Path root) throws Exception {
+        Path source = Files.createDirectory(root.resolve("source"));
+        Files.writeString(source.resolve("photo.jpg"), "source");
+        Path output = Files.writeString(root.resolve("photo.jpg"), "copy");
+        Path sidecar = Files.write(source.resolve("photo.jpg.json"), new byte[TakeoutSidecar.MAX_BYTES + 1]);
+        try (var channel = java.nio.channels.FileChannel.open(sidecar, java.nio.file.StandardOpenOption.WRITE);
+             var lock = channel.lock()) {
+            assertTrue(lock.isValid());
+            var checkpoint = RestorationCheckpoint.load(root.toFile(), source.toFile());
+            checkpoint.recordCompletedFile("photo.jpg", false, true, false, 6, output);
+            checkpoint.flush(false);
+            assertFalse(checkpoint.hasFlushFailed());
+            assertTrue(RestorationCheckpoint.load(root.toFile(), source.toFile()).isFileAlreadyProcessed("photo.jpg"));
+        }
+        Files.writeString(sidecar, "{}");
+        assertThrows(IllegalStateException.class, () -> RestorationCheckpoint.load(root.toFile(), source.toFile()));
     }
 
     @Test

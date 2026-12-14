@@ -19,7 +19,6 @@ import org.springframework.stereotype.Service;
  * - Exchanges Google OAuth credentials for Firebase ID token and Refresh token
  * - Refreshes expired Firebase ID tokens
  * - Looks up account details using Firebase Identity Toolkit
- * - Fetches user plan and profile from Cloud Firestore
  */
 @Service
 public class FirebaseTokenService {
@@ -40,10 +39,6 @@ public class FirebaseTokenService {
 
     private static String getRefreshEndpoint() {
         return "https://securetoken.googleapis.com/v1/token?key=" + FirebaseConfig.getApiKey();
-    }
-
-    private static String getFirestoreUserEndpoint() {
-        return "https://firestore.googleapis.com/v1/projects/" + FirebaseConfig.getProjectId() + "/databases/(default)/documents/users/";
     }
 
     private final HttpClient httpClient;
@@ -79,10 +74,10 @@ public class FirebaseTokenService {
             String email = account.optString("email", "");
             String displayName = account.optString("displayName", "");
             String photoUrl = account.optString("photoUrl", "");
-            String plan = fetchPlanFromFirestore(verifiedUid, idToken);
             long expiresAt = System.currentTimeMillis() + 3600_000L;
 
-            return new AuthSession(verifiedUid, email, displayName, photoUrl, idToken, refreshToken, plan, expiresAt);
+            // The website supports multiple methods. An account lookup alone cannot identify this sign-in.
+            return new AuthSession(verifiedUid, email, displayName, photoUrl, idToken, refreshToken, expiresAt, "unknown");
         }
 
         // If an OAuth authorization code was received directly from accounts.google.com
@@ -168,7 +163,7 @@ public class FirebaseTokenService {
 
     AuthSession sessionFromGoogleResponse(JSONObject response) throws AuthException {
         if (!response.isNull("mfaPendingCredential")) {
-            throw new AuthException("This account requires a second factor. Choose Sign in on the website.");
+            throw new AuthException.SecondFactorRequired();
         }
         for (String field : new String[]{"localId", "email", "idToken", "refreshToken"}) {
             if (!(response.opt(field) instanceof String value) || value.isBlank()) {
@@ -183,7 +178,7 @@ public class FirebaseTokenService {
         String photoUrl = response.optString("photoUrl", "");
         long expiresAt = System.currentTimeMillis() + response.optLong("expiresIn", 3600L) * 1000L;
         return new AuthSession(uid, email, displayName, photoUrl, idToken, refreshToken,
-                fetchPlanFromFirestore(uid, idToken), expiresAt);
+                expiresAt);
     }
 
     /**
@@ -214,7 +209,7 @@ public class FirebaseTokenService {
         }
 
         try {
-            String formBody = "grant_type=refresh_token&refresh_token=" + session.getRefreshToken();
+            String formBody = "grant_type=refresh_token&refresh_token=" + java.net.URLEncoder.encode(session.getRefreshToken(), StandardCharsets.UTF_8);
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(getRefreshEndpoint()))
                     .timeout(Duration.ofSeconds(12))
@@ -225,12 +220,7 @@ public class FirebaseTokenService {
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             int status = response.statusCode();
-            if (status >= 300 && status < 400) {
-                throw new AuthException("Firebase token renewal received an unexpected redirect (HTTP " + status + ")");
-            }
-            if (status != 200) {
-                throw new AuthException("Firebase refresh token rejected (HTTP " + status + ")");
-            }
+            checkRefreshResponse(status, response.body());
 
             JSONObject res = new JSONObject(response.body());
             String newIdToken = res.optString("id_token", "");
@@ -242,13 +232,27 @@ public class FirebaseTokenService {
                 throw new AuthException("Firebase refresh response does not match the signed-in account.");
             }
 
-            String plan = fetchPlanFromFirestore(uid, newIdToken);
-            return session.withNewTokens(newIdToken, newRefreshToken, newExpiresAt, plan);
+            return session.withNewTokens(newIdToken, newRefreshToken, newExpiresAt);
         } catch (AuthException ae) {
             throw ae;
         } catch (Exception e) {
             throw new AuthException("Failed to renew Firebase ID token.", e);
         }
+    }
+
+    static void checkRefreshResponse(int status, String body) throws AuthException {
+        if (status == 200) return;
+        if (status == 400) {
+            try {
+                String code = new JSONObject(body).getJSONObject("error").optString("message", "");
+                if (java.util.Set.of("TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND", "INVALID_REFRESH_TOKEN").contains(code)) {
+                    throw new AuthException.RefreshRejected();
+                }
+            } catch (org.json.JSONException ignored) {
+                // An unexpected response is not evidence that the account was revoked.
+            }
+        }
+        throw new AuthException("Firebase token renewal is temporarily unavailable (HTTP " + status + ").");
     }
 
     /**
@@ -297,36 +301,4 @@ public class FirebaseTokenService {
         }
     }
 
-    /**
-     * Fetches user tier/plan from Cloud Firestore.
-     */
-    public String fetchPlanFromFirestore(String uid, String idToken) {
-        if (uid == null || uid.isBlank()) return "free";
-
-        try {
-            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
-                    .uri(URI.create(getFirestoreUserEndpoint() + uid))
-                    .timeout(Duration.ofSeconds(6))
-                    .header("Accept", "application/json")
-                    .GET();
-
-            if (idToken != null && !idToken.isBlank()) {
-                reqBuilder.header("Authorization", "Bearer " + idToken);
-            }
-
-            HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 200) {
-                JSONObject doc = new JSONObject(response.body());
-                if (doc.has("fields")) {
-                    JSONObject fields = doc.getJSONObject("fields");
-                    if (fields.has("plan") && fields.getJSONObject("plan").has("stringValue")) {
-                        return fields.getJSONObject("plan").getString("stringValue");
-                    }
-                }
-            }
-        } catch (Exception e) {
-            log.debug("Firestore plan lookup failed: {}", e.getClass().getSimpleName());
-        }
-        return "free";
-    }
 }

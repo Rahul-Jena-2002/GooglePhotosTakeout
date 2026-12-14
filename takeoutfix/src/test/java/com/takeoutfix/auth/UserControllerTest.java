@@ -23,7 +23,6 @@ class UserControllerTest {
         Map<String, Object> input = Map.of(
                 "uid", "user_123",
                 "email", "alice@example.com",
-                "plan", "super",
                 "usedFiles", 42L
         );
 
@@ -32,7 +31,6 @@ class UserControllerTest {
         Map<String, Object> body = UserController.getCurrentUserProfile();
         assertNotNull(body);
         assertEquals("alice@example.com", body.get("email"));
-        assertEquals("super", body.get("plan"));
         assertEquals(42L, body.get("usedFiles"));
     }
 

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import com.takeoutfix.restore.PowerManager;
+import com.takeoutfix.shared.history.RunResultsParser;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -98,81 +99,14 @@ class RealPhotoRestorationTest {
     }
 
     @Test
-    void laterZipFailureKeepsAndChargesOnlyFinishedPart() throws Exception {
-        Path input = Files.createDirectory(tempDir.resolve("partial-input"));
-        Path output = Files.createDirectory(tempDir.resolve("partial-output"));
-        assertTrue(ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "jpg", input.resolve("a.jpg").toFile()));
-        Files.copy(input.resolve("a.jpg"), input.resolve("b.jpg"));
-        var reserved = new java.util.concurrent.atomic.AtomicBoolean();
-        var charged = new java.util.concurrent.atomic.AtomicInteger();
-        var released = new java.util.concurrent.atomic.AtomicInteger();
-        String oldHome = System.getProperty("user.home");
-        System.setProperty("user.home", tempDir.toString());
-        NativeExifToolEngine engine = new NativeExifToolEngine();
-        ExtractionService service = new ExtractionService(engine) {
-            @Override public boolean isGuestUser() { return true; }
-            @Override protected com.takeoutfix.auth.GuestQuotaStore.ReservationAttempt tryReserveGuestBytes(long bytes) {
-                boolean acquired = reserved.compareAndSet(false, true);
-                return new com.takeoutfix.auth.GuestQuotaStore.ReservationAttempt(acquired
-                        ? com.takeoutfix.auth.GuestQuotaStore.ReservationStatus.RESERVED
-                        : com.takeoutfix.auth.GuestQuotaStore.ReservationStatus.WAIT, acquired ? new Object() : null);
-            }
-            @Override protected void finishGuestReservation(Object token, boolean completed) {
-                if (completed) charged.incrementAndGet(); else released.incrementAndGet();
-                reserved.set(false);
-            }
-        };
-        var fileService = ExtractionService.class.getDeclaredField("fileService");
-        fileService.setAccessible(true);
-        fileService.set(service, new FileOperationService() {
-            @Override public Path finishArchivePart(Path partial, int part) throws java.io.IOException {
-                if (part == 2) throw new java.io.IOException("Synthetic second-part failure");
-                return super.finishArchivePart(partial, part);
-            }
-        });
-        try {
-            assertThrows(java.util.concurrent.ExecutionException.class, () -> service.startExtraction(
-                    input.toString(), output.toString(), PowerManager.PostAction.KEEP_AWAKE_ONLY,
-                    Optional.empty(), false, true, -1, 0, false, false).get(30, TimeUnit.SECONDS));
-            assertEquals(1, charged.get());
-            assertEquals(1, released.get());
-            assertEquals(Files.size(input.resolve("a.jpg")), service.getProcessedBytes(),
-                    "Only finished archive parts contribute to reported bytes");
-            try (var paths = Files.walk(output)) {
-                var archives = paths.filter(path -> path.toString().endsWith(".zip")).toList();
-                assertEquals(1, archives.size());
-                try (ZipFile zip = new ZipFile(archives.get(0).toFile())) { assertEquals(1, zip.size()); }
-            }
-        } finally {
-            service.cancel();
-            var field = ExtractionService.class.getDeclaredField("masterExecutor");
-            field.setAccessible(true);
-            ((ExecutorService) field.get(service)).shutdownNow();
-            engine.cleanup();
-            System.setProperty("user.home", oldHome);
-        }
-    }
-
-    @Test
-    void failedZipFinalizationReleasesGuestReservation() throws Exception {
+    void failedZipFinalizationDoesNotComplete() throws Exception {
         Path input = Files.createDirectory(tempDir.resolve("failed-input"));
         Path output = Files.createDirectory(tempDir.resolve("failed-output"));
         assertTrue(ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "jpg", input.resolve("photo.jpg").toFile()));
-        var charged = new java.util.concurrent.atomic.AtomicInteger();
-        var released = new java.util.concurrent.atomic.AtomicInteger();
         String oldHome = System.getProperty("user.home");
         System.setProperty("user.home", tempDir.toString());
         NativeExifToolEngine engine = new NativeExifToolEngine();
-        ExtractionService service = new ExtractionService(engine) {
-            @Override public boolean isGuestUser() { return true; }
-            @Override protected com.takeoutfix.auth.GuestQuotaStore.ReservationAttempt tryReserveGuestBytes(long bytes) {
-                return new com.takeoutfix.auth.GuestQuotaStore.ReservationAttempt(
-                        com.takeoutfix.auth.GuestQuotaStore.ReservationStatus.RESERVED, new Object());
-            }
-            @Override protected void finishGuestReservation(Object token, boolean completed) {
-                if (completed) charged.incrementAndGet(); else released.incrementAndGet();
-            }
-        };
+        ExtractionService service = new ExtractionService(engine);
         var fileService = ExtractionService.class.getDeclaredField("fileService");
         fileService.setAccessible(true);
         fileService.set(service, new FileOperationService() {
@@ -184,8 +118,6 @@ class RealPhotoRestorationTest {
             assertThrows(java.util.concurrent.ExecutionException.class, () -> service.startExtraction(
                     input.toString(), output.toString(), PowerManager.PostAction.KEEP_AWAKE_ONLY,
                     Optional.empty(), false, true, -1, 0, false, false).get(30, TimeUnit.SECONDS));
-            assertEquals(0, charged.get());
-            assertEquals(1, released.get());
         } finally {
             var field = ExtractionService.class.getDeclaredField("masterExecutor");
             field.setAccessible(true);
@@ -196,97 +128,17 @@ class RealPhotoRestorationTest {
     }
 
     @Test
-    void zipFinalizesWhenAnotherFileWaitsForQuota() throws Exception {
-        Path input = Files.createDirectory(tempDir.resolve("waiting-input"));
-        Path output = Files.createDirectory(tempDir.resolve("waiting-output"));
-        Path existingArchive = output.resolve("Restored_Takeout_Part1.zip");
-        byte[] existingBytes = "existing archive".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        Files.write(existingArchive, existingBytes);
-        Files.createFile(input.resolve("a.jpg"));
-        assertTrue(ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "jpg", input.resolve("b.jpg").toFile()));
-        var reserved = new java.util.concurrent.atomic.AtomicBoolean();
-        var charged = new java.util.concurrent.atomic.AtomicInteger();
-        var committedFiles = new java.util.concurrent.atomic.AtomicLong();
-        var committedBytes = new java.util.concurrent.atomic.AtomicLong();
-        var filesAtStop = new java.util.concurrent.atomic.AtomicLong(-1);
-        String oldHome = System.getProperty("user.home");
-        System.setProperty("user.home", tempDir.toString());
-        NativeExifToolEngine engine = new NativeExifToolEngine();
-        ExtractionService service = new ExtractionService(engine) {
-            @Override public boolean isGuestUser() { return true; }
-            @Override protected com.takeoutfix.auth.GuestQuotaStore.ReservationAttempt tryReserveGuestBytes(long bytes) {
-                boolean acquired = reserved.compareAndSet(false, true);
-                return new com.takeoutfix.auth.GuestQuotaStore.ReservationAttempt(acquired
-                        ? com.takeoutfix.auth.GuestQuotaStore.ReservationStatus.RESERVED
-                        : com.takeoutfix.auth.GuestQuotaStore.ReservationStatus.WAIT, acquired ? new Object() : null);
-            }
-            @Override protected void finishGuestReservation(Object token, boolean completed) {
-                if (completed) charged.incrementAndGet();
-                reserved.set(false);
-            }
-        };
-        service.addRestorationListener(new ExtractionService.RestorationListener() {
-            @Override public void onLog(String level, String message) {}
-            @Override public void onProgress(int processed, int total, long bytes, String action) {}
-            @Override public void onStats(int scanned, int total, int restoredCount, int unmatched, int errors) {}
-            @Override public void onUsageCommitted(long files, long bytes) {
-                committedFiles.addAndGet(files);
-                committedBytes.addAndGet(bytes);
-            }
-            @Override public void onStopped() { filesAtStop.set(committedFiles.get()); }
-        });
-        try {
-            service.startExtraction(input.toString(), output.toString(), PowerManager.PostAction.KEEP_AWAKE_ONLY,
-                    Optional.empty(), false, true, -1, 0, false, false).get(30, TimeUnit.SECONDS);
-            assertEquals(2, charged.get());
-            assertEquals(2, committedFiles.get());
-            assertEquals(2, filesAtStop.get(), "Stop notification must follow committed usage");
-            assertEquals(Files.size(input.resolve("b.jpg")), committedBytes.get());
-            try (var paths = Files.walk(output)) {
-                var archives = paths.filter(path -> path.toString().endsWith(".zip") && !path.equals(existingArchive)).toList();
-                assertEquals(2, archives.size());
-                var names = new java.util.HashSet<String>();
-                for (Path archive : archives) {
-                    try (ZipFile zip = new ZipFile(archive.toFile())) {
-                        assertEquals(1, zip.size());
-                        zip.stream().forEach(entry -> names.add(entry.getName()));
-                    }
-                }
-                assertEquals(java.util.Set.of("waiting-input/a.jpg", "waiting-input/b.jpg"), names);
-            }
-            assertArrayEquals(existingBytes, Files.readAllBytes(existingArchive));
-        } finally {
-            service.cancel();
-            var field = ExtractionService.class.getDeclaredField("masterExecutor");
-            field.setAccessible(true);
-            ((ExecutorService) field.get(service)).shutdownNow();
-            engine.cleanup();
-            System.setProperty("user.home", oldHome);
-        }
-    }
-
-    @Test
-    void cancelledZipDoesNotChargeUnfinishedEntries() throws Exception {
-        Path input = Files.createDirectory(tempDir.resolve("quota-input"));
-        Path output = Files.createDirectory(tempDir.resolve("quota-output"));
+    void cancelledZipDoesNotCountUnfinishedEntries() throws Exception {
+        Path input = Files.createDirectory(tempDir.resolve("cancel-input"));
+        Path output = Files.createDirectory(tempDir.resolve("cancel-output"));
         assertTrue(ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "jpg", input.resolve("photo.jpg").toFile()));
-        var charged = new java.util.concurrent.atomic.AtomicInteger();
         var committedFiles = new java.util.concurrent.atomic.AtomicLong();
         var filesAtStop = new java.util.concurrent.atomic.AtomicLong(-1);
         var reportedCopies = new java.util.concurrent.atomic.AtomicInteger();
         String oldHome = System.getProperty("user.home");
         System.setProperty("user.home", tempDir.toString());
         NativeExifToolEngine engine = new NativeExifToolEngine();
-        ExtractionService service = new ExtractionService(engine) {
-            @Override public boolean isGuestUser() { return true; }
-            @Override protected com.takeoutfix.auth.GuestQuotaStore.ReservationAttempt tryReserveGuestBytes(long bytes) {
-                return new com.takeoutfix.auth.GuestQuotaStore.ReservationAttempt(
-                        com.takeoutfix.auth.GuestQuotaStore.ReservationStatus.RESERVED, new Object());
-            }
-            @Override protected void finishGuestReservation(Object token, boolean completed) {
-                if (completed) charged.incrementAndGet();
-            }
-        };
+        ExtractionService service = new ExtractionService(engine);
         service.addRestorationListener(new ExtractionService.RestorationListener() {
             @Override public void onLog(String level, String message) { if (message.startsWith("Added ")) service.cancel(); }
             @Override public void onProgress(int processed, int total, long bytes, String action) {}
@@ -300,7 +152,6 @@ class RealPhotoRestorationTest {
             service.startExtraction(input.toString(), output.toString(), PowerManager.PostAction.KEEP_AWAKE_ONLY,
                     Optional.empty(), false, true, -1, 0, false, false).get(30, TimeUnit.SECONDS);
             assertTrue(service.isCancelled());
-            assertEquals(0, charged.get(), "An unfinished ZIP must not consume guest quota");
             assertEquals(0, committedFiles.get(), "An unfinished ZIP must not count as completed output");
             assertEquals(0, reportedCopies.get(), "An unfinished ZIP must not appear in the results");
             assertEquals(0, service.getProcessedBytes());
@@ -369,7 +220,6 @@ class RealPhotoRestorationTest {
         System.setProperty("java.awt.headless", "true");
         NativeExifToolEngine engine = new NativeExifToolEngine();
         ExtractionService service = new ExtractionService(engine) {
-            @Override public boolean isGuestUser() { return false; }
         };
         var committedFiles = new java.util.concurrent.atomic.AtomicLong();
         var committedBytes = new java.util.concurrent.atomic.AtomicLong();
@@ -396,6 +246,14 @@ class RealPhotoRestorationTest {
             JSONObject tags = new JSONArray(json).getJSONObject(0);
             assertEquals("2021:01:01 00:00:00", tags.getString("DateTimeOriginal"));
             assertEquals("Folder test", tags.getString("ImageDescription"));
+            try (var files = Files.list(restored.getParent())) {
+                Path report = files.filter(path -> path.getFileName().toString().startsWith("restoration_log-"))
+                        .findFirst().orElseThrow();
+                var entry = RunResultsParser.parseLog(report).entries().stream()
+                        .filter(result -> result.fileName().equals("photo.jpg")).findFirst().orElseThrow();
+                assertEquals(report.getParent().relativize(restored).toString(), entry.destRelative());
+                assertEquals(restored.toRealPath().toFile(), entry.resolvedOutputFile());
+            }
             assertArrayEquals(original, Files.readAllBytes(photo));
             Path unmatchedOutput;
             try (var paths = Files.walk(destination)) {

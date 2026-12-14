@@ -5,7 +5,9 @@ import com.takeoutfix.restore.infrastructure.FileOperationService;
 import com.takeoutfix.restore.infrastructure.MediaScanner;
 import com.takeoutfix.restore.infrastructure.MetadataMatcher;
 import com.takeoutfix.restore.infrastructure.NativeExifToolEngine;
+import com.takeoutfix.restore.infrastructure.TakeoutZipExtractor;
 import com.takeoutfix.restore.infrastructure.TimestampRestorer;
+import com.takeoutfix.shared.history.RunResultsParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -39,8 +41,93 @@ class TakeoutEdgeCasesIntegrationTest {
     @Test
     void restoresCorpusAndVerifiesEmbeddedDates(@TempDir Path output) throws Exception {
         String corpusPath = System.getProperty("takeoutfix.test.corpus", "");
-        assumeTrue(!corpusPath.isBlank(), "Set takeoutfix.test.corpus to a local Takeout test folder");
-        Path source = Path.of(corpusPath).toRealPath();
+        if (!corpusPath.isBlank()) {
+            verifyCorpus(Path.of(corpusPath).toRealPath(), output);
+            return;
+        }
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"), "Set takeoutfix.test.corpus to a local Takeout test folder");
+        Path samples = Path.of("../webapp/public/samples");
+        Path extracted = new TakeoutZipExtractor().extractAll(List.of(
+                samples.resolve("split-takeout-001.zip").toFile(),
+                samples.resolve("split-takeout-002.zip").toFile()), ignored -> {});
+        try {
+            assertEquals(2, verifyCorpus(extracted.toRealPath(), output), "Both practice photos must have restored dates");
+        } finally {
+            TakeoutZipExtractor.deleteRecursively(extracted);
+        }
+    }
+
+    @Test
+    void reviews1970VideoWithAndWithoutCreationFallback(@TempDir Path temp) throws Exception {
+        Path source = Files.createDirectory(temp.resolve("input"));
+        Path video = source.resolve("sample.3gp.mp4");
+        Path json = source.resolve("sample.3gp.mp4.supplemental-metadata.json");
+        String sample = System.getenv("TAKEOUT_TEST_1970_MP4");
+        if (sample != null) {
+            Files.copy(Path.of(sample), video);
+            System.out.println("Testing copied MP4, bytes: " + Files.size(video));
+            Files.copy(Path.of(sample + ".supplemental-metadata.json"), json);
+        } else {
+            Process encoder;
+            try {
+                encoder = new ProcessBuilder("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                        "color=blue:size=320x180", "-frames:v", "1", "-c:v", "mpeg4", video.toString()).start();
+            } catch (java.io.IOException missing) {
+                org.junit.jupiter.api.Assumptions.assumeTrue(false, "Requires FFmpeg or a test MP4");
+                return;
+            }
+            try {
+                assertTrue(encoder.waitFor(10, TimeUnit.SECONDS));
+                assertEquals(0, encoder.exitValue());
+            } finally {
+                if (encoder.isAlive()) encoder.destroyForcibly();
+            }
+            Files.writeString(json, """
+                    {"photoTakenTime":{"timestamp":"260216"},"creationTime":{"timestamp":"1701533422"}}
+                    """);
+        }
+        var before = sourceHashes(source);
+        var engine = new NativeExifToolEngine();
+        try {
+            for (boolean fallback : List.of(false, true)) {
+                Path output = Files.createDirectory(temp.resolve(fallback ? "fallback" : "kept"));
+                var service = new ExtractionService(engine) {};
+                service.setRestorePolicies(ExtractionService.EditedPolicy.KEEP_BOTH, true, fallback);
+                service.startExtraction(source.toString(), output.toString(), PowerManager.PostAction.KEEP_AWAKE_ONLY,
+                        Optional.empty(), false, false, -1, 0, false, false).get(60, TimeUnit.SECONDS);
+                assertEquals(1, service.getDateReviewCount());
+                Path root = FileOperationService.resolveRestoreDirectory(source.toFile(), output.toFile()).toPath();
+                try (var files = Files.list(root)) {
+                    var report = RunResultsParser.parseLog(files.filter(f -> f.toString().endsWith(".log")).findFirst().orElseThrow());
+                    assertEquals(1, report.entries().size());
+                    assertEquals(1, report.reviewCount());
+                    assertEquals(RunResultsParser.Outcome.NEEDS_REVIEW, report.entries().getFirst().outcome());
+                    assertEquals(fallback, report.entries().getFirst().detail().contains("creation date"));
+                }
+                var tags = new org.json.JSONArray(String.join("\n", engine.executeWithOutput(List.of(
+                        "-j", "-G1", "-a", "-s", "-time:all", root.resolve(video.getFileName()).toString())))).getJSONObject(0);
+                String expected = fallback ? "2023:12:02 16:10:22" : "1970:01:04 00:16:56";
+                for (String key : List.of("QuickTime:CreateDate", "QuickTime:ModifyDate", "Track1:TrackCreateDate",
+                        "Track1:MediaCreateDate", "Track1:MediaModifyDate", "Track1:TrackModifyDate")) {
+                    assertEquals(expected, tags.getString(key), key);
+                }
+                for (String key : List.of("Keys:CreationDate", "UserData:DateTimeOriginal", "XMP-exif:DateTimeOriginal",
+                        "XMP-xmp:CreateDate", "XMP-xmp:ModifyDate")) {
+                    assertEquals(expected + "Z", tags.getString(key).replace("+00:00", "Z"), key);
+                }
+                if (tags.has("Track2:MediaCreateDate")) {
+                    for (String key : List.of("Track2:MediaCreateDate", "Track2:MediaModifyDate", "Track2:TrackCreateDate", "Track2:TrackModifyDate")) {
+                        assertEquals(expected, tags.getString(key), key);
+                    }
+                }
+                assertEquals(before, sourceHashes(source));
+            }
+        } finally {
+            engine.cleanup();
+        }
+    }
+
+    private int verifyCorpus(Path source, Path output) throws Exception {
         assertTrue(Files.isDirectory(source), "The selected corpus must be a directory");
 
         var scanner = new MediaScanner();
@@ -49,7 +136,6 @@ class TakeoutEdgeCasesIntegrationTest {
         Map<Path, String> originalHashes = sourceHashes(source);
         var engine = new NativeExifToolEngine();
         var service = new ExtractionService(engine) {
-            @Override public boolean isGuestUser() { return false; }
         };
         var errors = new AtomicInteger();
         service.addRestorationListener(new ExtractionService.RestorationListener() {
@@ -100,6 +186,7 @@ class TakeoutEdgeCasesIntegrationTest {
             assertEquals(originalHashes, sourceHashes(source), "Source files changed during restoration");
             System.out.printf("Corpus copies: %d. Embedded dates verified: %d. Source files unchanged: %d.%n",
                     originals.size(), datesVerified, originalHashes.size());
+            return datesVerified;
         } finally {
             engine.cleanup();
         }

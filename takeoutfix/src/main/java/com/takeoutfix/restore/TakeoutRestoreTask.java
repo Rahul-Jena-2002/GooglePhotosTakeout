@@ -1,5 +1,6 @@
 package com.takeoutfix.restore;
 
+import com.takeoutfix.auth.UserController;
 import com.takeoutfix.restore.infrastructure.ExtractionService;
 import com.takeoutfix.task.BackgroundTask;
 
@@ -30,8 +31,10 @@ public class TakeoutRestoreTask extends BackgroundTask {
 
     private volatile Future<?> extractionFuture;
     private volatile Path reportPath;
+    private final Path activityDirectory = UserController.activityDirectory();
 
     public Path getReportPath() { return reportPath; }
+    Path getActivityDirectory() { return activityDirectory; }
 
     public TakeoutRestoreTask(ExtractionService extractionService,
                               String inputPath,
@@ -106,11 +109,6 @@ public class TakeoutRestoreTask extends BackgroundTask {
                 reportedErrors.accumulateAndGet(errors, Math::max);
             }
 
-            @Override
-            public void onGuestLimitReached() {
-                setState(TaskState.PAUSED);
-                setStatusMessage("The next file exceeds your remaining guest allowance. Sign in to continue.");
-            }
         };
 
         extractionService.addRestorationListener(listener);

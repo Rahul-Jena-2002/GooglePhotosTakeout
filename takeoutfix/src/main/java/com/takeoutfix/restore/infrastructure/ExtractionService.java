@@ -21,8 +21,6 @@ import com.takeoutfix.shared.util.FilenameDateParser;
 import com.takeoutfix.restore.PowerManager;
 import com.takeoutfix.restore.SessionStatsService;
 
-import com.takeoutfix.auth.UserController;
-import com.takeoutfix.auth.GuestQuotaStore;
 
 @Service
 public class ExtractionService {
@@ -82,7 +80,13 @@ public class ExtractionService {
     private volatile EditedPolicy editedPolicy = EditedPolicy.KEEP_BOTH;
     private volatile boolean pairLivePhotos = true;
 
-    public void setRestorePolicies(EditedPolicy editedPolicy, boolean pairLivePhotos) {
+    private volatile boolean useCreationFor1970;
+    private final java.util.concurrent.atomic.AtomicInteger dateReviews = new java.util.concurrent.atomic.AtomicInteger();
+
+    public int getDateReviewCount() { return dateReviews.get(); }
+
+    public void setRestorePolicies(EditedPolicy editedPolicy, boolean pairLivePhotos, boolean useCreationFor1970) {
+        this.useCreationFor1970 = useCreationFor1970;
         this.editedPolicy = editedPolicy != null ? editedPolicy : EditedPolicy.KEEP_BOTH;
         this.pairLivePhotos = pairLivePhotos;
     }
@@ -140,7 +144,6 @@ public class ExtractionService {
             onProgress(processed, total, processedBytes, currentAction);
         }
         void onStats(int scanned, int total, int restored, int unmatched, int errors);
-        default void onGuestLimitReached() {}
         default void onUsageCommitted(long files, long bytes) {}
         default void onRestoreLogCreated(java.nio.file.Path path) {}
         default void onStopped() {}
@@ -179,10 +182,10 @@ public class ExtractionService {
         }
         checkpointWarningReported.set(false);
         logWarningReported.set(false);
-        this.isRunning = true;
         this.paused = false;
         this.cancelled = false;
         this.processed.set(0);
+        dateReviews.set(0);
         this.processedBytes.set(0);
         this.limitFiles = limitFiles;
         this.offsetFiles = offsetFiles;
@@ -194,17 +197,20 @@ public class ExtractionService {
         File input = new File(inputPath);
         File output = new File(outputPath);
 
+        var resumeIndex = com.takeoutfix.auth.UserController.activityDirectory().resolve("resumable_runs.json");
         // Run the extraction in a separate thread managed by masterExecutor
-        return masterExecutor.submit(() -> {
+        this.isRunning = true;
+        try {
+            return masterExecutor.submit(() -> {
             try {
-                runExtraction(input, output, postAction, takeoutDate, cleanupInput, outputZip);
+                runExtraction(input, output, postAction, takeoutDate, cleanupInput, outputZip, resumeIndex);
                 if (!cancelled && !paused) {
                     for (RestorationListener l : restorationListeners) {
                         try { l.onComplete(); } catch (Exception ignored) {}
                     }
                 }
             } catch (Exception e) {
-                sendLog("ERROR", "Fatal error: " + e.getMessage());
+                sendLog("ERROR", "Restoration stopped. Check folder access and available disk space before retrying.");
                 for (RestorationListener l : restorationListeners) {
                     try { l.onError(e); } catch (Exception ignored) {}
                 }
@@ -220,9 +226,13 @@ public class ExtractionService {
                 }
             }
         });
+        } catch (RuntimeException e) {
+            this.isRunning = false;
+            throw e;
+        }
     }
 
-    private void runExtraction(File input, File output, PowerManager.PostAction postAction, Optional<Instant> takeoutDate, boolean cleanupInput, boolean outputZip) {
+    private void runExtraction(File input, File output, PowerManager.PostAction postAction, Optional<Instant> takeoutDate, boolean cleanupInput, boolean outputZip, java.nio.file.Path resumeIndex) {
         File effectiveOutput = FileOperationService.resolveRestoreDirectory(input, output);
 
         try {
@@ -262,9 +272,10 @@ public class ExtractionService {
 
             // Load or initialize destination checkpoint
             String checkpointOptions = "organize=" + organizeYearMonth + ";interpolate=" + interpolateMissing + ";takeoutDate=" + takeoutDate.map(Instant::toString).orElse("") + (organizeYearMonth ? ";layout=year-month-v1" : "");
+            checkpointOptions += ";videoDates=utc-v2;creationFor1970=" + useCreationFor1970;
             RestorationCheckpoint checkpoint = RestorationCheckpoint.loadForOutput(effectiveOutput, input, outputZip, checkpointOptions);
             if (checkpoint != null && !outputZip) {
-                RunResultsParser.recordResumableRun(input.getAbsolutePath(), output.getAbsolutePath());
+                RunResultsParser.recordResumableRun(resumeIndex, input.getAbsolutePath(), output.getAbsolutePath());
             }
             if (outputZip) sendLog("WARN", "ZIP output cannot resume an interrupted run. Unfinished archive parts have a .zip.partial suffix; restart the export in full.");
             this.activeCheckpoint = checkpoint;
@@ -299,7 +310,7 @@ public class ExtractionService {
                 if (outputZip) {
                     processAsZipChunks(mediaFiles, input, effectiveOutput, takeoutDate, dirCache, workers, targetThreads, matched, unmatched, errors, checkpoint);
                 } else {
-                    processAsLooseFiles(mediaFiles, input, effectiveOutput, output, takeoutDate, dirCache, workers, targetThreads, matched, unmatched, errors, checkpoint);
+                    processAsLooseFiles(mediaFiles, input, effectiveOutput, takeoutDate, dirCache, workers, targetThreads, matched, unmatched, errors, checkpoint);
                 }
                 processingSucceeded = true;
             } finally {
@@ -308,7 +319,7 @@ public class ExtractionService {
                 if (checkpoint != null) {
                     if (processingSucceeded && !cancelled && !paused && errors.get() == 0 && checkpoint.isCompleted()) {
                         checkpoint.deleteCheckpointFile();
-                        RunResultsParser.clearResumableRun(output.getAbsolutePath());
+                        RunResultsParser.clearResumableRun(resumeIndex, output.getAbsolutePath());
                     } else {
                         checkpoint.flush(processingSucceeded && !cancelled && !paused && errors.get() == 0);
                         warnCheckpointFailure(checkpoint);
@@ -349,7 +360,25 @@ public class ExtractionService {
         }
     }
 
-    private void processAsLooseFiles(List<File> mediaFiles, File input, File effectiveOutput, File baseOutput,
+    private Optional<TakeoutSidecar> datedSidecar(File file, Optional<Instant> takeoutDate, File media, File input) {
+        try {
+            var sidecar = TakeoutSidecar.read(file.toPath(), takeoutDate, useCreationFor1970);
+            if (sidecar.timestamp().isPresent()) return Optional.of(sidecar);
+        } catch (java.io.IOException unreadable) {
+            sendLog("WARN", "Could not read metadata for " + getDisplayPath(media, input) + ". Trying the filename instead.");
+            return Optional.empty();
+        }
+        sendLog("WARN", "No usable date in sidecar for " + getDisplayPath(media, input) + "; trying filename or unmatched fallback.");
+        return Optional.empty();
+    }
+
+    private void reportDateReview(TakeoutSidecar.DateReview review, String source, String destination) {
+        dateReviews.incrementAndGet();
+        String prefix = review == TakeoutSidecar.DateReview.USED_CREATION ? "[CREATION FALLBACK] " : "[DATE REVIEW] ";
+        sendLog("WARN", prefix + source + (destination.isEmpty() ? "" : " -> " + destination));
+    }
+
+    private void processAsLooseFiles(List<File> mediaFiles, File input, File effectiveOutput,
                                      Optional<Instant> takeoutDate, Map<String, File[]> dirCache,
                                      ExecutorService workers, int workerCount,
                                      java.util.concurrent.atomic.AtomicInteger matched,
@@ -383,9 +412,6 @@ public class ExtractionService {
                         continue;
                     }
 
-                    Object reservation;
-                    try { reservation = reserveGuestBytes(media.length(), null); }
-                    catch (java.util.concurrent.CancellationException e) { if (cancelled) return; throw e; }
                     boolean isMatch = false;
                     boolean isUnmatch = false;
                     boolean isErr = false;
@@ -393,14 +419,10 @@ public class ExtractionService {
 
                     try {
                         if (cancelled) return;
-                        Optional<File> json = resolveJson(media, dirCache);
-                        if (json.isPresent() && restorer.parseJsonTimestamp(json.get(), takeoutDate).isEmpty()) {
-                            sendLog("WARN", "No usable date in sidecar for " + getDisplayPath(media, input) + "; trying filename or unmatched fallback.");
-                            json = Optional.empty();
-                        }
-                        if (json.isPresent()) {
+                        var sidecar = resolveJson(media, dirCache).flatMap(file -> datedSidecar(file, takeoutDate, media, input));
+                        if (sidecar.isPresent()) {
                             if (cancelled) return;
-                            Instant targetTs = restorer.parseInstantFromJson(json.get(), takeoutDate);
+                            Instant targetTs = sidecar.get().timestamp().orElseThrow();
                             File copiedFile;
                             if (organizeYearMonth) {
                                 copiedFile = fileService.copyToChronologicalOutput(media, input, effectiveOutput, targetTs);
@@ -414,7 +436,7 @@ public class ExtractionService {
                             Optional<AlbumDetails> album = getAlbumDetails(media);
                             String albumTitle = album.map(AlbumDetails::getTitle).orElse(null);
                             String albumDesc = album.map(AlbumDetails::getDescription).orElse(null);
-                            if (!metadataInjector.injectMetadataAndAlbum(copiedFile, json.get(), albumTitle, albumDesc)) throw new java.io.IOException("Could not write photo metadata.");
+                            if (!metadataInjector.injectSidecar(copiedFile, sidecar.get(), albumTitle, albumDesc)) throw new java.io.IOException("Could not write photo metadata.");
                             if (restorer.canStoreFileTimestamp(copiedFile, targetTs)) {
                                 restorer.applyInstant(copiedFile, targetTs);
                             } else {
@@ -427,8 +449,12 @@ public class ExtractionService {
                             processedBytes.addAndGet(media.length());
                             isMatch = true;
                             notifyStats(totalFiles, totalFiles, matched.get(), unmatched.get(), errors.get());
-                            String destRelative = baseOutput.toPath().relativize(copiedFile.toPath()).toString();
-                            sendLog("SUCCESS", "[SUCCESS] Restored " + displayPath + " -> " + destRelative);
+                            String destRelative = effectiveOutput.toPath().relativize(copiedFile.toPath()).toString();
+                            if (sidecar.get().review() == TakeoutSidecar.DateReview.NONE) {
+                                sendLog("SUCCESS", "[SUCCESS] Restored " + displayPath + " -> " + destRelative);
+                            } else {
+                                reportDateReview(sidecar.get().review(), displayPath, destRelative);
+                            }
                         } else {
                             if (cancelled) return;
 
@@ -459,7 +485,7 @@ public class ExtractionService {
                                 isMatch = true;
                                 notifyStats(totalFiles, totalFiles, matched.get(), unmatched.get(), errors.get());
                                 String formattedDate = java.time.LocalDateTime.ofInstant(fnInstant, java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-                                String destRelative = baseOutput.toPath().relativize(copiedFile.toPath()).toString();
+                                String destRelative = effectiveOutput.toPath().relativize(copiedFile.toPath()).toString();
                                 sendLog("SUCCESS", "[FILENAME DATE] " + displayPath + " -> Extracted timestamp: " + formattedDate + " -> " + destRelative);
                             } else {
                                 // Priority 3: Fallback to adjacent media estimation
@@ -509,11 +535,8 @@ public class ExtractionService {
                         isErr = true;
                         notifyStats(totalFiles, totalFiles, matched.get(), unmatched.get(), errors.get());
                         String displayPath = getDisplayPath(media, input);
-                        sendLog("ERROR", "[ERROR] " + displayPath + " -> " + ex.getMessage() + ". An incomplete copy may remain in the output folder; check it before retrying.");
+                        sendLog("ERROR", "[ERROR] " + displayPath + " -> Could not restore this file. Check the output folder for an incomplete copy before retrying.");
                     } finally {
-                        if (reservation != null) {
-                            finishGuestReservation(reservation, !isErr && (isMatch || isUnmatch));
-                        }
                         if (!isErr && (isMatch || isUnmatch)) notifyCommittedUsage(1, media.length());
                         if (checkpoint != null && !cancelled) {
                             checkpoint.recordCompletedFile(relKey, isMatch, isUnmatch, isErr, media.length(), outputFile == null ? null : outputFile.toPath());
@@ -546,9 +569,8 @@ public class ExtractionService {
                                     java.util.concurrent.atomic.AtomicInteger errors,
                                     RestorationCheckpoint checkpoint) {
 
-        record ZipItem(File tempFile, File originalMedia, Instant timestamp, String relKey, boolean isMatch, boolean isUnmatch, boolean isErr, Object reservation) {}
+        record ZipItem(File tempFile, File originalMedia, Instant timestamp, String relKey, boolean isMatch, boolean isUnmatch, boolean isErr, TakeoutSidecar.DateReview review) {}
         final Object POISON = new Object();
-        final Object FLUSH = new Object();
         java.util.concurrent.BlockingQueue<Object> zipQueue = new java.util.concurrent.LinkedBlockingQueue<>(64);
         java.util.concurrent.atomic.AtomicReference<Throwable> zipFailure = new java.util.concurrent.atomic.AtomicReference<>();
         java.util.concurrent.atomic.AtomicBoolean producersFinished = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -556,8 +578,7 @@ public class ExtractionService {
             Object pending;
             while ((pending = zipQueue.poll()) != null) {
                 if (pending instanceof ZipItem item) {
-                    if (item.reservation != null) finishGuestReservation(item.reservation, false);
-                    if (!item.tempFile.delete()) sendLog("WARN", "Could not remove temporary ZIP copy: " + item.tempFile);
+                    if (!item.tempFile.delete()) sendLog("WARN", "Could not remove a temporary ZIP copy.");
                 }
             }
         };
@@ -584,7 +605,6 @@ public class ExtractionService {
             var partUsage = new ZipPartUsage();
             java.util.zip.ZipOutputStream zout = null;
             java.nio.file.Path partial = null;
-            List<Object> partReservations = new ArrayList<>();
             try {
                 partial = fileService.createArchivePart(output.toPath(), zipPart);
                 zout = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(partial));
@@ -598,28 +618,13 @@ public class ExtractionService {
                                 java.nio.file.Files.deleteIfExists(partial);
                             } else {
                                 fileService.finishArchivePart(partial, zipPart);
-                                finishPartReservations(partReservations, true);
                                 partUsage.commit();
                             }
                         }
                         break;
                     }
 
-                    if (item == FLUSH) {
-                        if (partUsage.entries > 0 && !cancelled) {
-                            zout.close();
-                            zout = null;
-                            fileService.finishArchivePart(partial, zipPart);
-                            finishPartReservations(partReservations, true);
-                            partUsage.commit();
-                            currentZipSize = 0;
-                            partial = fileService.createArchivePart(output.toPath(), ++zipPart);
-                            zout = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(partial));
-                        }
-                        continue;
-                    }
                     ZipItem zi = (ZipItem) item;
-                    boolean entryWritten = false;
                     try {
                         long len = zi.tempFile.length();
                         if (currentZipSize + len > MAX_ZIP_SIZE && currentZipSize > 0) {
@@ -627,7 +632,6 @@ public class ExtractionService {
                             zout = null;
                             if (!cancelled) {
                                 fileService.finishArchivePart(partial, zipPart);
-                                finishPartReservations(partReservations, true);
                                 partUsage.commit();
                             }
                             currentZipSize = 0;
@@ -646,26 +650,27 @@ public class ExtractionService {
                         zout.putNextEntry(entry);
                         java.nio.file.Files.copy(zi.tempFile.toPath(), zout);
                         zout.closeEntry();
-                        entryWritten = true;
                         partUsage.entries++;
                         partUsage.bytes += zi.originalMedia.length();
+                        if (zi.review != TakeoutSidecar.DateReview.NONE) {
+                            reportDateReview(zi.review, getDisplayPath(zi.originalMedia, input), "");
+                        }
                         if (zi.isMatch) partUsage.restored++;
                         if (zi.isUnmatch) partUsage.needsReview++;
-                        if (zi.reservation != null) partReservations.add(zi.reservation);
                         sendLog("INFO", "Added " + getDisplayPath(zi.originalMedia, input) + " to the ZIP being prepared" + (zi.isUnmatch ? " (review needed)." : "."));
                         currentZipSize += len;
                         if (checkpoint != null) {
                             checkpoint.recordCompletedFile(zi.relKey, zi.isMatch, zi.isUnmatch, zi.isErr, zi.originalMedia.length(), null);
                         }
                     } catch (Exception e) {
-                        if (!cancelled) sendLog("ERROR", "[ZIP WRITE] " + zi.originalMedia.getName() + " -> " + e.getMessage());
+                        if (!cancelled) sendLog("ERROR", "[ZIP WRITE] " + zi.relKey
+                                + " -> Could not write the file (" + e.getClass().getSimpleName() + ").");
                         throw e;
                     } finally {
-                        if (zi.reservation != null && !entryWritten) finishGuestReservation(zi.reservation, false);
                         try {
                             java.nio.file.Files.deleteIfExists(zi.tempFile.toPath());
                         } catch (java.io.IOException cleanupError) {
-                            sendLog("WARN", "Could not remove temporary ZIP copy: " + zi.tempFile);
+                            sendLog("WARN", "Could not remove the temporary ZIP copy for " + zi.relKey + ".");
                         }
                     }
                 }
@@ -675,13 +680,12 @@ public class ExtractionService {
             } catch (Exception e) {
                 if (!cancelled) {
                     zipFailure.compareAndSet(null, e);
-                    sendLog("ERROR", "ZIP writer fatal: " + e.getMessage());
+                    sendLog("ERROR", "Could not finish writing the ZIP (" + e.getClass().getSimpleName() + ").");
                 }
             } finally {
                 try { if (zout != null) zout.close(); }
                 catch (Exception e) { if (!cancelled) zipFailure.compareAndSet(null, e); }
                 finally {
-                    finishPartReservations(partReservations, false);
                     if (cancelled || zipFailure.get() != null) discardQueued.run();
                 }
             }
@@ -714,9 +718,6 @@ public class ExtractionService {
                             continue;
                         }
 
-                        Object reservation;
-                        try { reservation = reserveGuestBytes(media.length(), zipFailure, () -> zipQueue.offer(FLUSH)); }
-                        catch (java.util.concurrent.CancellationException e) { if (cancelled || zipFailure.get() != null) return; throw e; }
                         boolean handedToWriter = false;
                         boolean isMatch = false;
                         boolean isUnmatch = false;
@@ -724,26 +725,22 @@ public class ExtractionService {
 
                         try {
                             if (cancelled) return;
-                                Optional<File> json = resolveJson(media, dirCache);
-                                if (json.isPresent() && restorer.parseJsonTimestamp(json.get(), takeoutDate).isEmpty()) {
-                                    sendLog("WARN", "No usable date in sidecar for " + getDisplayPath(media, input) + "; trying filename or unmatched fallback.");
-                                    json = Optional.empty();
-                                }
-                            if (json.isPresent()) {
+                            var sidecar = resolveJson(media, dirCache).flatMap(file -> datedSidecar(file, takeoutDate, media, input));
+                            if (sidecar.isPresent()) {
                                 File tempCopied = fileService.createArchiveTemp(media);
                                 try {
                                     if (cancelled) { tempCopied.delete(); return; }
                                     java.nio.file.Files.copy(media.toPath(), tempCopied.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                                    Instant targetTs = restorer.parseInstantFromJson(json.get(), takeoutDate);
+                                    Instant targetTs = sidecar.get().timestamp().orElseThrow();
                                     Optional<AlbumDetails> album = getAlbumDetails(media);
                                     String albumTitle = album.map(AlbumDetails::getTitle).orElse(null);
                                     String albumDesc = album.map(AlbumDetails::getDescription).orElse(null);
-                                    if (!metadataInjector.injectMetadataAndAlbum(tempCopied, json.get(), albumTitle, albumDesc)) throw new java.io.IOException("Could not write photo metadata.");
-                                    Instant applied = restorer.restoreFromJson(tempCopied, json.get(), takeoutDate);
+                                    if (!metadataInjector.injectSidecar(tempCopied, sidecar.get(), albumTitle, albumDesc)) throw new java.io.IOException("Could not write photo metadata.");
+                                    restorer.applyInstant(tempCopied, targetTs);
                                     isMatch = true;
-                                    ZipQueue.put(zipQueue, new ZipItem(tempCopied, media, applied, relKey, isMatch, isUnmatch, isErr, reservation), zipFailure, () -> cancelled);
+                                    ZipQueue.put(zipQueue, new ZipItem(tempCopied, media, targetTs, relKey, isMatch, isUnmatch, isErr, sidecar.get().review()), zipFailure, () -> cancelled);
                                     handedToWriter = true;
-                                    mediaTimestampCache.put(media.getAbsolutePath(), applied);
+                                    mediaTimestampCache.put(media.getAbsolutePath(), targetTs);
 
                                 } catch (Exception ex) {
                                     if (!handedToWriter) tempCopied.delete();
@@ -766,7 +763,7 @@ public class ExtractionService {
                                         }
                                         restorer.applyInstant(tempCopied, fnInstant);
                                         isMatch = true;
-                                        ZipQueue.put(zipQueue, new ZipItem(tempCopied, media, fnInstant, relKey, isMatch, isUnmatch, isErr, reservation), zipFailure, () -> cancelled);
+                                        ZipQueue.put(zipQueue, new ZipItem(tempCopied, media, fnInstant, relKey, isMatch, isUnmatch, isErr, TakeoutSidecar.DateReview.NONE), zipFailure, () -> cancelled);
                                         handedToWriter = true;
                                         mediaTimestampCache.put(media.getAbsolutePath(), fnInstant);
 
@@ -792,7 +789,7 @@ public class ExtractionService {
                                             restorer.applyInstant(tempCopied, est);
                                             isUnmatch = true;
                                             sendLog("WARN", "[ESTIMATED META] " + getDisplayPath(media, input) + " -> Estimated date from adjacent media; check this date in the ZIP output.");
-                                            ZipQueue.put(zipQueue, new ZipItem(tempCopied, media, est, relKey, isMatch, isUnmatch, isErr, reservation), zipFailure, () -> cancelled);
+                                            ZipQueue.put(zipQueue, new ZipItem(tempCopied, media, est, relKey, isMatch, isUnmatch, isErr, TakeoutSidecar.DateReview.NONE), zipFailure, () -> cancelled);
                                             handedToWriter = true;
 
                                         } catch (Exception ex) {
@@ -807,7 +804,7 @@ public class ExtractionService {
                                                 return;
                                             }
                                             Instant originalTime = java.nio.file.Files.getLastModifiedTime(media.toPath()).toInstant();
-                                            ZipQueue.put(zipQueue, new ZipItem(tempCopied.toFile(), media, originalTime, relKey, false, true, false, reservation), zipFailure, () -> cancelled);
+                                            ZipQueue.put(zipQueue, new ZipItem(tempCopied.toFile(), media, originalTime, relKey, false, true, false, TakeoutSidecar.DateReview.NONE), zipFailure, () -> cancelled);
                                             handedToWriter = true;
                                         } catch (Exception ex) {
                                             try { java.nio.file.Files.deleteIfExists(tempCopied); }
@@ -827,12 +824,11 @@ public class ExtractionService {
                             isErr = true;
                             notifyStats(totalFiles, totalFiles, matched.get(), unmatched.get(), errors.get());
                             String displayPath = getDisplayPath(media, input);
-                            sendLog("ERROR", "[ERROR] " + displayPath + " -> " + ex.getMessage());
+                            sendLog("ERROR", "[ERROR] " + displayPath + " -> Could not prepare this file for the output ZIP.");
                             if (checkpoint != null) {
                                 checkpoint.recordCompletedFile(relKey, false, false, true, media.length(), null);
                             }
                         } finally {
-                            if (reservation != null && !handedToWriter) finishGuestReservation(reservation, false);
                             checkLimitsAndIncrement(media.getName());
                         }
                     }
@@ -875,65 +871,6 @@ public class ExtractionService {
         }
     }
 
-    protected GuestQuotaStore.ReservationAttempt tryReserveGuestBytes(long bytes) {
-        return GuestQuotaStore.tryReserve(bytes);
-    }
-
-    protected void finishGuestReservation(Object token, boolean completed) {
-        GuestQuotaStore.finishReservation(token, completed);
-    }
-
-    private void finishPartReservations(List<Object> reservations, boolean completed) {
-        while (!reservations.isEmpty()) {
-            finishGuestReservation(reservations.remove(reservations.size() - 1), completed);
-        }
-    }
-
-    private Object reserveGuestBytes(long bytes, java.util.concurrent.atomic.AtomicReference<Throwable> zipFailure) {
-        return reserveGuestBytes(bytes, zipFailure, null);
-    }
-
-    private Object reserveGuestBytes(long bytes, java.util.concurrent.atomic.AtomicReference<Throwable> zipFailure, Runnable onWait) {
-        while (!cancelled && (zipFailure == null || zipFailure.get() == null)) {
-            if (!paused) {
-                if (!isGuestUser()) return null;
-                GuestQuotaStore.ReservationAttempt attempt = tryReserveGuestBytes(bytes);
-                if (attempt.status() == GuestQuotaStore.ReservationStatus.RESERVED) return attempt.token();
-                if (onWait != null) onWait.run();
-                if (attempt.status() == GuestQuotaStore.ReservationStatus.LIMIT) {
-                    boolean notify;
-                    synchronized (this) {
-                        notify = !paused && !cancelled;
-                        if (notify) paused = true;
-                    }
-                    if (notify) {
-                        sendLog("WARN", "The next file exceeds the remaining guest allowance. Sign in to continue for free.");
-                        notifyGuestLimitReached();
-                    }
-                }
-            }
-            try {
-                Thread.sleep(150);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new java.util.concurrent.CancellationException("Quota wait interrupted.");
-            }
-        }
-        throw new java.util.concurrent.CancellationException("Restoration stopped while waiting for guest quota.");
-    }
-
-    public boolean isGuestUser() {
-        return !UserController.hasSignedInCredentials();
-    }
-
-    private void notifyGuestLimitReached() {
-        for (RestorationListener l : restorationListeners) {
-            try {
-                l.onGuestLimitReached();
-            } catch (Exception ignored) {}
-        }
-    }
-
     private String getDisplayPath(File file, File root) {
         try {
             return root.toPath().relativize(file.toPath()).toString();
@@ -947,6 +884,9 @@ public class ExtractionService {
         this.paused = false;
     }
     private void sendLog(String level, String message) {
+        // A filename or system error can span lines. Keep each restore event on one line.
+        message = message.replace('\r', ' ').replace('\n', ' ').replace('\u000b', ' ').replace('\f', ' ')
+                .replace('\u0085', ' ').replace('\u2028', ' ').replace('\u2029', ' ');
         boolean failed = false;
         java.io.PrintWriter writer = logWriter;
         if (writer != null) {
@@ -1176,8 +1116,7 @@ public class ExtractionService {
             File metadataJson = new File(parent, "metadata.json");
             if (metadataJson.isFile()) {
                 try {
-                    String content = TakeoutSidecar.read(metadataJson.toPath());
-                    JSONObject json = new JSONObject(content);
+                    JSONObject json = TakeoutSidecar.readObject(metadataJson.toPath());
                     if (json.has("title") && !json.isNull("title")) {
                         String parsedTitle = json.getString("title").trim();
                         if (!parsedTitle.isEmpty() && !parsedTitle.toLowerCase().matches("^photos from \\d{4}$")) {

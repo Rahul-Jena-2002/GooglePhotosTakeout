@@ -8,6 +8,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DirectAuthHttpsServiceTest {
     @Test
+    void onlyLocallyWrittenGuidanceReachesTheSignInScreen() {
+        String fallback = "Please try again.";
+        var unexpected = new IllegalArgumentException("Invalid URL containing fixture-token");
+        assertEquals(fallback, DirectAuthHttpsService.displayMessage(unexpected, fallback));
+        var transport = new java.io.IOException("fixture@example.test");
+        assertEquals(fallback, DirectAuthHttpsService.displayMessage(transport, fallback));
+        var limited = assertThrows(IllegalArgumentException.class, () -> DirectAuthHttpsService.readPasswordSession(
+                429, "{\"error\":{\"message\":\"TOO_MANY_ATTEMPTS_TRY_LATER: fixture-token\"}}", false));
+        assertEquals("Too many attempts. Wait a few minutes and try again.",
+                DirectAuthHttpsService.displayMessage(limited, fallback));
+    }
+
+    @Test
     void passwordSessionRequiresCompleteCredentials() {
         var complete = DirectAuthHttpsService.readPasswordSession(200,
                 """
@@ -21,6 +34,7 @@ class DirectAuthHttpsServiceTest {
         var challenge = assertThrows(IllegalArgumentException.class, () -> DirectAuthHttpsService.readPasswordSession(
                 200, "{\"mfaPendingCredential\":\"fixture-mfa\"}", false));
         assertEquals("This account requires a second factor. Choose Sign in on the website.", challenge.getMessage());
+        assertEquals(challenge.getMessage(), DirectAuthHttpsService.displayMessage(challenge, "Try again."));
     }
 
     @Test

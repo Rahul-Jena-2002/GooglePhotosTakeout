@@ -10,6 +10,7 @@ import java.io.File;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +18,77 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class UpdateOtaTest {
+
+    @Test
+    void cdnInstallerMustMatchGitHubReleaseBeforeItIsOffered() throws Exception {
+        String url = "https://example.test/untrusted-installer.exe";
+        String hash = "a".repeat(64);
+        JSONObject platform = new JSONObject().put("url", url).put("sha256", hash).put("size", 20);
+        JSONObject platforms = new JSONObject();
+        var releaseAssets = new java.util.concurrent.atomic.AtomicReference<>(new JSONArray());
+        for (String key : new String[]{"windows-x64", "windows-arm64", "linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "macos-aarch64"}) {
+            platforms.put(key, platform);
+        }
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/manifest", exchange -> {
+            byte[] body = new JSONObject().put("version", "99.0.0").put("platforms", platforms).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var output = exchange.getResponseBody()) { output.write(body); }
+        });
+        server.createContext("/release", exchange -> {
+            byte[] body = new JSONObject().put("tag_name", "v99.0.0").put("assets", releaseAssets.get()).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var output = exchange.getResponseBody()) { output.write(body); }
+        });
+        server.start();
+        var checker = new UpdateCheckerService();
+        var notifications = new java.util.concurrent.atomic.AtomicInteger();
+        checker.addListener(info -> notifications.incrementAndGet());
+        var base = java.net.URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+        try {
+            assertNull(checker.checkForUpdates(base.resolve("/manifest"), base.resolve("/unavailable")));
+            assertNull(checker.getLatestUpdate());
+            assertEquals(0, notifications.get());
+            var result = checker.checkForUpdates(base.resolve("/manifest"), base.resolve("/release"));
+            assertNotNull(result);
+            assertTrue(result.isUpdateAvailable());
+            assertTrue(result.downloadUrl().isBlank());
+            var asset = new JSONObject().put("name", "installer.exe").put("browser_download_url", url).put("size", 20);
+            releaseAssets.set(new JSONArray().put(asset));
+            var withoutDigest = checker.checkForUpdates(base.resolve("/manifest"), base.resolve("/release"));
+            assertTrue(withoutDigest.isUpdateAvailable());
+            assertTrue(withoutDigest.downloadUrl().isBlank());
+            releaseAssets.set(new JSONArray().put(new JSONObject(asset.toString()).put("digest", "sha256:" + hash)));
+            assertEquals(url, checker.checkForUpdates(base.resolve("/manifest"), base.resolve("/release")).downloadUrl());
+        } finally {
+            server.stop(0);
+            checker.shutdown();
+        }
+    }
+
+    @Test
+    void manualCheckReturnsCurrentNewAndUnavailableResults() throws Exception {
+        var release = new java.util.concurrent.atomic.AtomicReference<>("v0.0.1");
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/release", exchange -> {
+            byte[] body = new JSONObject().put("tag_name", release.get()).toString()
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var output = exchange.getResponseBody()) { output.write(body); }
+        });
+        server.start();
+        var checker = new UpdateCheckerService();
+        var base = java.net.URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+        try {
+            assertFalse(checker.checkForUpdates(base, base.resolve("/release")).isUpdateAvailable());
+            release.set("v99.0.0");
+            assertTrue(checker.checkForUpdates(base, base.resolve("/release")).isUpdateAvailable());
+            assertNull(checker.checkForUpdates(base, base.resolve("/unavailable")));
+        } finally {
+            server.stop(0);
+            checker.shutdown();
+        }
+    }
 
     @Test
     public void testManifestParsingAndAssetResolution() {
@@ -66,6 +138,27 @@ public class UpdateOtaTest {
     }
 
     @Test
+    public void resolvesOnlySupportedArchitecturesAndOperatingSystems() {
+        UpdateManifest manifest = UpdateManifest.fromJson("""
+                {"platforms":{"macos-arm64":{},"linux-x64":{},"windows-x64":{}}}
+                """);
+        assertNull(manifest.resolvePlatformAsset("Mac OS X", "x86_64"));
+        assertNull(manifest.resolvePlatformAsset("Linux", "i386"));
+        assertNull(manifest.resolvePlatformAsset("Linux", "riscv64"));
+        assertNull(manifest.resolvePlatformAsset("Windows 11", "x86"));
+        assertNull(manifest.resolvePlatformAsset("FreeBSD", "amd64"));
+        assertNull(manifest.resolvePlatformAsset("Darwin", "armv7"));
+        assertEquals("macos-arm64", manifest.resolvePlatformAsset("Darwin", "aarch64").getPlatformKey());
+        assertEquals("linux-x64", manifest.resolvePlatformAsset("Linux", "x86_64").getPlatformKey());
+        assertEquals("windows-x64", manifest.resolvePlatformAsset("Windows 11", "amd64").getPlatformKey());
+        UpdateManifest next = UpdateManifest.fromJson("""
+                {"platforms":{"macos-aarch64":{},"macos-x64":{}}}
+                """);
+        assertEquals("macos-aarch64", next.resolvePlatformAsset("Mac OS X", "arm64").getPlatformKey());
+        assertEquals("macos-x64", next.resolvePlatformAsset("Mac OS X", "x86_64").getPlatformKey());
+    }
+
+    @Test
     public void testOtaAssetMustMatchTheSelectedRelease() {
         String url = "https://github.com/Rahul-Jena-2002/GooglePhotosTakeout/releases/download/v9.9.9/TakeoutFix.msi";
         String sha256 = "a".repeat(64);
@@ -73,6 +166,8 @@ public class UpdateOtaTest {
         var releaseAsset = new JSONObject().put("name", "TakeoutFix.msi").put("browser_download_url", url).put("size", 1);
         var assets = new JSONArray().put(releaseAsset);
 
+        assertFalse(UpdateCheckerService.matchesReleaseAsset("v9.9.9", "9.9.9", platform, assets));
+        releaseAsset.put("digest", "sha256:" + sha256);
         assertTrue(UpdateCheckerService.matchesReleaseAsset("v9.9.9", "9.9.9", platform, assets));
         assertFalse(UpdateCheckerService.matchesReleaseAsset("v9.9.8", "9.9.9", platform, assets));
         assertFalse(UpdateCheckerService.matchesReleaseAsset("v9.9.9", "9.9.9", platform, new JSONArray()));
@@ -127,6 +222,15 @@ public class UpdateOtaTest {
 
     @Test
     public void cancellationInterruptsAStalledDownloadAndRemovesThePartialInstaller(@TempDir Path tempDir) throws Exception {
+        checkStalledDownload(tempDir, false);
+    }
+
+    @Test
+    public void aStalledResponseTimesOutRemovesThePartialInstallerAndCanRetry(@TempDir Path tempDir) throws Exception {
+        checkStalledDownload(tempDir, true);
+    }
+
+    private void checkStalledDownload(Path tempDir, boolean automaticTimeout) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var releaseServer = new CountDownLatch(1);
         var receivedProgress = new CountDownLatch(1);
@@ -149,13 +253,14 @@ public class UpdateOtaTest {
         });
         server.start();
         try {
-            var downloader = new UpdateDownloader(tempDir);
+            var downloader = automaticTimeout ? new UpdateDownloader(tempDir, Duration.ofSeconds(2)) : new UpdateDownloader(tempDir);
             String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/fixture";
             var result = downloader.downloadAsync(url, "TakeoutFix.exe", 64 * 1024,
                     (read, total, percent, speed) -> receivedProgress.countDown());
             assertTrue(receivedProgress.await(5, TimeUnit.SECONDS));
-            downloader.cancel();
-            assertThrows(ExecutionException.class, () -> result.get(5, TimeUnit.SECONDS));
+            if (!automaticTimeout) downloader.cancel();
+            var failure = assertThrows(ExecutionException.class, () -> result.get(5, TimeUnit.SECONDS));
+            if (automaticTimeout) assertEquals("The update download stopped responding. Please try again.", failure.getCause().getMessage());
             try (var files = Files.list(tempDir)) {
                 assertEquals(0, files.count());
             }

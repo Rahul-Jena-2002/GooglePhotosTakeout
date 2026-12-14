@@ -80,8 +80,135 @@ public class CredentialStoreTest {
         CredentialStore fake = new CredentialStore(config.toFile()) {
             @Override boolean saveToKeyring(String account, String serialized) { return true; }
         };
-        AuthSession session = new AuthSession("uid", "test@example.invalid", "Test", "", "id", "refresh", "free", 1);
+        AuthSession session = new AuthSession("uid", "test@example.invalid", "Test", "", "id", "refresh", 1);
         assertThrows(IllegalStateException.class, () -> fake.saveSession(session));
+    }
+
+    @Test
+    void emailProviderSurvivesRefreshAndReload() throws Exception {
+        var stored = new java.util.concurrent.atomic.AtomicReference<String>();
+        CredentialStore store = new CredentialStore(tempDir.toFile()) {
+            @Override boolean saveToKeyring(String account, String serialized) { stored.set(serialized); return true; }
+            @Override org.json.JSONObject loadFromKeyring(String account) { return new org.json.JSONObject(stored.get()); }
+        };
+        var session = new AuthSession("uid", "test@example.invalid", "Test", "", "id", "refresh", 1, "password");
+        store.saveSession(AuthSession.fromMap(session.toMap()).withNewTokens("new-id", "new-refresh", 2));
+        assertEquals("password", store.loadSession().getProvider());
+    }
+
+    @Test
+    public void plaintextSessionMigratesDuringLoadWhenKeyringAvailable() throws Exception {
+        Path config = java.nio.file.Files.createDirectory(tempDir.resolve("legacy-plaintext"));
+        Path metadata = config.resolve("session.json");
+        java.nio.file.Files.writeString(metadata, """
+                {"uid":"uid","email":"fixture@example.invalid","refreshToken":"legacy-refresh","idToken":"legacy-id"}
+                """);
+        var stored = new java.util.concurrent.atomic.AtomicReference<String>();
+        CredentialStore fake = new CredentialStore(config.toFile()) {
+            @Override boolean saveToKeyring(String account, String serialized) { stored.set(serialized); return true; }
+            @Override org.json.JSONObject loadFromKeyring(String account) { return stored.get() == null ? null : new org.json.JSONObject(stored.get()); }
+        };
+        assertEquals("legacy-refresh", fake.loadSession().getRefreshToken());
+        String migrated = java.nio.file.Files.readString(metadata);
+        assertFalse(migrated.contains("legacy-refresh"));
+        assertFalse(migrated.contains("legacy-id"));
+        assertEquals("unknown", fake.loadSession().getProvider());
+        assertEquals("legacy-refresh", fake.loadSession().getRefreshToken());
+    }
+
+    @Test
+    public void plaintextSessionIsPreservedIfProtectedStorageUnavailable() throws Exception {
+        Path config = java.nio.file.Files.createDirectory(tempDir.resolve("legacy-unavailable"));
+        Path metadata = config.resolve("session.json");
+        String original = "{\"uid\":\"uid\",\"email\":\"fixture@example.invalid\",\"refreshToken\":\"legacy-refresh\"}";
+        java.nio.file.Files.writeString(metadata, original);
+        CredentialStore fake = new CredentialStore(config.toFile()) {
+            @Override boolean saveToKeyring(String account, String serialized) { return false; }
+            @Override boolean supportsWindowsBackup() { return false; }
+            @Override org.json.JSONObject loadFromKeyring(String account) { return null; }
+        };
+        assertEquals("legacy-refresh", fake.loadSession().getRefreshToken());
+        assertEquals(original, java.nio.file.Files.readString(metadata));
+    }
+
+    @Test
+    public void plaintextSessionIsPreservedIfMigrationFails() throws Exception {
+        Path config = java.nio.file.Files.createDirectory(tempDir.resolve("legacy-error"));
+        Path metadata = config.resolve("session.json");
+        String original = "{\"uid\":\"uid\",\"email\":\"fixture@example.invalid\",\"refreshToken\":\"legacy-refresh\"}";
+        java.nio.file.Files.writeString(metadata, original);
+        CredentialStore fake = new CredentialStore(config.toFile()) {
+            @Override boolean saveToKeyring(String account, String serialized) { throw new IllegalStateException("fixture"); }
+            @Override org.json.JSONObject loadFromKeyring(String account) { return null; }
+        };
+        assertEquals("legacy-refresh", fake.loadSession().getRefreshToken());
+        assertEquals(original, java.nio.file.Files.readString(metadata));
+    }
+
+    @Test
+    public void protectedSessionDoesNotFallBackToPlaintextMetadata() throws Exception {
+        Path config = java.nio.file.Files.createDirectory(tempDir.resolve("protected-metadata"));
+        Path metadata = config.resolve("session.json");
+        CredentialStore fake = new CredentialStore(config.toFile()) {
+            @Override org.json.JSONObject loadFromKeyring(String account) { return null; }
+        };
+        for (var tier : new CredentialStore.StorageTier[] {
+                CredentialStore.StorageTier.OS_KEYRING, CredentialStore.StorageTier.ENCRYPTED_VAULT_FALLBACK }) {
+            java.nio.file.Files.writeString(metadata, new org.json.JSONObject()
+                    .put("uid", "fixture-uid")
+                    .put("email", "fixture@example.invalid")
+                    .put("tokenStorage", tier.name())
+                    .put("refreshToken", "obsolete-fixture-value")
+                    .toString());
+            assertFalse(fake.hasStoredCredential(), tier.name());
+            assertNull(fake.loadSession(), tier.name());
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void interruptedAccountSwitchRejectsMismatchedWindowsBackup() throws Exception {
+        Path config = java.nio.file.Files.createDirectory(tempDir.resolve("interrupted-switch"));
+        CredentialStore local = new CredentialStore(config.toFile()) {
+            @Override boolean saveToKeyring(String account, String serialized) { return false; }
+        };
+        Path metadata = config.resolve("session.json");
+        local.saveSession(new AuthSession("first", "first@example.invalid", "First", "", "id1", "refresh1", 1));
+        String previous = java.nio.file.Files.readString(metadata);
+        local.saveSession(new AuthSession("second", "second@example.invalid", "Second", "", "id2", "refresh2", 1));
+        String current = java.nio.file.Files.readString(metadata);
+        // Simulate interruption between replacing the encrypted backup and replacing session.json.
+        java.nio.file.Files.writeString(metadata, previous);
+        assertNull(local.loadSession());
+        assertFalse(local.hasStoredCredential());
+        assertEquals(CredentialStore.StorageTier.NONE, local.getStorageTier("first@example.invalid"));
+        assertEquals(CredentialStore.StorageTier.NONE, local.getStorageTier("second@example.invalid"));
+        java.nio.file.Files.writeString(metadata, current);
+        assertEquals("refresh2", local.loadSession().getRefreshToken());
+        assertTrue(local.hasStoredCredential());
+        assertEquals(CredentialStore.StorageTier.NONE, local.getStorageTier("first@example.invalid"));
+        assertEquals(CredentialStore.StorageTier.ENCRYPTED_VAULT_FALLBACK, local.getStorageTier("second@example.invalid"));
+    }
+
+    @Test
+    void credentialChecksRejectUnknownStorageAndMismatchedIdentityWithoutRewritingMetadata() throws Exception {
+        Path config = java.nio.file.Files.createDirectory(tempDir.resolve("credential-identity"));
+        Path metadata = config.resolve("session.json");
+        String email = "test@example.invalid";
+        CredentialStore local = new CredentialStore(config.toFile()) {
+            @Override org.json.JSONObject loadFromKeyring(String account) {
+                return new org.json.JSONObject().put("uid", "original").put("email", email).put("refreshToken", "fixture");
+            }
+        };
+        for (String tier : new String[]{"OS_KEYRING", "UNKNOWN"}) {
+            var data = new org.json.JSONObject().put("uid", tier.equals("UNKNOWN") ? "original" : "other")
+                    .put("email", email).put("tokenStorage", tier).toString();
+            java.nio.file.Files.writeString(metadata, data);
+            assertNull(local.loadSession());
+            assertFalse(local.hasStoredCredential());
+            assertEquals(CredentialStore.StorageTier.NONE, local.getStorageTier(email));
+            assertEquals(data, java.nio.file.Files.readString(metadata));
+        }
     }
 
     @Test
@@ -94,7 +221,7 @@ public class CredentialStoreTest {
                 return new org.json.JSONObject().put("refreshToken", "old-refresh").put("idToken", "old-id");
             }
         };
-        fake.saveSession(new AuthSession("uid", "test@example.invalid", "Test", "", "new-id", "new-refresh", "free", 1));
+        fake.saveSession(new AuthSession("uid", "test@example.invalid", "Test", "", "new-id", "new-refresh", 1));
         AuthSession restored = fake.loadSession();
         assertNotNull(restored);
         assertEquals("new-refresh", restored.getRefreshToken());
@@ -109,7 +236,7 @@ public class CredentialStoreTest {
         CredentialStore fake = new CredentialStore(config.toFile()) {
             @Override boolean saveToKeyring(String account, String serialized) { return true; }
         };
-        fake.saveSession(new AuthSession("uid", "test@example.invalid", "Test", "", "id", "refresh", "free", 1));
+        fake.saveSession(new AuthSession("uid", "test@example.invalid", "Test", "", "id", "refresh", 1));
         assertFalse(java.nio.file.Files.exists(backup));
         assertFalse(java.nio.file.Files.readString(config.resolve("session.json")).contains("refresh"));
     }
@@ -126,7 +253,7 @@ public class CredentialStoreTest {
                 throw new AssertionError("Session-only metadata must not look up an old keyring record");
             }
         };
-        var session = new AuthSession("uid", "test@example.invalid", "Test", "", "fixture-id", "fixture-refresh", "free", 1);
+        var session = new AuthSession("uid", "test@example.invalid", "Test", "", "fixture-id", "fixture-refresh", 1);
         var manager = new SessionManager(fake, null);
         manager.save(session);
         assertSame(session, manager.getCurrentSession());
@@ -164,6 +291,7 @@ public class CredentialStoreTest {
         AuthSession legacy = fake.loadSession();
         assertNotNull(legacy);
         assertEquals("legacy-refresh", legacy.getRefreshToken());
+        assertTrue(java.nio.file.Files.readString(vault).startsWith("dpapi-v1:"));
         fake.saveSession(legacy);
 
         String encrypted = java.nio.file.Files.readString(vault);
@@ -183,7 +311,6 @@ public class CredentialStoreTest {
                 "https://photos.google.com/icon.png",
                 "id-token-secure-123",
                 "refresh-token-secret-789",
-                "super",
                 System.currentTimeMillis() + 3600_000
         );
 
@@ -196,7 +323,6 @@ public class CredentialStoreTest {
         assertEquals(original.getUid(), loaded.getUid());
         assertEquals(original.getEmail(), loaded.getEmail());
         assertEquals(original.getDisplayName(), loaded.getDisplayName());
-        assertEquals(original.getPlan(), loaded.getPlan());
         // Verify tokens are restored from the credential store.
         assertEquals(original.getIdToken(), loaded.getIdToken());
         assertEquals(original.getRefreshToken(), loaded.getRefreshToken());

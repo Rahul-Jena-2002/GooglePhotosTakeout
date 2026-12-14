@@ -1,5 +1,7 @@
 package com.takeoutfix.updates;
 
+import com.takeoutfix.shared.Website;
+
 import com.takeoutfix.shared.util.AppVersion;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -25,7 +27,7 @@ public class UpdateCheckerService {
 
     private static final String CDN_UPDATE_MANIFEST_URL = "https://takeoutfix.pages.dev/api/download?target=update";
     private static final String REPO_RELEASES_API = "https://api.github.com/repos/Rahul-Jena-2002/GooglePhotosTakeout/releases/latest";
-    private static final String RELEASES_PAGE = PromotionService.WEBSITE_URL + "/download";
+    private static final String RELEASES_PAGE = Website.ORIGIN + "/download";
 
     public record UpdateInfo(
             String versionTag,
@@ -68,7 +70,7 @@ public class UpdateCheckerService {
      * Checks for updates once on startup.
      */
     public void start() {
-        scheduler.schedule(this::checkForUpdates, 2, TimeUnit.SECONDS);
+        scheduler.schedule(() -> { checkForUpdates(); }, 2, TimeUnit.SECONDS);
     }
 
     /**
@@ -78,20 +80,23 @@ public class UpdateCheckerService {
         scheduler.shutdownNow();
     }
 
-    public void checkForUpdates() {
+    public UpdateInfo checkForUpdates() {
+        return checkForUpdates(URI.create(CDN_UPDATE_MANIFEST_URL), URI.create(REPO_RELEASES_API));
+    }
+
+    UpdateInfo checkForUpdates(URI manifestEndpoint, URI releaseEndpoint) {
         try {
             HttpClient client = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofSeconds(6))
                     .followRedirects(HttpClient.Redirect.NORMAL)
                     .build();
 
-            // 1. Try Cloudflare Worker CDN manifest first (avoids GitHub 60 req/hr unauthenticated IP limit)
-            if (tryCheckCdnManifest(client)) {
-                return;
-            }
+            // The CDN manifest must be cross-checked against the GitHub release before use.
+            UpdateInfo cdnResult = tryCheckCdnManifest(client, manifestEndpoint);
+            if (Thread.currentThread().isInterrupted()) return null;
 
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(REPO_RELEASES_API))
+                    .uri(releaseEndpoint)
                     .timeout(Duration.ofSeconds(8))
                     .header("Accept", "application/vnd.github.v3+json")
                     .header("User-Agent", "TakeoutFix-Desktop/" + AppVersion.getVersion())
@@ -113,6 +118,18 @@ public class UpdateCheckerService {
                 UpdateManifest manifest = null;
 
                 JSONArray assets = json.optJSONArray("assets");
+                if (cdnResult != null && cdnResult.manifest() != null && assets != null) {
+                    UpdateManifest.PlatformAsset cdnAsset = cdnResult.manifest().resolveCurrentPlatformAsset();
+                    if (cdnAsset != null && matchesReleaseAsset(tagName, cdnResult.manifest().getVersion(), cdnAsset, assets)) {
+                        this.latestUpdate = cdnResult;
+                        if (cdnResult.isUpdateAvailable()) {
+                            for (Consumer<UpdateInfo> listener : listeners) {
+                                try { listener.accept(cdnResult); } catch (RuntimeException ignored) {}
+                            }
+                        }
+                        return cdnResult;
+                    }
+                }
                 if (assets != null) {
                     // First check if an update.json manifest asset exists
                     for (int i = 0; i < assets.length(); i++) {
@@ -137,7 +154,7 @@ public class UpdateCheckerService {
                                 }
                             } catch (InterruptedException interrupted) {
                                 Thread.currentThread().interrupt();
-                                return;
+                                return null;
                             } catch (java.io.IOException | RuntimeException invalidManifest) {
                                 System.err.println("[UpdateChecker] Could not read the update manifest. Use the release page to update.");
                             }
@@ -168,28 +185,32 @@ public class UpdateCheckerService {
                 } else {
                     System.out.println("[UpdateChecker] TakeoutFix is up to date (" + AppVersion.getFullVersionString() + ").");
                 }
+                return info;
             }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         } catch (Exception e) {
             System.err.println("[UpdateChecker] Failed to check for updates: " + e.getClass().getSimpleName());
         }
+        return null;
     }
 
-    private boolean tryCheckCdnManifest(HttpClient client) {
+    private UpdateInfo tryCheckCdnManifest(HttpClient client, URI manifestEndpoint) {
         try {
             HttpRequest mReq = HttpRequest.newBuilder()
-                    .uri(URI.create(CDN_UPDATE_MANIFEST_URL))
+                    .uri(manifestEndpoint)
                     .timeout(Duration.ofSeconds(6))
                     .header("User-Agent", "TakeoutFix-Desktop/" + AppVersion.getVersion())
                     .GET()
                     .build();
             HttpResponse<String> mResp = client.send(mReq, HttpResponse.BodyHandlers.ofString());
             if (mResp.statusCode() != 200) {
-                return false;
+                return null;
             }
             UpdateManifest manifest = UpdateManifest.fromJson(mResp.body());
             String version = manifest.getVersion();
             if (version == null || version.isBlank()) {
-                return false;
+                return null;
             }
             String tagName = version.startsWith("v") ? version : "v" + version;
             UpdateManifest.PlatformAsset pa = manifest.resolveCurrentPlatformAsset();
@@ -203,26 +224,18 @@ public class UpdateCheckerService {
                 assetSize = pa.getSizeBytes();
             }
             if (downloadUrl.isBlank()) {
-                return false; // Fall back to GitHub Releases API when CDN manifest has no verified checksum
+                return null; // Fall back to GitHub Releases API when CDN manifest has no verified checksum
             }
             boolean isNewer = AppVersion.isNewerThanCurrent(tagName);
             UpdateInfo info = new UpdateInfo(tagName, "TakeoutFix " + tagName, RELEASES_PAGE,
                     manifest.getReleaseNotes() != null ? manifest.getReleaseNotes() : "",
                     downloadUrl, isNewer, sha256, assetSize, manifest);
-            this.latestUpdate = info;
-            if (isNewer) {
-                for (Consumer<UpdateInfo> listener : listeners) {
-                    try {
-                        listener.accept(info);
-                    } catch (RuntimeException ignored) {}
-                }
-            }
-            return true;
+            return info;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            return true;
+            return null;
         } catch (Exception ignored) {
-            return false;
+            return null;
         }
     }
 
@@ -232,7 +245,9 @@ public class UpdateCheckerService {
         String declaredVersion = manifestVersion.startsWith("v") ? manifestVersion.substring(1) : manifestVersion;
         String url = platformAsset.getDownloadUrl();
         long size = platformAsset.getSizeBytes();
-        if (version.isBlank() || !version.equals(declaredVersion) || url.isBlank() || size <= 0) {
+        String manifestChecksum = platformAsset.getSha256();
+        if (version.isBlank() || !version.equals(declaredVersion) || url.isBlank() || size <= 0
+                || !UpdateVerifier.hasValidSha256(manifestChecksum)) {
             return false;
         }
 
@@ -240,9 +255,8 @@ public class UpdateCheckerService {
             JSONObject asset = assets.optJSONObject(i);
             if (asset != null && url.equals(asset.optString("browser_download_url"))
                     && !"update.json".equalsIgnoreCase(asset.optString("name"))) {
-                String digest = asset.optString("digest");
                 return asset.optLong("size", -1) == size
-                        && (digest.isEmpty() || digest.equalsIgnoreCase("sha256:" + platformAsset.getSha256()));
+                        && asset.optString("digest").equalsIgnoreCase("sha256:" + manifestChecksum.trim());
             }
         }
         return false;

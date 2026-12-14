@@ -22,27 +22,16 @@ import java.lang.management.ManagementFactory
 import java.util.Locale
 
 data class SystemTelemetry(
-    val cpuPercent: Int = 0,
+    val cpuPercent: Int? = null,
     val appUsedMb: Long = 0L,
-    val ramUsedGb: Double = 0.0,
-    val ramTotalGb: Double = 0.0,
-    val gpuBackend: String = detectGpuBackend()
-)
-
-fun detectGpuBackend(): String {
-    val configured = System.getProperty("skiko.renderApi")?.uppercase()?.trim()
-    if (!configured.isNullOrBlank()) {
-        return when (configured) {
-            "SOFTWARE", "SOFTWARE_COMPAT", "SOFTWARE_FAST" -> "Software (CPU)"
-            else -> "$configured (Skia GPU)"
-        }
-    }
-    val os = System.getProperty("os.name").lowercase()
-    return when {
-        os.contains("win") -> "Direct3D (Skia GPU)"
-        os.contains("mac") -> "Metal (Skia GPU)"
-        else -> "OpenGL (Skia GPU)"
-    }
+    val ramUsedGb: Double? = null,
+    val ramTotalGb: Double = 0.0
+) {
+    fun summary(): String = listOfNotNull(
+        cpuPercent?.let { "CPU $it%" },
+        "Java heap $appUsedMb MiB",
+        ramUsedGb?.let { String.format(Locale.US, "RAM %.1f/%.1f GiB", it, ramTotalGb) }
+    ).joinToString(" · ")
 }
 
 fun readSystemTelemetry(): SystemTelemetry {
@@ -50,10 +39,11 @@ fun readSystemTelemetry(): SystemTelemetry {
     val appUsedMb = (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L)
     val osBean = ManagementFactory.getOperatingSystemMXBean() as? OperatingSystemMXBean
     val cpuLoad = osBean?.cpuLoad ?: -1.0
-    val cpuPercent = if (cpuLoad >= 0.0) (cpuLoad * 100.0).toInt().coerceIn(0, 100) else 0
+    val cpuPercent = cpuLoad.takeIf { it in 0.0..1.0 }?.let { (it * 100).toInt() }
     val totalBytes = osBean?.totalMemorySize ?: 0L
-    val freeBytes = osBean?.freeMemorySize ?: 0L
-    val usedGb = (totalBytes - freeBytes).coerceAtLeast(0L) / (1024.0 * 1024.0 * 1024.0)
+    val freeBytes = osBean?.freeMemorySize ?: -1L
+    val usedGb = if (totalBytes > 0 && freeBytes in 0L..totalBytes)
+        (totalBytes - freeBytes) / (1024.0 * 1024.0 * 1024.0) else null
     val totalGb = totalBytes / (1024.0 * 1024.0 * 1024.0)
     return SystemTelemetry(
         cpuPercent = cpuPercent,
@@ -70,14 +60,7 @@ fun StatusBar(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalTakeoutColors.current
-    var telemetry by remember { mutableStateOf(readSystemTelemetry()) }
-
-    LaunchedEffect(state.showDiagnostics) {
-        while (state.showDiagnostics) {
-            telemetry = readSystemTelemetry()
-            delay(1500)
-        }
-    }
+    val settingsUnavailable = !state.restoreSettingsAvailable && state.activeTaskCount == 0
 
     Column(modifier = modifier.fillMaxWidth().background(colors.sidebar)) {
         HorizontalDivider(color = colors.border)
@@ -94,9 +77,14 @@ fun StatusBar(
                     Box(
                         modifier = Modifier
                             .size(7.dp)
-                            .background(if (state.activeTaskCount > 0) colors.accent else colors.success, androidx.compose.foundation.shape.CircleShape)
+                            .background(when {
+                                settingsUnavailable -> colors.warning
+                                state.activeTaskCount > 0 -> colors.accent
+                                else -> colors.success
+                            }, androidx.compose.foundation.shape.CircleShape)
                     )
-                    Text(state.statusMessage, style = TakeoutTextStyles.secondary, color = colors.textSecondary)
+                    Text(if (settingsUnavailable && state.statusMessage == "Ready") "Restore settings unavailable" else state.statusMessage,
+                        style = TakeoutTextStyles.secondary, color = colors.textSecondary)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Outlined.Lock, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(12.dp))
@@ -106,16 +94,16 @@ fun StatusBar(
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.lg)) {
                 if (state.showDiagnostics) {
+                    val summary by produceState("") {
+                        while (true) {
+                            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                readSystemTelemetry().summary()
+                            }
+                            delay(1500)
+                        }
+                    }
                     Text(
-                        String.format(
-                            Locale.US,
-                            "CPU %d%% · App %d MB · RAM %.1f/%.1f GB · %s",
-                            telemetry.cpuPercent,
-                            telemetry.appUsedMb,
-                            telemetry.ramUsedGb,
-                            telemetry.ramTotalGb,
-                            telemetry.gpuBackend
-                        ),
+                        summary,
                         style = TakeoutTextStyles.mono,
                         color = colors.textSecondary
                     )

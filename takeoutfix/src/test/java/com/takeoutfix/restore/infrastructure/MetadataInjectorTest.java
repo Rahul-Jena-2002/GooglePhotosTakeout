@@ -15,6 +15,30 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MetadataInjectorTest {
     @Test
+    void exifUsesTheSameValidatedDateEvenIfTheSidecarChanges(@TempDir Path root) throws Exception {
+        Path media = Files.createFile(root.resolve("photo.jpg"));
+        Path json = root.resolve("photo.json");
+        Files.writeString(json, """
+                {"photoTakenTime":{"timestamp":1.5},"creationTime":{"timestamp":1704067200},
+                 "modificationTime":{"timestamp":"1623751200"}}
+                """);
+        var exportDay = java.time.Instant.ofEpochSecond(1704067200);
+        var sidecar = TakeoutSidecar.read(json, java.util.Optional.of(exportDay));
+        assertEquals(1623751200L, sidecar.timestamp().orElseThrow().getEpochSecond());
+        Files.writeString(json, "{}");
+        AtomicReference<List<String>> executed = new AtomicReference<>();
+        NativeExifToolEngine engine = new NativeExifToolEngine() {
+            @Override public void init() {}
+            @Override public boolean execute(List<String> args) { executed.set(List.copyOf(args)); return true; }
+        };
+        try {
+            assertTrue(new MetadataInjector(engine).injectSidecar(media.toFile(), sidecar, null, null));
+            assertTrue(executed.get().contains("-AllDates=2021:06:15 10:00:00"));
+        } finally {
+            engine.cleanup();
+        }
+    }
+    @Test
     void failedWriteOmitsThePhotoNameAndExceptionDetails(@TempDir Path root) throws Exception {
         Path media = Files.createFile(root.resolve("private-photo-fixture.jpg"));
         Path sidecar = Files.writeString(root.resolve("sidecar.json"), "{\"description\":\"private-description-fixture\"}");

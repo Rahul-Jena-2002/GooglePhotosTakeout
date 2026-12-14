@@ -4,10 +4,12 @@ import com.takeoutfix.restore.infrastructure.RestorationCheckpoint;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -15,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Lazily parses per-file outcomes from restoration logs and tracks unfinished checkpoints
@@ -22,7 +25,7 @@ import java.util.Set;
  */
 public final class RunResultsParser {
 
-    public enum Outcome { COMPLETED, NO_METADATA, ERROR }
+    public enum Outcome { COMPLETED, NEEDS_REVIEW, NO_METADATA, ERROR }
     public enum MediaKind { IMAGE, VIDEO, OTHER }
 
     public record RunFileEntry(
@@ -39,6 +42,7 @@ public final class RunResultsParser {
     public record ParsedRunResults(
             List<RunFileEntry> entries,
             int completedCount,
+            int reviewCount,
             int noMetadataCount,
             int errorCount,
             Map<String, Integer> folderCounts
@@ -52,62 +56,87 @@ public final class RunResultsParser {
 
     private static final Set<String> VIDEO_EXTS = Set.of(".mp4", ".mov", ".m4v", ".avi", ".mkv", ".3gp", ".webm");
     private static final Set<String> IMAGE_EXTS = Set.of(".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".gif", ".tif", ".tiff", ".dng", ".raw");
-    private static final Path CHECKPOINT_INDEX_FILE = Path.of(System.getProperty("user.home"), ".takeoutfix", "resumable_runs.json");
 
     private RunResultsParser() {}
 
+    // Disk logs include a date. JavaFX exports use just the time. Older reports omit both.
+    private static final Pattern TIMESTAMP = Pattern.compile("^\\[(?:\\d{4}-\\d{2}-\\d{2} )?\\d{2}:\\d{2}:\\d{2}] ");
+
+    private static String eventBody(String line) {
+        String event = TIMESTAMP.matcher(line).replaceFirst("");
+        if (event.startsWith("[SUCCESS] [SUCCESS] ") || event.startsWith("[SUCCESS] [FILENAME DATE] ")) {
+            return event.substring("[SUCCESS] ".length());
+        }
+        if (event.startsWith("[WARN] [")) return event.substring("[WARN] ".length());
+        if (event.startsWith("[ERROR] [ERROR] ")) return event.substring("[ERROR] ".length());
+        if (event.startsWith("[ERROR] [ZIP WRITE] ")) return "[ERROR] " + event.substring("[ERROR] [ZIP WRITE] ".length());
+        return event;
+    }
+
     public static ParsedRunResults parseLog(Path logPath) throws IOException {
         if (logPath == null || !Files.isRegularFile(logPath)) {
-            return new ParsedRunResults(List.of(), 0, 0, 0, Map.of());
+            return new ParsedRunResults(List.of(), 0, 0, 0, 0, Map.of());
         }
-        Path outputRoot = logPath.getParent();
-        List<String> lines = Files.readAllLines(logPath, StandardCharsets.UTF_8);
+        Path outputRoot = logPath.toAbsolutePath().getParent().toRealPath();
         List<RunFileEntry> entries = new ArrayList<>();
         Map<String, Integer> folderCounts = new LinkedHashMap<>();
-        int completed = 0, noMeta = 0, errors = 0;
+        int completed = 0, reviews = 0, noMeta = 0, errors = 0;
 
-        for (String raw : lines) {
-            String line = raw == null ? "" : raw.trim();
-            if (line.isEmpty()) continue;
+        try (BufferedReader reader = Files.newBufferedReader(logPath, StandardCharsets.UTF_8)) {
+            String raw;
+            while ((raw = reader.readLine()) != null) {
+                String line = eventBody(raw.trim());
+                if (line.isEmpty()) continue;
 
-            if (line.contains("[SUCCESS] Restored ")) {
-                String payload = afterTag(line, "[SUCCESS] Restored ");
-                String[] parts = payload.split(" -> ", 2);
-                String src = parts[0].trim();
-                String dst = parts.length > 1 ? parts[1].trim() : "";
-                addEntry(entries, folderCounts, outputRoot, src, dst, Outcome.COMPLETED, "EXIF/JSON metadata restored");
-                completed++;
-            } else if (line.contains("[FILENAME DATE] ")) {
-                String payload = afterTag(line, "[FILENAME DATE] ");
-                String[] parts = payload.split(" -> ");
-                String src = parts[0].trim();
-                String dst = parts.length > 2 ? parts[2].trim() : "";
-                addEntry(entries, folderCounts, outputRoot, src, dst, Outcome.COMPLETED, parts.length > 1 ? parts[1].trim() : "Filename date restored");
-                completed++;
-            } else if (line.contains("[FILE DATE] ")) {
-                String payload = afterTag(line, "[FILE DATE] ");
-                String[] parts = payload.split(" -> ", 2);
-                addEntry(entries, folderCounts, outputRoot, parts[0].trim(), "", Outcome.COMPLETED, "Embedded file date restored");
-                completed++;
-            } else if (line.contains("[ESTIMATED META] ")) {
-                String payload = afterTag(line, "[ESTIMATED META] ");
-                String[] parts = payload.split(" -> ", 2);
-                addEntry(entries, folderCounts, outputRoot, parts[0].trim(), "", Outcome.NO_METADATA, "Estimated from adjacent media");
-                noMeta++;
-            } else if (line.contains("[NO META] ")) {
-                String payload = afterTag(line, "[NO META] ");
-                String[] parts = payload.split(" -> ", 2);
-                addEntry(entries, folderCounts, outputRoot, parts[0].trim(), "metadata_not_found/" + leafName(parts[0].trim()), Outcome.NO_METADATA, "No JSON sidecar found");
-                noMeta++;
-            } else if (line.contains("[ERROR] ") && !line.contains("Fatal error:")) {
-                String payload = afterTag(line, "[ERROR] ");
-                String[] parts = payload.split(" -> ", 2);
-                String src = parts[0].trim();
-                addEntry(entries, folderCounts, outputRoot, src, "", Outcome.ERROR, parts.length > 1 ? parts[1].trim() : payload);
-                errors++;
+                if (line.startsWith("[SUCCESS] Restored ")) {
+                    String payload = afterTag(line, "[SUCCESS] Restored ");
+                    String[] parts = payload.split(" -> ", 2);
+                    String src = parts[0].trim();
+                    String dst = parts.length > 1 ? parts[1].trim() : "";
+                    addEntry(entries, folderCounts, outputRoot, src, dst, Outcome.COMPLETED, "EXIF/JSON metadata restored");
+                    completed++;
+                } else if (line.startsWith("[DATE REVIEW] ") || line.startsWith("[CREATION FALLBACK] ")) {
+                    boolean fallback = line.startsWith("[CREATION FALLBACK] ");
+                    String[] parts = afterTag(line, fallback ? "[CREATION FALLBACK] " : "[DATE REVIEW] ").split(" -> ", 2);
+                    addEntry(entries, folderCounts, outputRoot, parts[0].trim(), parts.length > 1 ? parts[1].trim() : "",
+                            Outcome.NEEDS_REVIEW, fallback
+                                    ? "The original date was in 1970. Used the Google Photos creation date as an estimate."
+                                    : "Kept the 1970 date from Google Takeout. Check whether it’s correct.");
+                    reviews++;
+                } else if (line.startsWith("[FILENAME DATE] ")) {
+                    String payload = afterTag(line, "[FILENAME DATE] ");
+                    String[] parts = payload.split(" -> ");
+                    String src = parts[0].trim();
+                    String dst = parts.length > 2 ? parts[2].trim() : "";
+                    addEntry(entries, folderCounts, outputRoot, src, dst, Outcome.COMPLETED, parts.length > 1 ? parts[1].trim() : "Filename date restored");
+                    completed++;
+                } else if (line.startsWith("[FILE DATE] ")) {
+                    // This warning precedes the actual outcome for the same file.
+                    if (line.endsWith("The exFAT destination cannot store this date as a filesystem timestamp.")) continue;
+                    String payload = afterTag(line, "[FILE DATE] ");
+                    String[] parts = payload.split(" -> ", 2);
+                    addEntry(entries, folderCounts, outputRoot, parts[0].trim(), "", Outcome.COMPLETED, "Embedded file date restored");
+                    completed++;
+                } else if (line.startsWith("[ESTIMATED META] ")) {
+                    String payload = afterTag(line, "[ESTIMATED META] ");
+                    String[] parts = payload.split(" -> ", 2);
+                    addEntry(entries, folderCounts, outputRoot, parts[0].trim(), "", Outcome.NO_METADATA, "Estimated from adjacent media");
+                    noMeta++;
+                } else if (line.startsWith("[NO META] ")) {
+                    String payload = afterTag(line, "[NO META] ");
+                    String[] parts = payload.split(" -> ", 2);
+                    addEntry(entries, folderCounts, outputRoot, parts[0].trim(), "metadata_not_found/" + leafName(parts[0].trim()), Outcome.NO_METADATA, "No JSON sidecar found");
+                    noMeta++;
+                } else if (line.startsWith("[ERROR] ") && !line.startsWith("[ERROR] Fatal error:")) {
+                    String payload = afterTag(line, "[ERROR] ");
+                    String[] parts = payload.split(" -> ", 2);
+                    String src = parts[0].trim();
+                    addEntry(entries, folderCounts, outputRoot, src, "", Outcome.ERROR, parts.length > 1 ? parts[1].trim() : payload);
+                    errors++;
+                }
             }
         }
-        return new ParsedRunResults(List.copyOf(entries), completed, noMeta, errors, Map.copyOf(folderCounts));
+        return new ParsedRunResults(List.copyOf(entries), completed, reviews, noMeta, errors, Map.copyOf(folderCounts));
     }
 
     private static void addEntry(
@@ -123,18 +152,37 @@ public final class RunResultsParser {
         String folder = normalizedSrc.contains("/") ? normalizedSrc.substring(0, normalizedSrc.lastIndexOf('/')) : "Root";
         String name = leafName(normalizedSrc);
         MediaKind kind = classifyMedia(name);
-        File resolved = null;
-        if (outputRoot != null && !dstRel.isBlank()) {
-            Path candidate = outputRoot.resolve(dstRel.replace('/', File.separatorChar));
-            if (Files.isRegularFile(candidate)) resolved = candidate.toFile();
-        }
+        File resolved = resolveReportedOutput(outputRoot, dstRel);
         folderCounts.merge(folder, 1, Integer::sum);
         entries.add(new RunFileEntry(name, folder, normalizedSrc, dstRel, outcome, kind, detail, resolved));
     }
 
+    private static File resolveReportedOutput(Path root, String destination) {
+        if (destination.isBlank()) return null;
+        try {
+            Path relative = Path.of(destination).normalize();
+            if (relative.getRoot() != null || relative.startsWith("..")) return null;
+            Path candidate = root.resolve(relative);
+            if (!Files.isRegularFile(candidate)) {
+                // Older reports used either the chosen destination or its TakeoutFix Restore subfolder as the base.
+                Path parent = root.getParent();
+                if (parent == null || parent.getFileName() == null
+                        || !parent.getFileName().toString().equalsIgnoreCase("TakeoutFix Restore")) return null;
+                Path prefix = parent.getFileName().resolve(root.getFileName());
+                if (!relative.startsWith(prefix)) prefix = root.getFileName();
+                if (!relative.startsWith(prefix) || relative.getNameCount() <= prefix.getNameCount()) return null;
+                candidate = root.resolve(prefix.relativize(relative));
+                if (!Files.isRegularFile(candidate)) return null;
+            }
+            Path resolved = candidate.toRealPath();
+            return resolved.startsWith(root) ? resolved.toFile() : null;
+        } catch (IOException | InvalidPathException unavailable) {
+            return null;
+        }
+    }
+
     private static String afterTag(String line, String tag) {
-        int idx = line.indexOf(tag);
-        return idx >= 0 ? line.substring(idx + tag.length()) : line;
+        return line.substring(tag.length());
     }
 
     private static String leafName(String path) {
@@ -153,66 +201,84 @@ public final class RunResultsParser {
     }
 
     public static synchronized void recordResumableRun(String sourcePath, String outputPath) {
+        recordResumableRun(com.takeoutfix.auth.UserController.activityDirectory().resolve("resumable_runs.json"), sourcePath, outputPath);
+    }
+
+    public static synchronized void recordResumableRun(Path indexFile, String sourcePath, String outputPath) {
         if (sourcePath == null || sourcePath.isBlank() || outputPath == null || outputPath.isBlank()) return;
-        List<ResumableRun> runs = new ArrayList<>(loadAllIndexedRuns());
-        runs.removeIf(r -> r.outputPath().equalsIgnoreCase(outputPath));
-        runs.add(0, new ResumableRun(sourcePath, outputPath, System.currentTimeMillis()));
-        saveResumableRuns(runs);
+        updateIndex(indexFile, sourcePath, outputPath);
     }
 
     public static synchronized void clearResumableRun(String outputPath) {
+        clearResumableRun(com.takeoutfix.auth.UserController.activityDirectory().resolve("resumable_runs.json"), outputPath);
+    }
+
+    public static synchronized void clearResumableRun(Path indexFile, String outputPath) {
         if (outputPath == null || outputPath.isBlank()) return;
-        List<ResumableRun> runs = new ArrayList<>(loadAllIndexedRuns());
-        runs.removeIf(r -> r.outputPath().equalsIgnoreCase(outputPath));
-        saveResumableRuns(runs);
+        updateIndex(indexFile, null, outputPath);
     }
 
     public static synchronized List<ResumableRun> listActiveResumableRuns() {
+        return listActiveResumableRuns(com.takeoutfix.auth.UserController.activityDirectory().resolve("resumable_runs.json"));
+    }
+
+    public static synchronized List<ResumableRun> listActiveResumableRuns(Path indexFile) {
         List<ResumableRun> valid = new ArrayList<>();
-        boolean dirty = false;
-        for (ResumableRun r : loadAllIndexedRuns()) {
-            Path cp = Path.of(r.outputPath(), RestorationCheckpoint.CHECKPOINT_FILENAME);
-            Path nestedCp = Path.of(r.outputPath(), "TakeoutFix Restored", RestorationCheckpoint.CHECKPOINT_FILENAME);
-            if (Files.isRegularFile(cp) || Files.isRegularFile(nestedCp)) {
-                valid.add(r);
-            } else {
-                dirty = true;
+        // A missing checkpoint can mean a disconnected drive. Only explicit updates change the index.
+        try {
+            for (Object row : readIndex(indexFile)) {
+                if (!(row instanceof JSONObject obj)) continue;
+                try {
+                    Path source = Path.of(obj.optString("sourcePath", ""));
+                    Path output = Path.of(obj.optString("outputPath", ""));
+                    if (!source.isAbsolute() || !output.isAbsolute()) continue;
+                    if (hasCheckpoint(output) || hasCheckpoint(output.resolve("TakeoutFix Restored"))) {
+                        valid.add(new ResumableRun(source.toString(), output.toString(), obj.optLong("updatedAtMs", 0L)));
+                    }
+                } catch (InvalidPathException malformed) {
+                    // Skip this record without discarding the rest of the index.
+                    continue;
+                }
             }
+        } catch (IOException | org.json.JSONException error) {
+            System.err.println("Could not read saved restore sessions.");
         }
-        if (dirty) saveResumableRuns(valid);
         return List.copyOf(valid);
     }
 
-    private static List<ResumableRun> loadAllIndexedRuns() {
-        if (!Files.isRegularFile(CHECKPOINT_INDEX_FILE)) return List.of();
-        try {
-            JSONArray arr = new JSONArray(Files.readString(CHECKPOINT_INDEX_FILE, StandardCharsets.UTF_8));
-            List<ResumableRun> list = new ArrayList<>();
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.getJSONObject(i);
-                list.add(new ResumableRun(
-                        o.optString("sourcePath", ""),
-                        o.optString("outputPath", ""),
-                        o.optLong("updatedAtMs", 0L)
-                ));
-            }
-            return list;
-        } catch (Exception ignored) {
-            return List.of();
+    private static boolean hasCheckpoint(Path folder) {
+        return Files.isRegularFile(folder.resolve(RestorationCheckpoint.CHECKPOINT_FILENAME),
+                java.nio.file.LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static JSONArray readIndex(Path indexFile) throws IOException {
+        if (Files.notExists(indexFile, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return new JSONArray();
+        if (!Files.isRegularFile(indexFile, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Invalid restore index.");
+        }
+        try (var input = Files.newInputStream(indexFile, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            return new JSONArray(new String(input.readAllBytes(), StandardCharsets.UTF_8));
         }
     }
 
-    private static void saveResumableRuns(List<ResumableRun> runs) {
+    private static void updateIndex(Path indexFile, String sourcePath, String outputPath) {
         try {
-            if (CHECKPOINT_INDEX_FILE.getParent() != null) Files.createDirectories(CHECKPOINT_INDEX_FILE.getParent());
-            JSONArray arr = new JSONArray();
-            for (ResumableRun r : runs) {
-                arr.put(new JSONObject()
-                        .put("sourcePath", r.sourcePath())
-                        .put("outputPath", r.outputPath())
-                        .put("updatedAtMs", r.updatedAtMs()));
+            JSONArray existing = readIndex(indexFile);
+            JSONArray updated = new JSONArray();
+            if (sourcePath != null) {
+                updated.put(new JSONObject().put("sourcePath", sourcePath).put("outputPath", outputPath)
+                        .put("updatedAtMs", System.currentTimeMillis()));
             }
-            Files.writeString(CHECKPOINT_INDEX_FILE, arr.toString(2), StandardCharsets.UTF_8);
-        } catch (IOException ignored) {}
+            for (Object row : existing) {
+                if (row instanceof JSONObject obj && outputPath.equalsIgnoreCase(obj.optString("outputPath"))) continue;
+                updated.put(row);
+            }
+            if (sourcePath == null && updated.length() == existing.length()) return;
+            Path target = indexFile.toAbsolutePath();
+            Files.createDirectories(target.getParent());
+            OperationHistoryService.writeHistoryFile(target, updated);
+        } catch (IOException | org.json.JSONException error) {
+            System.err.println("Could not update saved restore sessions.");
+        }
     }
 }

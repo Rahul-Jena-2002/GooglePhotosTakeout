@@ -28,6 +28,17 @@ class UserSyncBridgeServiceTest {
         bridgeService = new UserSyncBridgeService(auth, store, new FirebaseSyncService(tempDir.toFile(), false));
     }
 
+    @Test
+    void restorationDoesNotDependOnRemotePricingSettings() {
+        var sync = new FirebaseSyncService(tempDir.toFile(), false) {
+        };
+        var bridge = new UserSyncBridgeService(bridgeService.getGoogleAuthService(), new CredentialStore(tempDir.toFile()), sync);
+        try {
+            assertEquals(UserSyncBridgeService.RestoreSettingsStatus.READY, bridge.checkRestoreSettings());
+        } finally {
+            bridge.shutdown();
+        }
+    }
     @org.junit.jupiter.api.AfterEach
     void tearDown() {
         bridgeService.shutdown();
@@ -36,17 +47,65 @@ class UserSyncBridgeServiceTest {
     }
 
     @Test
+    void legacyEmailCallbackRejectsAnAccountSwitch() throws Exception {
+        var manager = new SessionManager() {
+            AuthSession active = AuthSession.unauthenticated();
+            @Override public AuthSession getCurrentSession() { return active; }
+        };
+        var auth = new GoogleAuthService() {
+            @Override public SessionManager getSessionManager() { return manager; }
+        };
+        var bridge = new UserSyncBridgeService(auth, new CredentialStore(tempDir.toFile()),
+                new FirebaseSyncService(tempDir.toFile(), false)) {
+            @Override public AuthSession authenticateWithEmail(String email, String password) {
+                manager.active = new AuthSession("other", "other@example.invalid", "", "", "id", "", 1);
+                return new AuthSession("uid", email, "", "", "id", "refresh", 1, "password");
+            }
+            @Override public void commitAuthenticatedSession(AuthSession session) { fail("Stale sign-in committed"); }
+        };
+        try {
+            var result = new java.util.concurrent.CompletableFuture<String>();
+            bridge.signInWithEmail("test@example.invalid", "fixture", null, profile -> result.complete("success"), result::complete);
+            assertEquals("Your account changed. Please sign in again.", result.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            bridge.shutdown();
+        }
+    }
+
+    @Test
+    void restoreRequiresAccountVerificationButGuestsStillUsePublicSettings() {
+        var verified = new AtomicBoolean(false);
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+        var store = new CredentialStore(tempDir.toFile());
+        var sync = new FirebaseSyncService(tempDir.toFile(), false) {
+            @Override public boolean verifyCurrentAccountForRestore() { checks.incrementAndGet(); return verified.get(); }
+        };
+        var bridge = new UserSyncBridgeService(bridgeService.getGoogleAuthService(), store, sync);
+        try {
+            assertEquals(UserSyncBridgeService.RestoreSettingsStatus.READY, bridge.checkRestoreSettingsForRun());
+            assertEquals(0, checks.get());
+            UserController.syncUser(Map.of("uid", "fixture", "email", "fixture@example.invalid", "refreshToken", "token"));
+            assertEquals(UserSyncBridgeService.RestoreSettingsStatus.ACCOUNT_UNAVAILABLE, bridge.checkRestoreSettingsForRun());
+            verified.set(true);
+            assertEquals(UserSyncBridgeService.RestoreSettingsStatus.READY, bridge.checkRestoreSettingsForRun());
+            assertEquals(2, checks.get());
+        } finally {
+            bridge.shutdown();
+        }
+    }
+
+    @Test
     void usageDuringSlowStartupVerificationIsCheckpointedForSavedAccount() throws Exception {
         var started = new java.util.concurrent.CountDownLatch(1);
         var resume = new java.util.concurrent.CountDownLatch(1);
         var completed = new java.util.concurrent.CountDownLatch(1);
-        var saved = new AuthSession("saved-user", "saved@example.test", "Saved", "", "", "refresh", "free", 0);
+        var saved = new AuthSession("saved-user", "saved@example.test", "Saved", "", "", "refresh", 0);
         CredentialStore store = new CredentialStore(tempDir.toFile()) {
             @Override public synchronized AuthSession loadSession() { return saved; }
         };
         FirebaseTokenService tokens = new FirebaseTokenService();
         SessionManager sessions = new SessionManager(store, tokens) {
-            @Override public SessionRestoreResult restore() {
+            @Override public SessionRestoreResult restore(AuthSession expected) {
                 started.countDown();
                 try { if (!resume.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Verification did not resume"); }
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new AssertionError(e); }
@@ -72,7 +131,7 @@ class UserSyncBridgeServiceTest {
 
     @Test
     void offlineCheckpointIsDeliveredAfterSessionReconnects() throws Exception {
-        var saved = new AuthSession("saved-user", "saved@example.test", "Saved", "", "token", "refresh", "free", Long.MAX_VALUE);
+        var saved = new AuthSession("saved-user", "saved@example.test", "Saved", "", "token", "refresh", Long.MAX_VALUE);
         var attempts = new java.util.concurrent.atomic.AtomicInteger();
         var initial = new java.util.concurrent.CountDownLatch(1);
         var delivered = new java.util.concurrent.CountDownLatch(1);
@@ -89,7 +148,7 @@ class UserSyncBridgeServiceTest {
         };
         FirebaseTokenService tokens = new FirebaseTokenService();
         SessionManager sessions = new SessionManager(store, tokens) {
-            @Override public SessionRestoreResult restore() {
+            @Override public SessionRestoreResult restore(AuthSession expected) {
                 return attempts.incrementAndGet() == 1 ? new SessionRestoreResult.AuthUnavailable("Offline", null)
                         : new SessionRestoreResult.Authenticated(saved);
             }
@@ -130,14 +189,14 @@ class UserSyncBridgeServiceTest {
     @Test
     void offlineStartupAttributesUsageToSavedAccountWithoutGrantingSignIn() throws Exception {
         var initial = new java.util.concurrent.CountDownLatch(1);
-        var saved = new AuthSession("saved-user", "saved@example.test", "Saved", "", "", "refresh", "free", 0);
+        var saved = new AuthSession("saved-user", "saved@example.test", "Saved", "", "", "refresh", 0);
         CredentialStore store = new CredentialStore(tempDir.toFile()) {
             @Override public synchronized AuthSession loadSession() { return saved; }
             @Override public synchronized boolean clear() { return true; }
         };
         FirebaseTokenService tokens = new FirebaseTokenService();
         SessionManager sessions = new SessionManager(store, tokens) {
-            @Override public SessionRestoreResult restore() { return new SessionRestoreResult.AuthUnavailable("Offline", null); }
+            @Override public SessionRestoreResult restore(AuthSession expected) { return new SessionRestoreResult.AuthUnavailable("Offline", null); }
             @Override public synchronized boolean logout() { return true; }
         };
         GoogleAuthService auth = new GoogleAuthService(AuthCallbackServer::new, tokens, sessions);
@@ -164,11 +223,11 @@ class UserSyncBridgeServiceTest {
         var attempts = new java.util.concurrent.atomic.AtomicInteger();
         var initial = new java.util.concurrent.CountDownLatch(1);
         var synced = new java.util.concurrent.CountDownLatch(1);
-        var restored = new AuthSession("restored-user", "restored@example.test", "Restored", "", "token", "refresh", "free", Long.MAX_VALUE);
+        var restored = new AuthSession("restored-user", "restored@example.test", "Restored", "", "token", "refresh", Long.MAX_VALUE);
         CredentialStore store = new CredentialStore(tempDir.toFile());
         FirebaseTokenService tokens = new FirebaseTokenService();
         SessionManager sessions = new SessionManager(store, tokens) {
-            @Override public SessionRestoreResult restore() {
+            @Override public SessionRestoreResult restore(AuthSession expected) {
                 return attempts.incrementAndGet() == 1
                         ? new SessionRestoreResult.AuthUnavailable("Offline", null)
                         : new SessionRestoreResult.Authenticated(restored);
@@ -202,11 +261,11 @@ class UserSyncBridgeServiceTest {
         var retryStarted = new java.util.concurrent.CountDownLatch(1);
         var resume = new java.util.concurrent.CountDownLatch(1);
         var retryFinished = new java.util.concurrent.CountDownLatch(1);
-        var restored = new AuthSession("old-user", "old@example.test", "Old", "", "token", "refresh", "free", Long.MAX_VALUE);
+        var restored = new AuthSession("old-user", "old@example.test", "Old", "", "token", "refresh", Long.MAX_VALUE);
         CredentialStore store = new CredentialStore(tempDir.toFile());
         FirebaseTokenService tokens = new FirebaseTokenService();
         SessionManager sessions = new SessionManager(store, tokens) {
-            @Override public SessionRestoreResult restore() {
+            @Override public SessionRestoreResult restore(AuthSession expected) {
                 if (attempts.incrementAndGet() == 1) return new SessionRestoreResult.AuthUnavailable("Offline", null);
                 retryStarted.countDown();
                 try { if (!resume.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Retry did not resume"); }
@@ -246,7 +305,7 @@ class UserSyncBridgeServiceTest {
         CredentialStore store = new CredentialStore(tempDir.toFile());
         FirebaseTokenService tokens = new FirebaseTokenService();
         SessionManager sessions = new SessionManager(store, tokens) {
-            @Override public SessionRestoreResult restore() {
+            @Override public SessionRestoreResult restore(AuthSession expected) {
                 attempts.incrementAndGet();
                 return new SessionRestoreResult.AuthUnavailable("Offline", null);
             }
@@ -283,6 +342,28 @@ class UserSyncBridgeServiceTest {
     }
 
     @Test
+    void committedOutputCanKeepItsStartingOwnerAfterAccountChange() throws Exception {
+        var profile = UserController.getCurrentUserProfile();
+        profile.putAll(Map.of("uid", "b", "email", "b@example.invalid", "idToken", "token-b"));
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            var tasks = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int i = 0; i < 100; i++) {
+                tasks.add(executor.submit(() -> bridgeService.recordCommittedOutputForOwner("a", 1, 10)));
+            }
+            for (var task : tasks) task.get();
+            bridgeService.recordCommittedOutputForOwner(null, 5, 50);
+            bridgeService.checkpointCommittedUsage();
+            var journal = new UsageJournal(tempDir.resolve("pending-usage-v2"));
+            assertEquals(100, journal.pendingFor("a").get(0).files());
+            assertEquals(1000, journal.pendingFor("a").get(0).bytes());
+            assertTrue(journal.pendingFor("b").isEmpty());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     void repeatedSyncRequestsDoNotQueueOverlappingWork() throws Exception {
         var started = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
@@ -313,31 +394,6 @@ class UserSyncBridgeServiceTest {
     }
 
     @Test
-    @DisplayName("Signed-in free accounts have no file quota")
-    void testFreeTierQuotaLimit() {
-        UserController.getCurrentUserProfile().putAll(Map.of("email", "free@example.test", "idToken", "test-token"));
-        UserController.getCurrentUserProfile().put("plan", "free");
-        UserController.getCurrentUserProfile().put("usedFiles", 200L);
-
-        assertTrue(bridgeService.canProcessMoreFiles(50), "200 + 50 should be allowed");
-        assertTrue(bridgeService.canProcessMoreFiles(51), "Unlimited mode allows 51 additional files");
-        assertFalse(bridgeService.isQuotaExceeded(), "Quota is never exceeded in unlimited mode");
-    }
-
-    @Test
-    @DisplayName("Pro and Super tiers should have unlimited file processing permission")
-    void testProAndSuperUnlimited() {
-        UserController.getCurrentUserProfile().putAll(Map.of("email", "paid@example.test", "idToken", "test-token"));
-        UserController.getCurrentUserProfile().put("plan", "pro");
-        UserController.getCurrentUserProfile().put("usedFiles", 5000L);
-        assertTrue(bridgeService.canProcessMoreFiles(10000), "Pro tier must be unlimited");
-
-        UserController.getCurrentUserProfile().put("plan", "super");
-        UserController.getCurrentUserProfile().put("usedFiles", 50000L);
-        assertTrue(bridgeService.canProcessMoreFiles(100000), "Super tier must be unlimited");
-    }
-
-    @Test
     @DisplayName("Listener receives real-time profile updates when user data changes")
     void testListenerNotification() {
         AtomicBoolean updated = new AtomicBoolean(false);
@@ -347,7 +403,7 @@ class UserSyncBridgeServiceTest {
             }
         });
 
-        UserController.syncUser(Map.of("email", "test@example.com", "plan", "pro"));
+        UserController.syncUser(Map.of("email", "test@example.com"));
 
         assertTrue(updated.get(), "Listener should have been triggered with new email");
     }
@@ -357,7 +413,7 @@ class UserSyncBridgeServiceTest {
         var saveStarted = new java.util.concurrent.CountDownLatch(1);
         var finishSave = new java.util.concurrent.CountDownLatch(1);
         var stored = new java.util.concurrent.atomic.AtomicReference<AuthSession>();
-        AuthSession session = new AuthSession("old-user", "old@example.test", "Old", "", "old-token", "refresh", "free", Long.MAX_VALUE);
+        AuthSession session = new AuthSession("old-user", "old@example.test", "Old", "", "old-token", "refresh", Long.MAX_VALUE);
         stored.set(session);
         CredentialStore store = new CredentialStore(tempDir.toFile()) {
             @Override public synchronized AuthSession loadSession() { return stored.get(); }
@@ -417,7 +473,7 @@ class UserSyncBridgeServiceTest {
         };
         GoogleAuthService auth = new GoogleAuthService(AuthCallbackServer::new, tokens, sessions);
         UserSyncBridgeService bridge = new UserSyncBridgeService(auth, store, new FirebaseSyncService(tempDir.toFile(), false, store));
-        var newSession = new AuthSession("new-user", "new@example.test", "New", "", "token", "refresh", "free", Long.MAX_VALUE);
+        var newSession = new AuthSession("new-user", "new@example.test", "New", "", "token", "refresh", Long.MAX_VALUE);
         var signOut = java.util.concurrent.CompletableFuture.supplyAsync(bridge::signOut);
         try {
             assertTrue(clearStarted.await(5, java.util.concurrent.TimeUnit.SECONDS));
@@ -473,7 +529,7 @@ class UserSyncBridgeServiceTest {
         SessionManager sessions = new SessionManager(store, tokens);
         GoogleAuthService auth = new GoogleAuthService(AuthCallbackServer::new, tokens, sessions);
         UserSyncBridgeService bridge = new UserSyncBridgeService(auth, store, new FirebaseSyncService(tempDir.toFile(), false));
-        AuthSession session = new AuthSession("new-user", "new@example.test", "New", "", "token", "refresh", "free", Long.MAX_VALUE);
+        AuthSession session = new AuthSession("new-user", "new@example.test", "New", "", "token", "refresh", Long.MAX_VALUE);
         var started = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CompletableFuture<Void> commit;
         synchronized (sessions) {
@@ -511,11 +567,11 @@ class UserSyncBridgeServiceTest {
         var started = new java.util.concurrent.CountDownLatch(1);
         var resume = new java.util.concurrent.CountDownLatch(1);
         var completed = new java.util.concurrent.CountDownLatch(1);
-        var restored = new AuthSession("old-user", "old@example.test", "Old", "", "token", "refresh", "free", Long.MAX_VALUE);
+        var restored = new AuthSession("old-user", "old@example.test", "Old", "", "token", "refresh", Long.MAX_VALUE);
         CredentialStore store = new CredentialStore(tempDir.toFile());
         FirebaseTokenService tokens = new FirebaseTokenService();
         SessionManager sessions = new SessionManager(store, tokens) {
-            @Override public SessionRestoreResult restore() {
+            @Override public SessionRestoreResult restore(AuthSession expected) {
                 started.countDown();
                 try { if (!resume.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Restore did not resume"); }
                 catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new AssertionError(error); }
@@ -544,11 +600,11 @@ class UserSyncBridgeServiceTest {
     @Test
     void currentStartupSessionIsApplied() throws Exception {
         var completed = new java.util.concurrent.CountDownLatch(1);
-        var restored = new AuthSession("restored-user", "restored@example.test", "Restored", "", "token", "refresh", "free", Long.MAX_VALUE);
+        var restored = new AuthSession("restored-user", "restored@example.test", "Restored", "", "token", "refresh", Long.MAX_VALUE);
         CredentialStore store = new CredentialStore(tempDir.toFile());
         FirebaseTokenService tokens = new FirebaseTokenService();
         SessionManager sessions = new SessionManager(store, tokens) {
-            @Override public SessionRestoreResult restore() { return new SessionRestoreResult.Authenticated(restored); }
+            @Override public SessionRestoreResult restore(AuthSession expected) { return new SessionRestoreResult.Authenticated(restored); }
             @Override public AuthSession getCurrentSession() { return restored; }
         };
         GoogleAuthService auth = new GoogleAuthService(AuthCallbackServer::new, tokens, sessions);
@@ -574,12 +630,12 @@ class UserSyncBridgeServiceTest {
         var started = new java.util.concurrent.CountDownLatch(1);
         var resume = new java.util.concurrent.CountDownLatch(1);
         var completed = new java.util.concurrent.CountDownLatch(1);
-        var oldSession = new AuthSession("old-user", "old@example.test", "Old", "", "old-token", "old-refresh", "free", Long.MAX_VALUE);
-        var newSession = new AuthSession("new-user", "new@example.test", "New", "", "new-token", "new-refresh", "free", Long.MAX_VALUE);
+        var oldSession = new AuthSession("old-user", "old@example.test", "Old", "", "old-token", "old-refresh", Long.MAX_VALUE);
+        var newSession = new AuthSession("new-user", "new@example.test", "New", "", "new-token", "new-refresh", Long.MAX_VALUE);
         CredentialStore store = new CredentialStore(tempDir.toFile());
         FirebaseTokenService tokens = new FirebaseTokenService();
         SessionManager sessions = new SessionManager(store, tokens) {
-            @Override public SessionRestoreResult restore() {
+            @Override public SessionRestoreResult restore(AuthSession expected) {
                 started.countDown();
                 try { if (!resume.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Restore did not resume"); }
                 catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new AssertionError(error); }
@@ -612,7 +668,7 @@ class UserSyncBridgeServiceTest {
         CredentialStore store = new CredentialStore(tempDir.toFile());
         FirebaseTokenService tokens = new FirebaseTokenService();
         SessionManager sessions = new SessionManager(store, tokens) {
-            @Override public SessionRestoreResult restore() {
+            @Override public SessionRestoreResult restore(AuthSession expected) {
                 started.countDown();
                 try { if (!resume.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Restore did not resume"); }
                 catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new AssertionError(error); }
@@ -654,10 +710,10 @@ class UserSyncBridgeServiceTest {
 
     @Test
     void enrichmentOnlyAppliesFieldsChangedByTheResponse() {
-        Map<String, Object> original = Map.of("uid", "first", "idToken", "old-token", "plan", "free");
-        Map<String, Object> enriched = Map.of("uid", "first", "idToken", "old-token", "plan", "pro");
-        assertEquals(Map.of("plan", "pro"), UserSyncBridgeService.enrichmentChanges(original, enriched, original));
-        Map<String, Object> active = Map.of("uid", "first", "idToken", "new-token", "plan", "unlimited");
+        Map<String, Object> original = Map.of("uid", "first", "idToken", "old-token", "displayName", "First");
+        Map<String, Object> enriched = Map.of("uid", "first", "idToken", "old-token", "displayName", "Updated");
+        assertEquals(Map.of("displayName", "Updated"), UserSyncBridgeService.enrichmentChanges(original, enriched, original));
+        Map<String, Object> active = Map.of("uid", "first", "idToken", "new-token", "displayName", "Latest");
         assertTrue(UserSyncBridgeService.enrichmentChanges(original, enriched, active).isEmpty());
     }
 

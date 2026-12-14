@@ -139,7 +139,7 @@ public class GoogleAuthService {
             callbackFuture.orTimeout(180, TimeUnit.SECONDS).whenComplete((params, error) -> {
                 if (error != null) {
                     callbackServer.stop();
-                    resultFuture.completeExceptionally(new AuthException("Google Sign-In was cancelled or timed out: " + error.getMessage(), error));
+                    resultFuture.completeExceptionally(new AuthException("Google sign-in was cancelled or timed out.", error));
                     return;
                 }
 
@@ -175,13 +175,14 @@ public class GoogleAuthService {
 
                 } catch (Exception e) {
                     callbackServer.stop();
-                    resultFuture.completeExceptionally(new AuthException("Authentication exchange failed: " + e.getMessage(), e));
+                    resultFuture.completeExceptionally(e instanceof AuthException.SecondFactorRequired
+                            ? e : new AuthException("Could not complete Google sign-in. Try again.", e));
                 }
             });
 
         } catch (Exception e) {
             callbackServer.stop();
-            resultFuture.completeExceptionally(new AuthException("Failed to initiate Google authentication: " + e.getMessage(), e));
+            resultFuture.completeExceptionally(new AuthException("Could not start Google sign-in. Try again.", e));
         }
 
         return resultFuture;

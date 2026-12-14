@@ -16,9 +16,13 @@ class GoogleAuthSaveTest {
 
     @Test
     void deferredSignInDoesNotSaveButDefaultSignInDoes() {
-        AuthSession expected = new AuthSession("uid", "user@example.invalid", "User", "", "id", "refresh", "free", 0);
+        AuthSession expected = new AuthSession("uid", "user@example.invalid", "User", "", "id", "refresh", 0);
         FirebaseTokenService tokens = new FirebaseTokenService() {
-            @Override public AuthSession exchangeGoogleCredential(Map<String, Object> params) { return expected; }
+            @Override public AuthSession exchangeGoogleCredential(Map<String, Object> params) throws AuthException {
+                if (params.containsKey("mfa")) throw new AuthException.SecondFactorRequired();
+                if (params.containsKey("failure")) throw new AuthException("private callback details");
+                return expected;
+            }
         };
         AtomicReference<AuthSession> saved = new AtomicReference<>();
         SessionManager sessions = new SessionManager(new CredentialStore(tempDir.toFile()), tokens) {
@@ -41,6 +45,16 @@ class GoogleAuthSaveTest {
             opened.set(url);
             return true;
         });
+
+        CompletableFuture<AuthSession> failed = service.authenticate(false);
+        callback.response.complete(new java.util.HashMap<>(Map.of("failure", "yes")));
+        var failure = assertThrows(java.util.concurrent.CompletionException.class, failed::join);
+        assertFalse(failure.getMessage().contains("private callback details"));
+
+        CompletableFuture<AuthSession> mfa = service.authenticate(false);
+        callback.response.complete(new java.util.HashMap<>(Map.of("mfa", "yes")));
+        var challenge = assertThrows(java.util.concurrent.CompletionException.class, mfa::join);
+        assertInstanceOf(AuthException.SecondFactorRequired.class, challenge.getCause());
 
         CompletableFuture<AuthSession> deferred = service.authenticate(false);
         callback.response.complete(new java.util.HashMap<>());

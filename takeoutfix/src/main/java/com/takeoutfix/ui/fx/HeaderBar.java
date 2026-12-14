@@ -3,7 +3,6 @@ package com.takeoutfix.ui.fx;
 import com.takeoutfix.auth.UserController;
 import com.takeoutfix.auth.UserSyncBridgeService;
 import com.takeoutfix.network.NetworkMonitorService;
-import com.takeoutfix.restore.SessionStatsService;
 import com.takeoutfix.shared.theme.AppTheme;
 import com.takeoutfix.shared.theme.ThemeManager;
 import javafx.application.Platform;
@@ -36,14 +35,12 @@ public class HeaderBar extends HBox {
 
     private final Stage parentStage;
     private final UserSyncBridgeService userService;
-    private final SessionStatsService statsService;
     private final Runnable onThemeToggled;
     private final Consumer<WorkspaceType> onWorkspaceSelected;
 
     // Theme dropdown state
     private final MenuButton themeMenuBtn = new MenuButton();
     private final ToggleGroup themeOptions = new ToggleGroup();
-    private final Button sponsorBtn = new Button("Sponsor");
 
     private final SimpleBooleanProperty offline = new SimpleBooleanProperty();
     private final Label offlineLabel = new Label("Offline");
@@ -67,13 +64,11 @@ public class HeaderBar extends HBox {
     public HeaderBar(Stage parentStage,
                      UserSyncBridgeService userService,
                      NetworkMonitorService networkService,
-                     SessionStatsService statsService,
                      com.takeoutfix.updates.UpdateCheckerService updateCheckerService,
                      Runnable onThemeToggled,
                      Consumer<WorkspaceType> onWorkspaceSelected) {
         this.parentStage = parentStage;
         this.userService = userService;
-        this.statsService = statsService;
         this.updateCheckerService = updateCheckerService;
         this.onThemeToggled = onThemeToggled;
         this.onWorkspaceSelected = onWorkspaceSelected;
@@ -92,9 +87,8 @@ public class HeaderBar extends HBox {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        // 3. Theme Dropdown Menu & Sponsor Buttons
+        // 3. Theme Dropdown Menu
         setupThemeMenu();
-        setupSponsorBtn();
 
         offlineLabel.getStyleClass().addAll("text-muted", "offline-status");
         offlineLabel.setTooltip(new Tooltip("You can restore photos offline. Sign-in and sync need an internet connection."));
@@ -113,8 +107,8 @@ public class HeaderBar extends HBox {
             updateDialog.installPreparedUpdate();
         });
 
-        getChildren().addAll(brandBox, navPillsBox, spacer, installUpdateBtn, sponsorBtn, themeMenuBtn, offlineLabel, profileContainer);
-        for (Node optional : new Node[] { navPillsBox, sponsorBtn }) {
+        getChildren().addAll(brandBox, navPillsBox, spacer, installUpdateBtn, themeMenuBtn, offlineLabel, profileContainer);
+        for (Node optional : new Node[] { navPillsBox }) {
             optional.visibleProperty().bind(widthProperty().greaterThanOrEqualTo(900));
             optional.managedProperty().bind(optional.visibleProperty());
         }
@@ -140,10 +134,9 @@ public class HeaderBar extends HBox {
     public HeaderBar(Stage parentStage,
                      UserSyncBridgeService userService,
                      NetworkMonitorService networkService,
-                     SessionStatsService statsService,
                      Runnable onThemeToggled,
                      Consumer<WorkspaceType> onWorkspaceSelected) {
-        this(parentStage, userService, networkService, statsService, null, onThemeToggled, onWorkspaceSelected);
+        this(parentStage, userService, networkService, null, onThemeToggled, onWorkspaceSelected);
     }
 
     private HBox buildBrandBox() {
@@ -295,15 +288,6 @@ public class HeaderBar extends HBox {
         }
     }
 
-    private void setupSponsorBtn() {
-        sponsorBtn.getStyleClass().add("btn-ghost");
-        sponsorBtn.setGraphic(UiIcons.createSvgIcon(UiIcons.HEART, 13, "#F43F5E"));
-        sponsorBtn.setGraphicTextGap(6);
-        sponsorBtn.setStyle("-fx-font-size: 13px; -fx-font-weight: 600; -fx-padding: 6 12 6 12; -fx-background-radius: 6; -fx-cursor: hand;");
-        sponsorBtn.setTooltip(new Tooltip("Sponsor TakeoutFix on GitHub (Opens in browser)"));
-        sponsorBtn.setOnAction(e -> openUrl("https://github.com/sponsors/Rahul-Jena-2002"));
-    }
-
     private void setupProfileSection() {
         profileContainer.setAlignment(Pos.CENTER_LEFT);
 
@@ -331,7 +315,7 @@ public class HeaderBar extends HBox {
     }
 
     private void showProfileDashboard() {
-        ProfileDashboardDialog dlg = new ProfileDashboardDialog(parentStage, userService, statsService, () -> {
+        ProfileDashboardDialog dlg = new ProfileDashboardDialog(parentStage, userService, () -> {
             if (userService != null) {
                 FxSignOutDialog.show(parentStage, userService::signOut, this::updateUserProfile);
             }

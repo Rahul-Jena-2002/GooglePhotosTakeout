@@ -6,7 +6,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.takeoutfix.compose.theme.LocalTakeoutColors
 import com.takeoutfix.compose.theme.TakeoutDimens
@@ -15,12 +19,11 @@ import com.takeoutfix.compose.theme.TakeoutTextStyles
 import com.takeoutfix.compose.ui.components.PrimaryButton
 import com.takeoutfix.compose.ui.components.SurfaceCard
 import com.takeoutfix.compose.ui.shell.TakeoutAppState
-import com.takeoutfix.compose.ui.shell.WorkspaceRoute
+import com.takeoutfix.updates.PluginCatalogService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.URLClassLoader
-import java.nio.file.Files
-import java.nio.file.Path
 import java.util.ServiceLoader
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Contract implemented by external downloadable TakeoutFix plugin JARs.
@@ -36,32 +39,30 @@ interface TakeoutPlugin {
  * Dynamically loads and caches external plugin JARs from ~/.takeoutfix/plugins/<id>.jar.
  */
 object DynamicPluginLoader {
-    private val pluginsDir: Path = Path.of(System.getProperty("user.home"), ".takeoutfix", "plugins")
-    private val loaders = ConcurrentHashMap<String, URLClassLoader>()
-    private val instances = ConcurrentHashMap<String, TakeoutPlugin>()
+    private val loaders = mutableMapOf<String, URLClassLoader>()
+    private val instances = mutableMapOf<String, TakeoutPlugin>()
 
-    fun load(pluginId: String): TakeoutPlugin? {
+    @Synchronized
+    fun load(pluginId: String, catalog: PluginCatalogService): TakeoutPlugin? {
+        val jarPath = catalog.verifiedPluginPackage(pluginId) ?: return null
         instances[pluginId]?.let { return it }
-        val safeId = pluginId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val jarPath = pluginsDir.resolve("$safeId.jar")
-        if (!Files.isRegularFile(jarPath)) return null
 
+        val loader = URLClassLoader(arrayOf(jarPath.toUri().toURL()), TakeoutPlugin::class.java.classLoader)
         return try {
-            val loader = URLClassLoader(arrayOf(jarPath.toUri().toURL()), TakeoutPlugin::class.java.classLoader)
             val service = ServiceLoader.load(TakeoutPlugin::class.java, loader).firstOrNull { it.id == pluginId }
             if (service != null) {
                 loaders[pluginId] = loader
                 instances[pluginId] = service
                 service
-            } else {
-                loader.close()
-                null
-            }
+            } else null
         } catch (_: Throwable) {
             null
+        } finally {
+            if (loaders[pluginId] !== loader) runCatching { loader.close() }
         }
     }
 
+    @Synchronized
     fun unload(pluginId: String) {
         instances.remove(pluginId)
         loaders.remove(pluginId)?.let {
@@ -75,11 +76,18 @@ fun DynamicPluginHost(
     pluginId: String,
     title: String,
     appState: TakeoutAppState,
+    catalog: PluginCatalogService,
     onOpenExtensions: () -> Unit
 ) {
-    val plugin = remember(pluginId) { DynamicPluginLoader.load(pluginId) }
-    if (plugin != null) {
-        plugin.Content(appState)
+    var plugin by remember(pluginId, catalog) { mutableStateOf<TakeoutPlugin?>(null) }
+    var loading by remember(pluginId, catalog) { mutableStateOf(true) }
+    LaunchedEffect(pluginId, catalog) {
+        plugin = withContext(Dispatchers.IO) { DynamicPluginLoader.load(pluginId, catalog) }
+        loading = false
+    }
+    val loadedPlugin = plugin
+    if (loadedPlugin != null) {
+        loadedPlugin.Content(appState)
     } else {
         val colors = LocalTakeoutColors.current
         Column(
@@ -89,11 +97,11 @@ fun DynamicPluginHost(
             Text(title, style = TakeoutTextStyles.pageHeading, color = colors.textPrimary)
             SurfaceCard {
                 Text(
-                    "This plugin is not installed yet. Install it from Extensions to download and load the plugin package.",
+                    if (loading) "Checking plugin…" else "Open Plugins to check that this plugin is enabled or reinstall it.",
                     style = TakeoutTextStyles.body,
                     color = colors.textSecondary
                 )
-                PrimaryButton("Open Extensions", onClick = onOpenExtensions)
+                if (!loading) PrimaryButton("Open Plugins", onClick = onOpenExtensions)
             }
         }
     }

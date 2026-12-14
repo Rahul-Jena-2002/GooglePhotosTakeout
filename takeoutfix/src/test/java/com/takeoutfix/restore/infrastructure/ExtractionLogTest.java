@@ -13,6 +13,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExtractionLogTest {
     @Test
+    void multilineDetailsStayInOneEventOnDiskAndInTheUi() throws Exception {
+        ExtractionService service = new ExtractionService(null, null, null, null, null, null);
+        var output = new java.io.StringWriter();
+        var writerField = ExtractionService.class.getDeclaredField("logWriter");
+        writerField.setAccessible(true);
+        writerField.set(service, new PrintWriter(output));
+        List<String> events = new ArrayList<>();
+        service.addRestorationListener(new ExtractionService.RestorationListener() {
+            @Override public void onLog(String level, String message) { events.add(message); }
+            @Override public void onProgress(int processed, int total, long bytes, String action) {}
+            @Override public void onStats(int scanned, int total, int restored, int unmatched, int errors) {}
+        });
+        var sendLog = ExtractionService.class.getDeclaredMethod("sendLog", String.class, String.class);
+        sendLog.setAccessible(true);
+        sendLog.invoke(service, "WARN", "Album\r\nFamily\u2028Trip\u2029Photo\u0085June\u000bA\fB.jpg");
+
+        assertEquals(List.of("Album  Family Trip Photo June A B.jpg"), events);
+        assertEquals(1, output.toString().lines().count());
+        assertTrue(output.toString().stripTrailing().endsWith("[WARN] " + events.getFirst()));
+    }
+
+    @Test
     void failedLogWritesWarnListenersOnce() throws Exception {
         ExtractionService service = new ExtractionService(null, null, null, null, null, null);
         List<String> warnings = new ArrayList<>();

@@ -17,12 +17,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.takeoutfix.auth.UserSyncBridgeService
+import com.takeoutfix.auth.UserController
+import com.takeoutfix.auth.UserSyncBridgeService.RestoreSettingsStatus
 import com.takeoutfix.compose.theme.LocalTakeoutColors
 import com.takeoutfix.compose.theme.TakeoutDimens
 import com.takeoutfix.compose.theme.TakeoutSpacing
 import com.takeoutfix.compose.theme.TakeoutTextStyles
 import com.takeoutfix.compose.ui.components.*
 import com.takeoutfix.compose.ui.shell.TakeoutAppState
+import com.takeoutfix.compose.ui.shell.RestoreControls
+import com.takeoutfix.compose.ui.shell.RestorePause
 import com.takeoutfix.compose.ui.shell.pickDirectory
 import com.takeoutfix.compose.ui.shell.pickZipFiles
 import com.takeoutfix.restore.PowerManager
@@ -32,8 +36,14 @@ import com.takeoutfix.restore.infrastructure.MediaScanner
 import com.takeoutfix.restore.infrastructure.MetadataMatcher
 import com.takeoutfix.restore.infrastructure.TakeoutZipExtractor
 import com.takeoutfix.shared.history.OperationHistoryService
+import com.takeoutfix.updates.DesktopSponsorService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.Files
@@ -43,10 +53,11 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 private enum class DestinationPreset(val label: String, val hint: String) {
     Standard("Standard", "Balanced defaults"),
-    Synology("Synology Photos", "Embedded EXIF + YYYY/MM"),
+    Synology("Synology Photos", "Embed metadata and estimate missing dates"),
     Apple("Apple Photos", "Live Photo pairing + Prefer edited"),
     Immich("Immich", "Preserve all + Live Photo pairing")
 }
@@ -63,10 +74,16 @@ fun RestoreWorkspace(
     extractionService: ExtractionService,
     statsService: SessionStatsService,
     historyService: OperationHistoryService,
-    userSync: UserSyncBridgeService?
+    userSync: UserSyncBridgeService?,
+    completionScope: CoroutineScope,
+    sponsorFeed: DesktopSponsorService.DesktopSponsorFeed = DesktopSponsorService.DesktopSponsorFeed.empty(),
+    dismissedSponsorKey: String? = null,
+    workspaceOwner: java.nio.file.Path? = null,
+    onDismissSponsor: (String) -> Unit = {}
 ) {
     val colors = LocalTakeoutColors.current
     val scope = rememberCoroutineScope()
+    val owner = workspaceOwner ?: remember { UserController.activityDirectory() }
     val logTimeFmt = remember { DateTimeFormatter.ofPattern("HH:mm:ss") }
 
     var stage by remember { mutableStateOf(0) } // 0=Source, 1=Configure, 2=Review, 3=Restore
@@ -78,6 +95,7 @@ fun RestoreWorkspace(
 
     // Stage 1 scan metrics & dry-run preview
     var isScanning by remember { mutableStateOf(false) }
+    var checkingConnection by remember { mutableStateOf(false) }
     var scanStatusText by remember { mutableStateOf<String?>(null) }
     var scanError by remember { mutableStateOf<String?>(null) }
     var scannedMediaCount by remember { mutableStateOf(0) }
@@ -89,7 +107,7 @@ fun RestoreWorkspace(
 
     // Stage 2 options & presets
     var activePreset by remember { mutableStateOf(DestinationPreset.Standard) }
-    var organizeYearMonth by remember { mutableStateOf(true) }
+    var useCreationFor1970 by remember { mutableStateOf(false) }
     var estimateMissingDates by remember { mutableStateOf(false) }
     var pairLivePhotos by remember { mutableStateOf(true) }
     var editedPolicy by remember { mutableStateOf(ExtractionService.EditedPolicy.KEEP_BOTH) }
@@ -98,8 +116,12 @@ fun RestoreWorkspace(
 
     // Stage 4 live telemetry
     var isRunning by remember { mutableStateOf(false) }
-    var isPaused by remember { mutableStateOf(false) }
+    val controls = appState.restoreControls
+    val isPaused = controls != null && controls.pause != RestorePause.NONE
     var isFinished by remember { mutableStateOf(false) }
+    var outcome by remember { mutableStateOf<String?>(null) }
+    var historyWarning by remember { mutableStateOf(false) }
+    var totalsWarning by remember { mutableStateOf(false) }
     var processedCount by remember { mutableStateOf(0) }
     var totalCount by remember { mutableStateOf(0) }
     var restoredCount by remember { mutableStateOf(0) }
@@ -114,6 +136,10 @@ fun RestoreWorkspace(
 
     LaunchedEffect(appState.pendingResumeRun) {
         val resume = appState.pendingResumeRun ?: return@LaunchedEffect
+        if (appState.activeTaskCount > 0) {
+            appState.pendingResumeRun = null
+            return@LaunchedEffect
+        }
         selectedZips = emptyList()
         sourcePath = resume.sourcePath()
         destinationPath = resume.outputPath()
@@ -126,28 +152,24 @@ fun RestoreWorkspace(
         activePreset = preset
         when (preset) {
             DestinationPreset.Standard -> {
-                organizeYearMonth = true
                 estimateMissingDates = false
                 pairLivePhotos = true
                 editedPolicy = ExtractionService.EditedPolicy.KEEP_BOTH
                 zipOutput = false
             }
             DestinationPreset.Synology -> {
-                organizeYearMonth = true
                 estimateMissingDates = true
                 pairLivePhotos = true
                 editedPolicy = ExtractionService.EditedPolicy.KEEP_BOTH
                 zipOutput = false
             }
             DestinationPreset.Apple -> {
-                organizeYearMonth = true
                 estimateMissingDates = false
                 pairLivePhotos = true
                 editedPolicy = ExtractionService.EditedPolicy.PREFER_EDITED
                 zipOutput = false
             }
             DestinationPreset.Immich -> {
-                organizeYearMonth = true
                 estimateMissingDates = false
                 pairLivePhotos = true
                 editedPolicy = ExtractionService.EditedPolicy.KEEP_BOTH
@@ -162,10 +184,32 @@ fun RestoreWorkspace(
         if (activityLogs.size > 200) activityLogs.removeAt(activityLogs.lastIndex)
     }
 
+    fun checkpointUsage() {
+        try {
+            userSync?.checkpointCommittedUsage()
+            userSync?.syncIfOnline()
+        } catch (error: RuntimeException) {
+            org.slf4j.LoggerFactory.getLogger("RestoreWorkspace")
+                .warn("Could not schedule usage sync: {}", error.javaClass.simpleName)
+        }
+    }
+
     fun cleanupTempUnpack() {
         unpackedTempDir?.let { path ->
             TakeoutZipExtractor.deleteRecursively(path)
             unpackedTempDir = null
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!isRunning && !isScanning) {
+                val temp = unpackedTempDir
+                unpackedTempDir = null
+                if (temp != null) completionScope.launch(Dispatchers.IO) {
+                    TakeoutZipExtractor.deleteRecursively(temp)
+                }
+            }
         }
     }
 
@@ -185,7 +229,7 @@ fun RestoreWorkspace(
             if (json.isPresent) {
                 jsonCount++
                 if (matched.size < 50) {
-                    matched.add(PreviewEntry(f.name, json.get().name, if (organizeYearMonth) "YYYY/MM" else "Album/Original"))
+                    matched.add(PreviewEntry(f.name, json.get().name, "Original folder"))
                 }
             } else {
                 if (unmatched.size < 50) {
@@ -203,7 +247,10 @@ fun RestoreWorkspace(
     fun scanArchive() {
         scanError = null
         isScanning = true
-        scope.launch {
+        appState.activePreparationCount++
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val pendingTemp = AtomicReference<Path?>(null)
+            var scanFinished = false
             try {
                 cleanupTempUnpack()
                 val zipsToUnpack = if (selectedZips.isNotEmpty()) {
@@ -215,18 +262,20 @@ fun RestoreWorkspace(
                         isScanning = false
                         return@launch
                     }
-                    val mediaCheck = MediaScanner().listMediaFiles(dir)
-                    if (mediaCheck.isEmpty()) {
-                        dir.listFiles { _, name -> name.lowercase().endsWith(".zip") }?.toList().orEmpty()
-                    } else emptyList()
+                    withContext(Dispatchers.IO) {
+                        val mediaCheck = MediaScanner().listMediaFiles(dir)
+                        if (mediaCheck.isEmpty()) {
+                            dir.listFiles { _, name -> name.lowercase().endsWith(".zip") }?.toList().orEmpty()
+                        } else emptyList()
+                    }
                 }
 
                 val targetDir = if (zipsToUnpack.isNotEmpty()) {
                     scanStatusText = "Unpacking ${zipsToUnpack.size} ZIP archive(s)..."
-                    val temp = withContext(Dispatchers.IO) {
+                    val temp = runInterruptible(Dispatchers.IO) {
                         TakeoutZipExtractor().extractAll(zipsToUnpack) { pct ->
                             scope.launch { scanStatusText = "Unpacking ZIP archives ($pct%)..." }
-                        }
+                        }.also { pendingTemp.set(it) }
                     }
                     unpackedTempDir = temp
                     temp.toFile()
@@ -243,21 +292,47 @@ fun RestoreWorkspace(
                     destinationPath = File(base ?: targetDir, "TakeoutFix_Restored").absolutePath
                 }
                 stage = 1
+                scanFinished = true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                scanError = e.message ?: "Could not scan archive."
+                scanError = when (e) {
+                    is TakeoutZipExtractor.ArchiveProblem -> e.message
+                    is java.util.zip.ZipException -> "Couldn’t read the ZIP. Download a fresh copy and try again."
+                    is java.nio.file.AccessDeniedException -> "Check that you have permission to read the selected files and write temporary copies."
+                    else -> "Couldn’t scan your export. Check that the files are available and try again."
+                }
             } finally {
+                if (!scanFinished) {
+                    val temp = pendingTemp.getAndSet(null)
+                    if (temp != null) withContext(NonCancellable + Dispatchers.IO) {
+                        TakeoutZipExtractor.deleteRecursively(temp)
+                    }
+                    if (unpackedTempDir == temp) unpackedTempDir = null
+                }
                 isScanning = false
                 scanStatusText = null
+                appState.activePreparationCount--
             }
         }
     }
 
     fun launchExtraction(src: File, dst: File) {
+        if (appState.activeTaskCount > 0) return
+        // Account verification can finish before the sidebar switches workspaces.
+        if (owner != UserController.activityDirectory()) {
+            scanStatusText = "Your account changed. Choose your files again."
+            return
+        }
 
         stage = 3
         isRunning = true
-        isPaused = false
+        val run = RestoreControls(owner, !UserController.hasSignedInCredentials())
+        appState.restoreControls = run
         isFinished = false
+        outcome = null
+        historyWarning = false
+        totalsWarning = false
         processedCount = 0
         totalCount = scannedMediaCount
         restoredCount = 0
@@ -268,8 +343,18 @@ fun RestoreWorkspace(
         appState.statusMessage = "Restoring metadata..."
 
         val startedAt = Instant.now()
+        val usageOwner = synchronized(UserController::class.java) {
+            if (UserController.hasSignedInCredentials()) {
+                val profile = UserController.getCurrentUserProfile()
+                (profile["uid"] ?: profile["googleId"]) as? String
+            } else null
+        }
         lateinit var listener: ExtractionService.RestorationListener
         listener = object : ExtractionService.RestorationListener {
+            override fun onUsageCommitted(files: Long, bytes: Long) {
+                userSync?.recordCommittedOutputForOwner(usageOwner, files, bytes)
+            }
+
             override fun onLog(level: String, message: String) {
                 scope.launch { appendLog(level, message) }
             }
@@ -297,7 +382,7 @@ fun RestoreWorkspace(
             }
 
             override fun onStats(scanned: Int, total: Int, restored: Int, unmatched: Int, errors: Int) {
-                scope.launch {
+                completionScope.launch {
                     totalCount = total
                     restoredCount = restored
                     unmatchedCount = unmatched
@@ -306,98 +391,157 @@ fun RestoreWorkspace(
             }
 
             override fun onRestoreLogCreated(path: Path) {
-                lastLogPath = path.toString()
+                completionScope.launch { lastLogPath = path.toString() }
             }
 
             override fun onStopped() {
-                scope.launch {
+                extractionService.removeRestorationListener(listener)
+                completionScope.launch {
+                    appState.restoreControls = null
                     isRunning = false
                     isFinished = true
-                    appState.activeTaskCount = 0
+                    outcome = "Stopped"
                     appState.statusMessage = "Restoration stopped"
                     appendLog("WARN", "Restoration stopped")
-                    extractionService.removeRestorationListener(listener)
-                    withContext(Dispatchers.IO) { cleanupTempUnpack() }
+                    try {
+                        withContext(Dispatchers.IO) {
+                            checkpointUsage()
+                            cleanupTempUnpack()
+                        }
+                    } finally {
+                        appState.activeTaskCount = 0
+                    }
                 }
             }
 
             override fun onComplete() {
-                scope.launch {
+                extractionService.removeRestorationListener(listener)
+                val completedBytes = extractionService.processedBytes
+                val dateReviews = extractionService.dateReviewCount
+                completionScope.launch {
+                    appState.restoreControls = null
                     isRunning = false
                     isFinished = true
-                    appState.activeTaskCount = 0
-                    appState.statusMessage = "Ready"
                     val completedAt = Instant.now()
-                    val needsReview = errorCount > 0
-                    withContext(Dispatchers.IO) {
-                        statsService.record(restoredCount.toLong(), scannedTotalBytes)
-                        historyService.recordOperation(
-                            "Google Photos restoration",
-                            if (needsReview) "NEEDS_REVIEW" else "SUCCESS",
-                            startedAt,
-                            completedAt,
-                            restoredCount.toLong(),
-                            scannedTotalBytes,
-                            if (needsReview) "Completed with $errorCount item(s) needing review." else "All matched metadata restored and verified.",
-                            lastLogPath
-                        )
-                        cleanupTempUnpack()
+                    if (appState.shareRestoreCounts && restoredCount > 0) {
+                        com.takeoutfix.network.RestoreCounter.report()
                     }
-                    appendLog("INFO", "Output verification passed")
-                    extractionService.removeRestorationListener(listener)
+                    val needsReview = errorCount > 0 || dateReviews > 0
+                    outcome = if (needsReview) "Needs review" else "Completed"
+                    var historySaveFailed = false
+                    var totalsSaveFailed = false
+                    try {
+                        withContext(Dispatchers.IO) {
+                            checkpointUsage()
+                            statsService.record(restoredCount.toLong(), completedBytes)
+                            totalsSaveFailed = statsService.hasPendingSave()
+                            try {
+                                historyService.recordOperation(
+                                    "Google Photos restoration",
+                                    if (needsReview) "NEEDS_REVIEW" else "SUCCESS",
+                                    startedAt,
+                                    completedAt,
+                                    restoredCount.toLong(),
+                                    completedBytes,
+                                    if (needsReview) "Completed with ${errorCount + dateReviews} item(s) needing review." else "Restoration finished. Review the results and restored files.",
+                                    lastLogPath
+                                )
+                            } catch (_: Exception) {
+                                historySaveFailed = true
+                            } finally {
+                                cleanupTempUnpack()
+                            }
+                        }
+                        appendLog("INFO", "Restoration finished. Review the results and restored files.")
+                        if (historySaveFailed) {
+                            historyWarning = true
+                            appendLog("WARN", "Your photos were restored, but this run could not be saved in history.")
+                        }
+                        if (totalsSaveFailed) {
+                            totalsWarning = true
+                            appendLog("WARN", "Activity totals could not be saved. They may be lost when you close the app.")
+                        }
+                    } finally {
+                        appState.activeTaskCount = 0
+                        appState.statusMessage = when {
+                            historySaveFailed -> "Run history could not be saved"
+                            totalsSaveFailed -> "Activity totals could not be saved"
+                            else -> "Ready"
+                        }
+                    }
                 }
             }
 
             override fun onError(t: Throwable) {
-                scope.launch {
+                extractionService.removeRestorationListener(listener)
+                completionScope.launch {
+                    appState.restoreControls = null
                     isRunning = false
                     isFinished = true
-                    appState.activeTaskCount = 0
+                    outcome = "Failed"
                     appState.statusMessage = "Restoration failed"
-                    appendLog("ERROR", t.message ?: "Unexpected restoration error")
-                    extractionService.removeRestorationListener(listener)
-                    withContext(Dispatchers.IO) { cleanupTempUnpack() }
+                    appendLog("ERROR", "Couldn’t finish restoring your files. Check the source and output folders before retrying.")
+                    try {
+                        withContext(Dispatchers.IO) {
+                            checkpointUsage()
+                            cleanupTempUnpack()
+                        }
+                    } finally {
+                        appState.activeTaskCount = 0
+                    }
                 }
             }
         }
 
         extractionService.addRestorationListener(listener)
-        extractionService.setRestorePolicies(editedPolicy, pairLivePhotos)
-        val postAction = if (shutdownAfter) PowerManager.PostAction.KEEP_AWAKE_THEN_SHUTDOWN else PowerManager.PostAction.KEEP_AWAKE_ONLY
-        extractionService.startExtraction(
-            src.absolutePath,
-            dst.absolutePath,
-            postAction,
-            Optional.empty(),
-            false,
-            zipOutput,
-            -1,
-            0,
-            estimateMissingDates,
-            organizeYearMonth
-        )
+        try {
+            extractionService.setRestorePolicies(editedPolicy, pairLivePhotos, useCreationFor1970)
+            val postAction = if (shutdownAfter) PowerManager.PostAction.KEEP_AWAKE_THEN_SHUTDOWN else PowerManager.PostAction.KEEP_AWAKE_ONLY
+            extractionService.startExtraction(
+                src.absolutePath,
+                dst.absolutePath,
+                postAction,
+                Optional.empty(),
+                false,
+                zipOutput,
+                -1,
+                0,
+                estimateMissingDates,
+                false // Keep the source folder structure for every preset.
+            )
+        } catch (error: RuntimeException) {
+            listener.onError(error)
+        }
     }
 
     fun startRestoration() {
         val src = effectiveSourceDir ?: File(sourcePath.trim())
         val dst = File(destinationPath.trim())
-        if (!src.isDirectory || destinationPath.isBlank()) return
+        if (!src.isDirectory || destinationPath.isBlank() || checkingConnection || appState.activeTaskCount > 0) return
 
         if (userSync != null) {
-            scope.launch {
-                val (online, synced) = withContext(Dispatchers.IO) {
-                    val net = userSync.checkOnlineConnectivity()
-                    val ok = if (net) userSync.firebaseSyncService.syncGlobalSettings() else false
-                    net to ok
+            checkingConnection = true
+            scanStatusText = null
+            appState.activePreparationCount++
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    val status = withContext(Dispatchers.IO) { userSync.checkRestoreSettingsForRun() }
+                    appState.restoreSettingsAvailable = status != RestoreSettingsStatus.UNAVAILABLE
+                    appState.refreshProfile()
+                    when (status) {
+                        RestoreSettingsStatus.UNAVAILABLE -> {
+                            appState.statusMessage = "Ready"
+                        }
+                        RestoreSettingsStatus.ACCOUNT_UNAVAILABLE -> {
+                            scanStatusText = "TakeoutFix couldn’t verify your account. Check your connection or sign in again."
+                            appState.statusMessage = "Account verification unavailable"
+                        }
+                        RestoreSettingsStatus.READY -> launchExtraction(src, dst)
+                    }
+                } finally {
+                    checkingConnection = false
+                    appState.activePreparationCount--
                 }
-                appState.isOnline = online
-                appState.syncPricingFromProfile()
-                if (!online || !synced) {
-                    scanStatusText = "Internet connection required. Connect to the internet to sync your plan before restoring."
-                    appState.statusMessage = "Offline — internet connection required"
-                    return@launch
-                }
-                launchExtraction(src, dst)
             }
             return
         }
@@ -410,21 +554,29 @@ fun RestoreWorkspace(
             .padding(TakeoutDimens.pagePadding),
         verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.lg)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.xs)) {
-            Text("Workspace / Restore metadata", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
-            Text("Restore metadata", style = TakeoutTextStyles.pageHeading, color = colors.textPrimary)
-            Text(
-                "Recover original dates, locations and details from Google Takeout.",
-                style = TakeoutTextStyles.body,
-                color = colors.textSecondary
+        WorkspaceHeading("Restore metadata", "Recover dates and locations from your Takeout export.")
+        if (!isRunning && controls != null) {
+            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                if (controls.owner == UserController.activityDirectory() || controls.startedAsGuest) {
+                    Text(if (isPaused) "Restoration paused" else "Restoring your library",
+                        style = TakeoutTextStyles.cardHeading, color = colors.textPrimary)
+                    Spacer(Modifier.height(TakeoutSpacing.md))
+                    RestoreActions(appState, extractionService, controls)
+                } else {
+                    Text("A restore is in progress. Sign in to the account that started it to manage it.",
+                        style = TakeoutTextStyles.body, color = colors.textPrimary)
+                }
+            }
+            return@Column
+        }
+        SurfaceCard(modifier = Modifier.fillMaxWidth(), padding = TakeoutSpacing.sm) {
+            StepProgressBar(
+                steps = listOf("Source", "Configure", "Review", "Restore"),
+                currentStepIndex = stage,
+                reduceMotion = appState.reduceMotion,
+                onSelectStep = { clicked -> if (!isRunning && clicked < 3) stage = clicked }
             )
         }
-
-        StepProgressBar(
-            steps = listOf("Source", "Configure", "Review", "Restore"),
-            currentStepIndex = stage,
-            onSelectStep = { clicked -> if (!isRunning && clicked < 3) stage = clicked }
-        )
 
         when (stage) {
             0 -> {
@@ -438,35 +590,33 @@ fun RestoreWorkspace(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.elevated)
-                                .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                                .background(colors.accentSoft, com.takeoutfix.compose.theme.ContinuousCardShape)
                                 .padding(vertical = TakeoutSpacing.xxl, horizontal = TakeoutSpacing.xl),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.accentSoft),
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.card),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Outlined.CloudUpload, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Outlined.FolderOpen, contentDescription = null, tint = colors.accent, modifier = Modifier.size(26.dp))
                             }
                             Text(
-                                "Select Takeout ZIP files or extracted folders",
+                                "Choose your Google Takeout files",
                                 style = TakeoutTextStyles.cardHeading,
                                 color = colors.textPrimary
                             )
                             Text(
-                                "Add all ZIP parts at once so photos and JSON sidecars stay matched together.",
+                                "If your export has several ZIP files, select them together so each photo can be matched with its details.",
                                 style = TakeoutTextStyles.secondary,
                                 color = colors.textSecondary
                             )
                             Spacer(Modifier.height(TakeoutSpacing.xs))
                             Row(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)) {
-                                SecondaryButton(
+                                PrimaryButton(
                                     text = "Choose ZIP files",
                                     icon = Icons.Outlined.FolderZip,
                                     onClick = {
@@ -497,7 +647,7 @@ fun RestoreWorkspace(
                             FolderPickerField(
                                 label = "Selected source",
                                 path = sourcePath,
-                                placeholder = "Enter path or pick above",
+                                placeholder = "Enter a folder path",
                                 onPathChange = { sourcePath = it; selectedZips = emptyList(); scanError = null },
                                 onBrowse = {
                                     pickDirectory("Select extracted Takeout folder", sourcePath)?.let {
@@ -521,10 +671,10 @@ fun RestoreWorkspace(
                         FolderPickerField(
                             label = "Output folder",
                             path = destinationPath,
-                            placeholder = "Leave blank to auto-create TakeoutFix_Restored",
+                            placeholder = "Leave blank to create a TakeoutFix_Restored folder",
                             onPathChange = { destinationPath = it },
                             onBrowse = { pickDirectory("Select destination folder", destinationPath)?.let { destinationPath = it.absolutePath } },
-                            helperText = "Restored photos, videos, and verification logs are written here."
+                            helperText = "Your restored copies and report will be saved here."
                         )
                     }
                 }
@@ -553,9 +703,9 @@ fun RestoreWorkspace(
                     verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.md)
                 ) {
                     SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                        Text("Destination preset", style = TakeoutTextStyles.cardHeading, color = colors.textPrimary)
+                        Text("Photo library", style = TakeoutTextStyles.cardHeading, color = colors.textPrimary)
                         Spacer(Modifier.height(TakeoutSpacing.xs))
-                        Text("Pre-configure restoration rules for your target photo library.", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
+                        Text("Choose the library where you’ll use your restored photos.", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
                         Spacer(Modifier.height(TakeoutSpacing.md))
                         Row(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)) {
                             DestinationPreset.entries.forEach { preset ->
@@ -574,22 +724,22 @@ fun RestoreWorkspace(
                         Text("Restoration preferences", style = TakeoutTextStyles.cardHeading, color = colors.textPrimary)
                         Spacer(Modifier.height(TakeoutSpacing.md))
                         OptionToggleRow(
-                            title = "Organize output by Year / Month",
-                            subtitle = "Group restored photos cleanly into YYYY/MM folders.",
-                            checked = organizeYearMonth,
-                            onCheckedChange = { organizeYearMonth = it }
+                            title = "Use the Google Photos creation date for 1970 dates",
+                            subtitle = "If a later creation date is available, use it as an estimate. Either way, these files are marked for review.",
+                            checked = useCreationFor1970,
+                            onCheckedChange = { useCreationFor1970 = it }
                         )
                         HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = TakeoutSpacing.sm))
                         OptionToggleRow(
                             title = "Pair Live Photos & Motion Photos",
-                            subtitle = "Synchronize companion .mov / .mp4 clips with their still photo's restored date.",
+                            subtitle = "Give each paired video the same date as its photo.",
                             checked = pairLivePhotos,
                             onCheckedChange = { pairLivePhotos = it }
                         )
                         HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = TakeoutSpacing.sm))
                         OptionToggleRow(
                             title = "Estimate missing dates from filename",
-                            subtitle = "Parse dates from IMG_YYYYMMDD or similar filenames when JSON sidecar is missing.",
+                            subtitle = "Use a date in the file name when the matching JSON file is missing.",
                             checked = estimateMissingDates,
                             onCheckedChange = { estimateMissingDates = it }
                         )
@@ -600,7 +750,7 @@ fun RestoreWorkspace(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = TakeoutSpacing.md)) {
-                                Text("Edited photo policy", style = TakeoutTextStyles.bodyMedium, color = colors.textPrimary)
+                                Text("Edited photos", style = TakeoutTextStyles.bodyMedium, color = colors.textPrimary)
                                 Text("Choose how -edited companions and originals are handled.", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.xs)) {
@@ -672,7 +822,7 @@ fun RestoreWorkspace(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Dry-run preview (read-only)", style = TakeoutTextStyles.cardHeading, color = colors.textPrimary)
+                            Text("Preview changes", style = TakeoutTextStyles.cardHeading, color = colors.textPrimary)
                             Row(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.xs)) {
                                 if (reviewTab == 0) {
                                     PrimaryButton("Matched (${matchedPreview.size}+)", onClick = { reviewTab = 0 }, compact = true)
@@ -711,12 +861,17 @@ fun RestoreWorkspace(
                         }
                     }
                 }
-                scanStatusText?.let { msg ->
+                if (!appState.restoreSettingsAvailable) {
+                    Text("TakeoutFix couldn’t check restore settings. Try again in a moment.",
+                        style = TakeoutTextStyles.secondary, color = colors.warning)
+                } else scanStatusText?.let { msg ->
                     Text(msg, style = TakeoutTextStyles.secondary, color = colors.warning)
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     SecondaryButton("Back", onClick = { stage = 1 })
-                    PrimaryButton("Start restoration", icon = Icons.Outlined.PlayArrow, onClick = { startRestoration() })
+                    PrimaryButton(if (checkingConnection) "Checking restore access…" else "Start restoration",
+                        enabled = !checkingConnection && appState.activeTaskCount == 0, icon = Icons.Outlined.PlayArrow,
+                        onClick = { startRestoration() })
                 }
             }
 
@@ -730,7 +885,13 @@ fun RestoreWorkspace(
                     ) {
                         Column {
                             Text(
-                                if (isFinished) "Restoration finished" else if (isPaused) "Restoration paused" else "Restoring your library",
+                                when (outcome) {
+                                    "Stopped" -> "Restoration stopped"
+                                    "Failed" -> "Restoration failed"
+                                    "Needs review" -> "Restoration needs review"
+                                    "Completed" -> "Restoration finished"
+                                    else -> if (isPaused) "Restoration paused" else "Restoring your library"
+                                },
                                 style = TakeoutTextStyles.sectionHeading,
                                 color = colors.textPrimary
                             )
@@ -738,18 +899,30 @@ fun RestoreWorkspace(
                         }
                         StatusBadge(
                             text = when {
-                                isFinished -> "Completed"
+                                outcome != null -> outcome!!
                                 isPaused -> "Paused"
                                 else -> "Running"
                             },
                             color = when {
-                                isFinished -> colors.success
+                                outcome == "Failed" -> colors.error
+                                outcome == "Stopped" || outcome == "Needs review" -> colors.warning
+                                outcome == "Completed" -> colors.success
                                 isPaused -> colors.warning
                                 else -> colors.accent
                             }
                         )
                     }
 
+                    if (historyWarning) {
+                        Spacer(Modifier.height(TakeoutSpacing.md))
+                        Text("Your photos were restored, but this run could not be saved in history.",
+                            style = TakeoutTextStyles.body, color = colors.warning)
+                    }
+                    if (totalsWarning) {
+                        Spacer(Modifier.height(TakeoutSpacing.md))
+                        Text("Activity totals could not be saved. They may be lost when you close the app.",
+                            style = TakeoutTextStyles.body, color = colors.warning)
+                    }
                     Spacer(Modifier.height(TakeoutSpacing.md))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(String.format("%.1f%%", pct * 100f), style = TakeoutTextStyles.sectionHeading, color = colors.textPrimary)
@@ -786,31 +959,44 @@ fun RestoreWorkspace(
                     }
                 }
 
+                if (isFinished && !isRunning) {
+                    PartnerTipSection(
+                        feed = sponsorFeed,
+                        dismissedKey = dismissedSponsorKey,
+                        onDismiss = onDismissSponsor,
+                        onOpenUrl = { openExternalUrl(it) }
+                    )
+                }
+
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    if (isRunning) {
-                        SecondaryButton(
-                            text = if (isPaused) "Resume" else "Pause",
-                            onClick = {
-                                if (isPaused) {
-                                    extractionService.resume()
-                                    isPaused = false
-                                } else {
-                                    extractionService.pause()
-                                    isPaused = true
-                                }
-                            }
-                        )
-                        Spacer(Modifier.width(TakeoutSpacing.sm))
-                        SecondaryButton(
-                            text = "Cancel operation",
-                            onClick = { extractionService.cancel() }
-                        )
+                    if (isRunning && controls != null) {
+                        RestoreActions(appState, extractionService, controls)
                     } else {
                         PrimaryButton(text = "New restoration", onClick = { stage = 0 })
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RestoreActions(appState: TakeoutAppState, service: ExtractionService, controls: RestoreControls) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)) {
+        Spacer(Modifier.weight(1f))
+        SecondaryButton(if (controls.pause == RestorePause.NONE) "Pause" else "Resume", onClick = {
+            if (controls.pause == RestorePause.NONE) {
+                service.pause()
+                controls.pause = RestorePause.MANUAL
+                appState.statusMessage = "Restoration paused"
+            } else {
+                service.resume()
+                controls.pause = RestorePause.NONE
+                appState.statusMessage = "Restoring metadata..."
+            }
+        })
+        SecondaryButton("Cancel restore", onClick = { service.cancel() })
     }
 }
 

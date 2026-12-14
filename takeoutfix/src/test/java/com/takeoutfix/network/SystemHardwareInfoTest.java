@@ -5,12 +5,25 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class SystemHardwareInfoTest {
+    @Test
+    void readsOnlyReportedGraphicsModels() {
+        var adapters = SystemHardwareInfo.parseMacGraphics("""
+                {"SPDisplaysDataType":[{"sppci_model":"Apple M2"},{"spdisplays_ndrvs":[]}]}
+                """);
+        assertEquals(java.util.List.of("Apple M2"), adapters);
+        assertTrue(SystemHardwareInfo.parseMacGraphics("unavailable").isEmpty());
+        assertEquals(java.util.List.of("Integrated GPU", "Discrete GPU"),
+                SystemHardwareInfo.parseLinuxGraphics(java.util.List.of("00:02.0 VGA compatible controller: Integrated GPU",
+                        "01:00.0 3D controller: Discrete GPU", "01:00.1 Audio device: HDMI")));
+    }
 
     @Test
     public void formatsAvailableMemoryModulesWithoutInventingMissingValues() {
         assertEquals("Samsung · 7467 MHz configured, Unknown manufacturer · 3200 MHz configured, Other",
                 SystemHardwareInfo.formatMemoryModules(java.util.List.of(
                         "Samsung|7467", "Samsung|7467", "unknown|3200", "Other|0", "bad input", "|")));
+        assertEquals("8 GiB installed · Samsung · 7467 MHz configured",
+                SystemHardwareInfo.formatMemoryModules(java.util.List.of("Samsung|7467|4294967296", "Samsung|7467|4294967296")));
         assertEquals("", SystemHardwareInfo.formatMemoryModules(java.util.List.of("unknown|0", "|")));
     }
 

@@ -51,7 +51,6 @@ class NativeWindowsKeyringIntegrationTest {
                 "https://photos.google.com/icon.png",
                 "jwt-token-live-windows-dpapi",
                 "refresh-token-live-windows-dpapi",
-                "pro",
                 System.currentTimeMillis() + 3600_000L
         );
 

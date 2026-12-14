@@ -146,7 +146,7 @@ public class HistoryAndSettingsViewTest {
             var helpAction = new java.util.concurrent.atomic.AtomicInteger();
             var updateAction = new java.util.concurrent.atomic.AtomicInteger();
             var closeRequest = new java.util.concurrent.atomic.AtomicInteger();
-            var sidebar = new SidebarNav(workspace::set, null);
+            var sidebar = new SidebarNav(workspace::set);
             var menu = new AppMenuBar(stage, sidebar, workspace::set, helpAction::incrementAndGet,
                     updateAction::incrementAndGet);
             stage.setScene(new Scene(new VBox(menu, sidebar), 480, 480));
@@ -210,7 +210,7 @@ public class HistoryAndSettingsViewTest {
             var checker = new UpdateCheckerService() {
                 @Override public UpdateInfo getLatestUpdate() { return info; }
             };
-            header.set(new HeaderBar(new Stage(), null, null, null, checker, null, null));
+            header.set(new HeaderBar(new Stage(), null, null, checker, null, null));
             var install = (Button) header.get().lookup(".install-update-btn");
             assertNotNull(install);
             assertTrue(!install.isVisible() && !install.isManaged());
@@ -286,7 +286,7 @@ public class HistoryAndSettingsViewTest {
         Platform.runLater(() -> {
             var original = ThemeManager.getCurrentTheme();
             try {
-                var header = new HeaderBar(null, null, null, null, null, null);
+                var header = new HeaderBar(null, null, null, null, null);
                 var menu = (MenuButton) header.lookup(".theme-menu-btn");
                 assertNotNull(menu);
                 assertTrue(menu.isFocusTraversable());
@@ -413,7 +413,7 @@ public class HistoryAndSettingsViewTest {
         Platform.runLater(() -> {
             Stage stage = new Stage();
             try {
-                var view = new TakeoutRestoreView(stage, new ExtractionService(), null, null, ignored -> {});
+                var view = new TakeoutRestoreView(stage, new ExtractionService(), null, ignored -> {});
                 Scene scene = new Scene(view, 900, 640);
                 stage.setScene(scene);
                 for (String stylesheet : new String[]{"/css/takeoutfix-light.css", "/css/takeoutfix-dark.css"}) {
@@ -589,7 +589,7 @@ public class HistoryAndSettingsViewTest {
             Stage owner = new Stage();
             var manager = new TaskManager();
             try {
-                var view = new TakeoutRestoreView(owner, new ExtractionService(), null, null, ignored -> {});
+                var view = new TakeoutRestoreView(owner, new ExtractionService(), null, ignored -> {});
                 var scene = new Scene(view, 560, 640);
                 var theme = dark ? AppTheme.TAKEOUTFIX_DARK : AppTheme.TAKEOUTFIX_LIGHT;
                 scene.getStylesheets().add(getClass().getResource(theme.getCssPath()).toExternalForm());
@@ -696,7 +696,7 @@ public class HistoryAndSettingsViewTest {
                 AppTheme theme = dark ? AppTheme.TAKEOUTFIX_DARK : AppTheme.TAKEOUTFIX_LIGHT;
                 ownerScene.getStylesheets().add(getClass().getResource(theme.getCssPath()).toExternalForm());
                 owner.setScene(ownerScene);
-                dialog = new ProfileDashboardDialog(owner, null, null, null);
+                dialog = new ProfileDashboardDialog(owner, null, null);
                 VBox root = (VBox) dialog.getScene().getRoot();
                 root.applyCss();
                 var avatar = (Label) ((HBox) root.getChildren().getFirst()).getChildren().getFirst();
@@ -730,7 +730,9 @@ public class HistoryAndSettingsViewTest {
     public void historyRendersAndDistinguishesLogsFromRestoreResults(@TempDir Path home) throws Exception {
         AtomicReference<Throwable> error = new AtomicReference<>();
         CountDownLatch latch = new CountDownLatch(1);
-        Path logs = Files.createDirectories(home.resolve("TakeoutFix/logs"));
+        Path logs = Files.createDirectories(home.resolve(".takeoutfix/activity/guest"));
+        Path legacyLogs = Files.createDirectories(home.resolve("TakeoutFix/logs"));
+        Files.writeString(legacyLogs.resolve("legacy-account-data.log"), "Unowned fixture\n");
         Files.writeString(logs.resolve("history-test-info.log"), "Errors: 0\n");
         Files.writeString(logs.resolve("history-test-error.log"), "[ERROR] could not write a copy\n");
         Path duplicateLog = Files.writeString(logs.resolve("dedup-fixture.log"), "Scan finished\n");
@@ -803,9 +805,26 @@ public class HistoryAndSettingsViewTest {
                 assertEquals(2, rawLog.getLong("itemsProcessed"));
                 var writeFailure = assertThrows(java.lang.reflect.InvocationTargetException.class, () -> export.invoke(null, home, entry));
                 assertTrue(writeFailure.getCause() instanceof java.io.IOException);
+
+                ((TextField) view.lookup(".text-field")).clear();
+                assertEquals(2, records.getItems().size());
+                com.takeoutfix.auth.UserController.syncUser(java.util.Map.of(
+                        "uid", "history-fixture", "email", "history@example.invalid", "idToken", "fixture"));
+                Path owner = com.takeoutfix.auth.UserController.activityDirectory();
+                var accountHistory = new com.takeoutfix.shared.history.OperationHistoryService(
+                        owner.resolve("operations_history.json").toFile());
+                accountHistory.recordOperation("Account fixture", "SUCCESS", time, time, 1, 1, "Saved run");
+                view.refreshActivityOwner();
+                assertEquals(1, records.getItems().size());
+                assertEquals("Account fixture", ((HistoryView.ActivityRecord) records.getItems().getFirst()).getTitle());
+                com.takeoutfix.auth.UserController.logout();
+                view.refreshActivityOwner();
+                assertEquals(2, records.getItems().size());
+                assertTrue(Files.exists(legacyLogs.resolve("legacy-account-data.log")));
             } catch (Throwable t) {
                 error.set(t);
             } finally {
+                com.takeoutfix.auth.UserController.logout();
                 System.setProperty("user.home", previousHome);
                 latch.countDown();
             }
@@ -962,7 +981,7 @@ public class HistoryAndSettingsViewTest {
             Stage dialog = null;
             try {
                 var workspaceChanges = new java.util.ArrayList<>();
-                var sidebar = new SidebarNav(workspaceChanges::add, null);
+                var sidebar = new SidebarNav(workspaceChanges::add);
                 owner.setScene(new Scene(sidebar));
                 owner.show();
                 var navButtons = sidebar.lookupAll(".nav-button").stream()
@@ -1026,7 +1045,7 @@ public class HistoryAndSettingsViewTest {
             Stage owner = new Stage();
             try {
                 var routes = new java.util.ArrayList<WorkspaceType>();
-                var sidebar = new SidebarNav(routes::add, null);
+                var sidebar = new SidebarNav(routes::add);
                 var plugins = new PluginsView(owner);
                 var root = new javafx.scene.layout.BorderPane(plugins, null, null, null, sidebar);
                 var scene = new Scene(root, 1000, 640);
@@ -1190,9 +1209,11 @@ public class HistoryAndSettingsViewTest {
                 var accountScroll = (ScrollPane) categories.getTabs().getFirst().getContent();
                 VBox account = (VBox) accountScroll.getContent();
                 assertTrue(account.getChildren().stream().filter(node -> node instanceof VBox)
-                        .map(VBox.class::cast).anyMatch(card -> !card.isVisible() && !card.isManaged()
+                        .map(VBox.class::cast).anyMatch(card -> card.isVisible() && card.isManaged()
                                 && card.getChildren().getFirst() instanceof Label label
-                                && "License & billing".equals(label.getText())));
+                                && "Restoration access".equals(label.getText())));
+                assertTrue(account.lookupAll(".label").stream().filter(Label.class::isInstance)
+                        .map(Label.class::cast).noneMatch(label -> "License & billing".equals(label.getText())));
                 String[][] categoriesToCheck = {
                         {"User Profile", "Account"}, {"Updates", "General"},
                         {"File Safety", "Restoration"}, {"Privacy", "Privacy"}, {"About", "Help & About"}
@@ -1265,14 +1286,11 @@ public class HistoryAndSettingsViewTest {
                     var form = signInDialog.getScene().getRoot();
                     form.applyCss();
                     assertPolicyLinks(form);
+                    assertTrue(form.lookupAll(".text-field").isEmpty());
                     assertTrue(form.lookupAll(".hyperlink").stream().filter(Hyperlink.class::isInstance)
-                            .map(Hyperlink.class::cast).anyMatch(link -> "Sign in on the website".equals(link.getText())
-                                    && link.isFocusTraversable() && link.getOnAction() != null));
-                    assertTrue(form.lookupAll(".label").stream().filter(Label.class::isInstance).map(Label.class::cast)
-                            .anyMatch(label -> "Email".equals(label.getText()) && label.getLabelFor() instanceof TextField));
-                    assertTrue(form.lookupAll(".label").stream().filter(Label.class::isInstance).map(Label.class::cast)
-                            .anyMatch(label -> "Password".equals(label.getText())
-                                    && label.getLabelFor() instanceof javafx.scene.control.PasswordField));
+                            .map(Hyperlink.class::cast).noneMatch(link -> link.getText().contains("ID token")));
+                    assertTrue(form.lookupAll(".button").stream().filter(Button.class::isInstance)
+                            .map(Button.class::cast).anyMatch(button -> "Continue with Google".equals(button.getText()) && button.getOnAction() != null));
                 } finally {
                     signInDialog.close();
                 }

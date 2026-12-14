@@ -11,7 +11,7 @@ import com.takeoutfix.shared.history.RunResultsParser
 import com.takeoutfix.shared.theme.AppTheme
 import com.takeoutfix.shared.theme.ThemeManager
 import com.takeoutfix.updates.PluginCatalogService
-import com.takeoutfix.updates.PromotionService
+import com.takeoutfix.shared.Website
 import java.io.File
 import java.util.prefs.Preferences
 import javax.swing.JFileChooser
@@ -29,7 +29,7 @@ enum class WorkspaceRoute(
     Compare("Compare folders", "WORKSPACE", Icons.AutoMirrored.Outlined.CompareArrows, "Ctrl+5"),
     ImageFixer("Image Fixer", "WORKSPACE", Icons.Outlined.BrokenImage, "Ctrl+6"),
     VideoEncoder("Video Encoder", "WORKSPACE", Icons.Outlined.Movie, "Ctrl+7"),
-    Operations("Operations", "MANAGEMENT", Icons.Outlined.History, "Ctrl+8"),
+    Operations("Runs", "MANAGEMENT", Icons.Outlined.History, "Ctrl+8"),
     Extensions("Extensions", "MANAGEMENT", Icons.Outlined.Extension, "Ctrl+9"),
     Settings("Settings", "MANAGEMENT", Icons.Outlined.Settings, "Ctrl+,")
 }
@@ -40,8 +40,20 @@ enum class ThemeMode(val label: String) {
     SYSTEM("System default")
 }
 
-class TakeoutAppState {
-    private val prefs = Preferences.userNodeForPackage(TakeoutAppState::class.java)
+internal enum class RestorePause { NONE, MANUAL }
+
+// Only controls survive workspace changes. Paths, previews and logs stay with the starting profile.
+internal class RestoreControls(val owner: java.nio.file.Path, val startedAsGuest: Boolean) {
+    var pause by mutableStateOf(RestorePause.NONE)
+}
+
+internal val displayScaleRange = 0.8f..1.5f
+
+private fun safeDisplayScale(scale: Float) =
+    if (scale.isFinite()) scale.coerceIn(displayScaleRange) else 1f
+
+class TakeoutAppState internal constructor(private val prefs: Preferences) {
+    constructor() : this(Preferences.userNodeForPackage(TakeoutAppState::class.java))
 
     var currentRoute by mutableStateOf(WorkspaceRoute.Overview)
     var sidebarCollapsed by mutableStateOf(false)
@@ -51,9 +63,12 @@ class TakeoutAppState {
     var feedbackDialogOpen by mutableStateOf(false)
     var themeMode by mutableStateOf(loadInitialThemeMode())
     var darkTheme by mutableStateOf(ThemeManager.isDark())
-    var uiScale by mutableStateOf(prefs.getFloat("uiScale", 1.0f))
+    var uiScale by mutableStateOf(safeDisplayScale(prefs.getFloat("uiScale", 1f)))
+        private set
     var reduceMotion by mutableStateOf(prefs.getBoolean("reduceMotion", false))
     var compactDensity by mutableStateOf(prefs.getBoolean("compactDensity", false))
+    var shareRestoreCounts by mutableStateOf(prefs.getBoolean("shareRestoreCounts", false))
+        private set
     var showDiagnostics by mutableStateOf(prefs.getBoolean("showDiagnostics", false))
 
     var metadataEditorInstalled by mutableStateOf(false)
@@ -62,12 +77,10 @@ class TakeoutAppState {
     var imageFixerInstalled by mutableStateOf(false)
     var videoEncoderInstalled by mutableStateOf(false)
 
-    var pricingEnabled by mutableStateOf(false)
-    var isOnline by mutableStateOf(true)
+    var restoreSettingsAvailable by mutableStateOf(true)
     var profileRevision by mutableStateOf(0)
 
-    fun syncPricingFromProfile() {
-        pricingEnabled = com.takeoutfix.auth.UserController.getCurrentUserProfile()["enablePricingAndPayments"] == true
+    fun refreshProfile() {
         profileRevision++
     }
 
@@ -75,6 +88,9 @@ class TakeoutAppState {
     var selectedOperationId by mutableStateOf<String?>(null)
 
     var activeTaskCount by mutableStateOf(0)
+    internal var restoreControls by mutableStateOf<RestoreControls?>(null)
+    var activePreparationCount by mutableStateOf(0)
+    val canRestartForUpdate: Boolean get() = activeTaskCount == 0 && activePreparationCount == 0
     var statusMessage by mutableStateOf("Ready")
 
     fun syncPluginsFromCatalog(catalogService: PluginCatalogService) {
@@ -129,14 +145,29 @@ class TakeoutAppState {
         prefs.putBoolean("compactDensity", enabled)
     }
 
+    fun updateShareRestoreCounts(enabled: Boolean) {
+        shareRestoreCounts = enabled
+        prefs.putBoolean("shareRestoreCounts", enabled)
+    }
+
     fun updateShowDiagnostics(enabled: Boolean) {
         showDiagnostics = enabled
         prefs.putBoolean("showDiagnostics", enabled)
     }
 
     fun updateUiScale(scale: Float) {
-        uiScale = scale.coerceIn(0.8f, 1.5f)
+        uiScale = safeDisplayScale(scale)
         prefs.putFloat("uiScale", uiScale)
+    }
+
+    fun resetPreferences(systemDark: Boolean) {
+        updateReduceMotion(false)
+        updateShareRestoreCounts(false)
+        updateCompactDensity(false)
+        updateShowDiagnostics(false)
+        updateUiScale(1.0f)
+        setThemeMode(ThemeMode.SYSTEM, systemDark)
+        sidebarCollapsed = false
     }
 
     fun isRouteAvailable(route: WorkspaceRoute): Boolean = when (route) {
@@ -186,4 +217,4 @@ fun pickZipFiles(title: String): List<File> {
     } else emptyList()
 }
 
-const val CANONICAL_WEBSITE = PromotionService.WEBSITE_URL
+const val CANONICAL_WEBSITE = Website.ORIGIN

@@ -1,9 +1,7 @@
 package com.takeoutfix.ui.fx;
 
-import com.takeoutfix.auth.GuestQuotaStore;
 import com.takeoutfix.auth.UserSyncBridgeService;
 import com.takeoutfix.restore.PowerManager;
-import com.takeoutfix.restore.SessionStatsService;
 import com.takeoutfix.restore.RestoreTaskService;
 import com.takeoutfix.restore.TakeoutRestoreTask;
 import com.takeoutfix.restore.TakeoutScanTask;
@@ -94,7 +92,6 @@ public class TakeoutRestoreView extends VBox {
     private final BooleanProperty operationStarted = new SimpleBooleanProperty(false);
 
     // Restoration Options (All unchecked by default)
-    private final CheckBox organizeMonthCheck = new CheckBox("Organize by year and month");
     private final CheckBox splitVolumesCheck = new CheckBox("Create 2 GB ZIP files");
     private final CheckBox estimateDatesCheck = new CheckBox("Estimate missing dates");
     private final CheckBox keepAwakeCheck = new CheckBox("Keep computer awake");
@@ -109,7 +106,6 @@ public class TakeoutRestoreView extends VBox {
 
     private boolean isRunning = false;
     private boolean isPaused = false;
-    private boolean guestQuotaBlocked = false;
     private long startTimeMs = 0;
     private final PowerManager powerManager = new PowerManager();
     private com.takeoutfix.restore.TakeoutRestoreTask activeRestoreTask = null;
@@ -143,12 +139,11 @@ public class TakeoutRestoreView extends VBox {
     public TakeoutRestoreView(Stage stage,
                               ExtractionService extractionService,
                               UserSyncBridgeService userService,
-                              SessionStatsService statsService,
                               Consumer<WorkspaceType> onToolSwitch) {
         this.stage = stage;
         this.extractionService = extractionService;
         this.userService = userService;
-        this.restoreTasks = new RestoreTaskService(extractionService, statsService, userService);
+        this.restoreTasks = new RestoreTaskService(extractionService, userService);
         this.onToolSwitch = onToolSwitch;
 
         getStyleClass().add("restore-workspace");
@@ -187,14 +182,8 @@ public class TakeoutRestoreView extends VBox {
         getChildren().addAll(workspaceScroll, actionBar);
 
         // Options unchecked by default
-        organizeMonthCheck.setSelected(false);
         splitVolumesCheck.setSelected(false);
         estimateDatesCheck.setSelected(false);
-        organizeMonthCheck.disableProperty().bind(splitVolumesCheck.selectedProperty());
-        organizeMonthCheck.setTooltip(new Tooltip("Year/month organization is available for folder output."));
-        splitVolumesCheck.selectedProperty().addListener((observable, wasSelected, selected) -> {
-            if (selected) organizeMonthCheck.setSelected(false);
-        });
         keepAwakeCheck.setSelected(false);
         shutdownAfterCheck.setSelected(false);
 
@@ -555,9 +544,6 @@ public class TakeoutRestoreView extends VBox {
         outputGroupLabel.getStyleClass().addAll("section-sub-title", "text-muted");
         outputGroupLabel.setStyle("-fx-font-size: 13px; -fx-font-weight: 700; -fx-text-transform: uppercase; -fx-padding: 4 0 2 0;");
 
-        organizeMonthCheck.getStyleClass().add("text-primary");
-        organizeMonthCheck.setWrapText(true);
-        organizeMonthCheck.setStyle("-fx-font-size: 14.5px; -fx-cursor: hand;");
         splitVolumesCheck.getStyleClass().add("text-primary");
         splitVolumesCheck.setWrapText(true);
         splitVolumesCheck.setStyle("-fx-font-size: 14.5px; -fx-cursor: hand;");
@@ -582,7 +568,6 @@ public class TakeoutRestoreView extends VBox {
 
         card.getChildren().addAll(
                 outputGroupLabel,
-                organizeMonthCheck,
                 splitVolumesCheck,
                 estimateDatesCheck,
                 estimateNote,
@@ -626,6 +611,10 @@ public class TakeoutRestoreView extends VBox {
             double mb = bytes / (1024.0 * 1024.0);
             return String.format(java.util.Locale.US, "%.0f MB", mb);
         }
+    }
+
+    static String restoreFailureMessage(Throwable error) {
+        return "Check that you can read the source and have permission and space to save restored copies.";
     }
 
     public void appendLog(String level, String message) {
@@ -703,7 +692,7 @@ public class TakeoutRestoreView extends VBox {
                 Platform.runLater(() -> {
                     if (!file.equals(selectedSource)) return;
                     sourceMetaLabel.setText("Could not inspect the selected source");
-                    appendLog("WARN", "Could not inspect source: " + e.getMessage());
+                    appendLog("WARN", "Could not inspect the source. Check that you can open it and try again.");
                     updateStorageDisplay();
                 });
             }
@@ -794,16 +783,6 @@ public class TakeoutRestoreView extends VBox {
     private void continueRestorationAfterReview() {
         if (!hasSafeDestination()) return;
         boolean signedIn = userService != null && userService.isSignedIn();
-        if (!signedIn && GuestQuotaStore.isExhausted()) {
-            FxTrustSignInDialog trustDialog = new FxTrustSignInDialog(stage, userService, () -> {
-                if (userService != null && userService.isSignedIn()) {
-                    executeLiveRestoration();
-                }
-            });
-            trustDialog.showAndWait();
-            return;
-        }
-
         java.util.prefs.Preferences prefs = java.util.prefs.Preferences.userNodeForPackage(TakeoutRestoreView.class);
         boolean suppress = prefs.getBoolean("suppress_trust_popup", false);
         if (!signedIn && !suppress) {
@@ -828,7 +807,7 @@ public class TakeoutRestoreView extends VBox {
         startTimeMs = System.currentTimeMillis();
         updateButtonStates();
 
-        appendLog("INFO", "Starting scan for " + source.getName());
+        appendLog("INFO", "Scanning the selected source.");
         operationStateLabel.setText("Checking photos and videos…");
         currentFileLabel.setText("Looking for matching JSON files. The scan does not write output.");
 
@@ -875,7 +854,7 @@ public class TakeoutRestoreView extends VBox {
             @Override
             public void onError(Throwable t) {
                 Platform.runLater(() -> {
-                    appendLog("ERROR", "Scan failed: " + t.getMessage());
+                    appendLog("ERROR", "Scan failed. Check that the source is readable and try again.");
                     operationStateLabel.setText("Scan encountered an error.");
                     progressBar.setProgress(0);
                     currentFileLabel.setText("Check the source folder and scan again.");
@@ -931,7 +910,6 @@ public class TakeoutRestoreView extends VBox {
     private void executeLiveRestoration() {
         isRunning = true;
         isPaused = false;
-        guestQuotaBlocked = false;
         updateOutcomeCounts(0, 0, 0, 0);
         updateProcessedBytes(0);
         startTimeMs = System.currentTimeMillis();
@@ -944,13 +922,13 @@ public class TakeoutRestoreView extends VBox {
             powerManager.startKeepAwake();
         }
 
-        appendLog("INFO", "Starting restoration from " + selectedSource.getName() + " to " + selectedOutput.getName());
+        appendLog("INFO", "Starting restoration.");
         operationStateLabel.setText("Initializing restoration engine...");
         currentFileLabel.setText("Extracting archive & parsing sidecars...");
 
         File resultFolder = FileOperationService.resolveRestoreDirectory(selectedSource, selectedOutput);
         TakeoutRestoreTask restoreTask = restoreTasks.createRestoreTask(selectedSource, selectedOutput,
-                shutdownRequested, zipOutput, estimateDatesCheck.isSelected(), organizeMonthCheck.isSelected());
+                shutdownRequested, zipOutput, estimateDatesCheck.isSelected(), false);
 
         this.activeRestoreTask = restoreTask;
 
@@ -984,7 +962,7 @@ public class TakeoutRestoreView extends VBox {
                                 });
                             });
                         } catch (Exception error) {
-                            appendLog("ERROR", "Could not request system shutdown: " + error.getMessage());
+                            appendLog("ERROR", "Could not request shutdown. You can shut down the computer manually.");
                             showErrorAlert("Shutdown Not Scheduled", "Could not request system shutdown. You can shut down manually.");
                         }
                     }
@@ -993,7 +971,7 @@ public class TakeoutRestoreView extends VBox {
                 Platform.runLater(() -> {
                     stopTelemetryTimeline();
                     Throwable ex = restoreTask.getFailureError();
-                    String msg = ex != null ? (ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName()) : "Unknown error";
+                    String msg = restoreFailureMessage(ex);
                     appendLog("ERROR", "Restoration failed: " + msg);
                     operationStateLabel.setText("Restoration did not complete.");
                     showErrorAlert("Restoration Failed", msg);
@@ -1041,18 +1019,6 @@ public class TakeoutRestoreView extends VBox {
         if (!isRunning) return;
         if (activeRestoreTask != null) {
             if (activeRestoreTask.isPaused()) {
-                if ((userService == null || !userService.isSignedIn())
-                        && (guestQuotaBlocked || GuestQuotaStore.isExhausted())) {
-                    TakeoutRestoreTask pausedTask = activeRestoreTask;
-                    new FxTrustSignInDialog(stage, userService, () -> {
-                        if (userService != null && userService.isSignedIn() && activeRestoreTask == pausedTask) {
-                            guestQuotaBlocked = false;
-                            pausedTask.resume();
-                        }
-                    }, true).showAndWait();
-                    return;
-                }
-                guestQuotaBlocked = false;
                 activeRestoreTask.resume();
             } else {
                 activeRestoreTask.pause();
@@ -1102,7 +1068,7 @@ public class TakeoutRestoreView extends VBox {
             try {
                 Desktop.getDesktop().open(folder);
             } catch (Exception ex) {
-                showAlert("Cannot Open Folder", "Could not open folder: " + ex.getMessage());
+                showAlert("Cannot Open Folder", "Check that the folder still exists and you can open it.");
             }
         } else {
             showAlert("Folder Not Found", "Output folder does not exist yet.");
@@ -1205,30 +1171,6 @@ public class TakeoutRestoreView extends VBox {
                 });
             }
 
-            @Override
-            public void onGuestLimitReached() {
-                Platform.runLater(() -> {
-                    if (!isRunning || activeRestoreTask == null || !extractionService.isPaused()) return;
-                    TakeoutRestoreTask pausedTask = activeRestoreTask;
-                    guestQuotaBlocked = true;
-                    stopTelemetryTimeline();
-                    isPaused = true;
-                    updateButtonStates();
-                    operationStateLabel.setText("Guest allowance insufficient for next file");
-                    currentFileLabel.setText("Sign in to continue restoring for free.");
-
-                    FxTrustSignInDialog trustDialog = new FxTrustSignInDialog(stage, userService, () -> {
-                        if (userService != null && userService.isSignedIn() && activeRestoreTask == pausedTask) {
-                            guestQuotaBlocked = false;
-                            isPaused = false;
-                            updateButtonStates();
-                            startTelemetryTimeline();
-                            pausedTask.resume();
-                        }
-                    }, true);
-                    trustDialog.showAndWait();
-                });
-            }
         });
     }
 

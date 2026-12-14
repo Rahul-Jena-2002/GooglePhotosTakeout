@@ -74,6 +74,14 @@ public final class SystemHardwareInfo {
         detectHardwareAsync();
     }
 
+    /** Called off the UI thread when a settings snapshot needs the initial CPU probe. */
+    public static void awaitCpuDetails() throws InterruptedException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (detecting.get() && physicalCores <= 0 && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+    }
+
     // ─── Linux Hardware Detection ──────────────────────────────────────────
 
     private static void detectLinux() {
@@ -82,25 +90,25 @@ public final class SystemHardwareInfo {
 
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(cpuinfo), StandardCharsets.UTF_8), 2048)) {
             String line;
-            int coreCount = 0;
-            String modelName = "";
-
+            String socket = "", core = "";
+            var coreIds = new java.util.HashSet<String>();
             while ((line = reader.readLine()) != null) {
-                if (line.startsWith("model name") && modelName.isEmpty()) {
-                    int colon = line.indexOf(':');
-                    if (colon > 0) modelName = line.substring(colon + 1).trim();
-                } else if (line.startsWith("cpu cores")) {
-                    int colon = line.indexOf(':');
-                    if (colon > 0) {
-                        try {
-                            coreCount = Integer.parseInt(line.substring(colon + 1).trim());
-                        } catch (NumberFormatException ignored) {}
-                    }
+                if (line.isBlank()) {
+                    if (!socket.isEmpty() && !core.isEmpty()) coreIds.add(socket + ":" + core);
+                    socket = core = "";
+                    continue;
+                }
+                int colon = line.indexOf(':');
+                if (colon < 0) continue;
+                String value = line.substring(colon + 1).trim();
+                switch (line.substring(0, colon).trim()) {
+                    case "model name" -> { if (cpuName.isEmpty()) cpuName = value; }
+                    case "physical id" -> socket = value;
+                    case "core id" -> core = value;
                 }
             }
-
-            if (!modelName.isEmpty()) cpuName = modelName;
-            if (coreCount > 0) physicalCores = coreCount;
+            if (!socket.isEmpty() && !core.isEmpty()) coreIds.add(socket + ":" + core);
+            if (!coreIds.isEmpty()) physicalCores = coreIds.size();
         } catch (Throwable ignored) {}
     }
 
@@ -129,9 +137,9 @@ public final class SystemHardwareInfo {
         try {
             ProcessBuilder pb = new ProcessBuilder(
                     "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                    "Write-Output CORES:$((Get-CimInstance Win32_Processor).NumberOfCores); " +
-                    "Write-Output THREADS:$((Get-CimInstance Win32_Processor).NumberOfLogicalProcessors); " +
-                    "Write-Output NAME:$((Get-CimInstance Win32_Processor).Name)"
+                    "Get-CimInstance Win32_Processor -ErrorAction Stop | ForEach-Object { " +
+                    "Write-Output ('CORES:' + $_.NumberOfCores); Write-Output ('THREADS:' + $_.NumberOfLogicalProcessors); " +
+                    "Write-Output ('NAME:' + $_.Name) }"
             );
             pb.redirectErrorStream(true);
             Process proc = pb.start();
@@ -193,9 +201,9 @@ public final class SystemHardwareInfo {
 
     private static void detectMac() {
         try {
-            int cores = runCommandForInt("sysctl", "-n", "hw.physicalcpu");
-            int threads = runCommandForInt("sysctl", "-n", "hw.logicalcpu");
-            String brand = runCommandForString("sysctl", "-n", "machdep.cpu.brand_string");
+            int cores = runCommandForInt("/usr/sbin/sysctl", "-n", "hw.physicalcpu");
+            int threads = runCommandForInt("/usr/sbin/sysctl", "-n", "hw.logicalcpu");
+            String brand = runCommandForString("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string");
             if (cores > 0) physicalCores = cores;
             if (threads > 0) logicalProcessors = threads;
             if (!brand.isEmpty()) cpuName = brand;
@@ -239,7 +247,7 @@ public final class SystemHardwareInfo {
 
     public static String getCpuBrand() {
         if (cpuName == null || cpuName.isEmpty()) {
-            return System.getProperty("os.arch", "x86_64") + " CPU";
+            return "Model unavailable";
         }
         return cpuName;
     }
@@ -251,21 +259,69 @@ public final class SystemHardwareInfo {
     /** Returns Windows-reported module details, or an empty string when unavailable. */
     public static String getMemoryModuleSummary() {
         if (!IS_WIN) return "";
+        return formatMemoryModules(readHardwareLines("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                "Get-CimInstance Win32_PhysicalMemory -ErrorAction Stop | ForEach-Object { Write-Output ($_.Manufacturer + '|' + $_.ConfiguredClockSpeed + '|' + $_.Capacity) }"));
+    }
+
+    public static java.util.List<String> getGraphicsAdapters() {
+        if (IS_WIN) {
+            return readHardwareLines("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_VideoController -ErrorAction Stop | Select-Object -ExpandProperty Name");
+        }
+        if (IS_MAC) {
+            return parseMacGraphics(String.join("", readHardwareLines(
+                    "/usr/sbin/system_profiler", "SPDisplaysDataType", "-json", "-detailLevel", "mini")));
+        }
+        if (IS_LINUX) {
+            return parseLinuxGraphics(readHardwareLines("lspci"));
+        }
+        return java.util.List.of();
+    }
+
+    static java.util.List<String> parseLinuxGraphics(java.util.List<String> lines) {
+        return lines.stream()
+                .filter(line -> line.matches("(?i).* (VGA compatible controller|3D controller|Display controller): .+"))
+                .map(line -> line.substring(line.indexOf(": ") + 2)).toList();
+    }
+
+    static java.util.List<String> parseMacGraphics(String json) {
+        try {
+            var devices = new org.json.JSONObject(json).optJSONArray("SPDisplaysDataType");
+            var names = new java.util.ArrayList<String>();
+            if (devices == null) return names;
+            for (int i = 0; i < devices.length(); i++) {
+                var device = devices.optJSONObject(i);
+                if (device == null) continue;
+                String name = device.optString("sppci_model", "").trim();
+                if (!name.isEmpty()) names.add(name);
+            }
+            return names;
+        } catch (org.json.JSONException unavailable) {
+            return java.util.List.of();
+        }
+    }
+
+    private static java.util.List<String> readHardwareLines(String... command) {
         Process process = null;
         try {
-            process = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                    "Get-CimInstance Win32_PhysicalMemory | ForEach-Object { Write-Output ($_.Manufacturer + '|' + $_.ConfiguredClockSpeed) }")
-                    .redirectErrorStream(true).start();
-            if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) return "";
-            if (process.exitValue() != 0) return "";
-            try (var reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                return formatMemoryModules(reader.lines().toList());
-            }
+            ProcessBuilder builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD);
+            builder.environment().put("LC_ALL", "C");
+            process = builder.start();
+            var source = process;
+            var output = new java.util.concurrent.FutureTask<>(() -> {
+                try (var reader = source.inputReader(StandardCharsets.UTF_8)) {
+                    return reader.lines().map(String::trim).filter(line -> !line.isEmpty()).toList();
+                }
+            });
+            Thread.startVirtualThread(output);
+            if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) || process.exitValue() != 0) return java.util.List.of();
+            return output.get(1, java.util.concurrent.TimeUnit.SECONDS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            return "";
-        } catch (java.io.IOException | RuntimeException ignored) {
-            return "";
+            return java.util.List.of();
+        } catch (java.io.IOException | SecurityException | java.util.concurrent.TimeoutException
+                 | java.util.concurrent.ExecutionException unavailable) {
+            return java.util.List.of();
         } finally {
             if (process != null && process.isAlive()) process.destroyForcibly();
         }
@@ -273,9 +329,16 @@ public final class SystemHardwareInfo {
 
     static String formatMemoryModules(java.util.List<String> lines) {
         var modules = new java.util.LinkedHashSet<String>();
+        long installedBytes = 0;
+        boolean capacityKnown = !lines.isEmpty();
         for (String line : lines) {
             String[] fields = line.split("\\|", -1);
-            if (fields.length != 2) continue;
+            if (fields.length == 3 && fields[2].matches("[1-9][0-9]{0,14}")) {
+                installedBytes += Long.parseLong(fields[2]);
+            } else {
+                capacityKnown = false;
+            }
+            if (fields.length != 2 && fields.length != 3) continue;
             String manufacturer = fields[0].trim();
             String speed = fields[1].trim();
             if (manufacturer.equalsIgnoreCase("unknown") || manufacturer.equalsIgnoreCase("not specified")) manufacturer = "";
@@ -285,7 +348,10 @@ public final class SystemHardwareInfo {
                         + (speed.isEmpty() ? "" : " · " + speed + " MHz configured"));
             }
         }
-        return String.join(", ", modules);
+        String details = String.join(", ", modules);
+        if (!capacityKnown) return details;
+        String capacity = new java.text.DecimalFormat("0.#").format(installedBytes / 1073741824.0) + " GiB installed";
+        return details.isEmpty() ? capacity : capacity + " · " + details;
     }
 
     /**
@@ -317,7 +383,7 @@ public final class SystemHardwareInfo {
 
         if (IS_MAC) {
             try {
-                long total = Long.parseLong(runCommandForString("sysctl", "-n", "hw.memsize"));
+                long total = Long.parseLong(runCommandForString("/usr/sbin/sysctl", "-n", "hw.memsize"));
                 if (total > 0) {
                     cachedTotalMemoryBytes = total;
                     return total;

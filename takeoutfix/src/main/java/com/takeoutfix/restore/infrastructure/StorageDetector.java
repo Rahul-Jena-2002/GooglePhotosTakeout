@@ -5,15 +5,11 @@ import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 
 /**
  * High-performance storage architecture and media type detector.
@@ -172,14 +168,14 @@ public final class StorageDetector {
     private static void scanWindowsDisks() {
         try {
             // 1. Query partition to disk number mapping
-            String partCmd = "powershell -NoProfile -Command \"Get-Partition | Select-Object DriveLetter, DiskNumber | ConvertTo-Json -Compress\"";
+            String partCmd = "Get-Partition | Select-Object DriveLetter, DiskNumber | ConvertTo-Json -Compress";
             String partJson = executeCommand(partCmd, 4000);
             if (partJson != null && !partJson.isBlank()) {
                 parsePartitionJson(partJson);
             }
 
             // 2. Query physical disk details (MediaType, BusType, Model)
-            String diskCmd = "powershell -NoProfile -Command \"Get-PhysicalDisk | Select-Object DeviceId, FriendlyName, MediaType, BusType | ConvertTo-Json -Compress\"";
+            String diskCmd = "Get-PhysicalDisk | Select-Object DeviceId, FriendlyName, MediaType, BusType | ConvertTo-Json -Compress";
             String diskJson = executeCommand(diskCmd, 4000);
             if (diskJson != null && !diskJson.isBlank()) {
                 parsePhysicalDiskJson(diskJson);
@@ -280,19 +276,19 @@ public final class StorageDetector {
     }
 
     private static String executeCommand(String cmd, long timeoutMs) {
+        Process p = null;
         try {
-            Process p = Runtime.getRuntime().exec(cmd);
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = r.readLine()) != null) {
-                    sb.append(line).append("\n");
-                }
-            }
-            p.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
-            return sb.toString().trim();
-        } catch (Throwable ignored) {
+            p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            return String.join("\n", NativeExifToolEngine.readProcessOutput(p, timeoutMs));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return null;
+        } catch (Exception e) {
+            log.debug("Storage detection command failed: {}", e.getClass().getSimpleName());
+            return null;
+        } finally {
+            if (p != null && p.isAlive()) p.destroyForcibly();
         }
     }
 }

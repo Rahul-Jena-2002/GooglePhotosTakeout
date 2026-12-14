@@ -42,6 +42,7 @@ public class CustomizeDashboardDialog extends Stage {
         root.setPadding(new Insets(20, 24, 20, 24));
         root.setPrefWidth(520);
         root.getStyleClass().add("glass-card");
+        ContinuousCorners.apply(root);
 
         // Header
         VBox headerBox = new VBox(4);

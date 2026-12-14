@@ -423,12 +423,18 @@ public class NativeExifToolEngine {
                 }
             }
             long remaining = Math.max(0, deadline - System.nanoTime());
-            if (!process.waitFor(remaining, TimeUnit.NANOSECONDS)) return List.of();
+            if (!process.waitFor(remaining, TimeUnit.NANOSECONDS)) {
+                process.destroyForcibly();
+                return List.of();
+            }
             synchronized (lock) {
                 if (timedOut[0] || process.exitValue() != 0) return List.of();
                 finished[0] = true;
             }
             return output;
+        } catch (InterruptedException e) {
+            process.destroyForcibly();
+            throw e;
         } finally {
             synchronized (lock) { finished[0] = true; }
             timeout.cancel(false);

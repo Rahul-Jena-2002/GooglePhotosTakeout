@@ -1,7 +1,8 @@
 package com.takeoutfix.compose.ui.workspaces
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.takeoutfix.compose.theme.LocalTakeoutColors
@@ -26,13 +29,14 @@ import com.takeoutfix.compose.ui.shell.TakeoutAppState
 import com.takeoutfix.compose.ui.shell.pickDirectory
 import com.takeoutfix.compose.ui.shell.pickMediaFile
 import com.takeoutfix.metadata.MetadataEditorService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 private enum class EditorMode(val label: String) {
-    Solo("Solo file"),
+    Solo("Single file"),
     Batch("Batch folder")
 }
 
@@ -65,8 +69,33 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
     var progressPct by remember { mutableStateOf(0) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var loadedFile by remember { mutableStateOf<File?>(null) }
+
+    fun clearFields() {
+        dateTimeOriginal = ""
+        gpsLatitude = ""
+        gpsLongitude = ""
+        cameraMake = ""
+        cameraModel = ""
+        description = ""
+        copyright = ""
+        shiftHoursText = ""
+        shiftMinutesText = ""
+        stripGps = false
+    }
+
+    fun resetSelection() {
+        clearFields()
+        loadedFile = null
+        batchFiles.clear()
+        selectedBatch.clear()
+        statusText = null
+        errorText = null
+        progressPct = 0
+    }
 
     fun loadSolo(file: File) {
+        resetSelection()
         if (!file.isFile) {
             errorText = "Select an existing photo or video file."
             return
@@ -84,9 +113,12 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
                 cameraModel = meta.cameraModel()
                 description = meta.description()
                 copyright = meta.copyright()
+                loadedFile = file
                 statusText = "Loaded ${file.name}"
-            } catch (e: Exception) {
-                errorText = e.message ?: "Failed to read metadata."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                errorText = "Couldn’t read this file. Choose a supported photo or video you can open."
                 statusText = null
             } finally {
                 isBusy = false
@@ -95,6 +127,7 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
     }
 
     fun loadBatchFolder(folder: File) {
+        resetSelection()
         if (!folder.isDirectory) {
             errorText = "Select an existing folder."
             return
@@ -103,23 +136,39 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
         statusText = "Scanning media files..."
         isBusy = true
         scope.launch {
-            val files = withContext(Dispatchers.IO) { service.listEditableMedia(folder) }
-            batchFiles.clear()
-            batchFiles.addAll(files)
-            selectedBatch.clear()
-            files.forEach { selectedBatch[it] = true }
-            isBusy = false
-            statusText = "${files.size} media file(s) ready. Non-blank fields below will be written to selected files."
+            try {
+                val files = withContext(Dispatchers.IO) { service.listEditableMedia(folder) }
+                batchFiles.addAll(files)
+                files.forEach { selectedBatch[it] = true }
+                statusText = if (files.isEmpty()) "No supported photos or videos found."
+                    else "Only fields you fill in will change."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                resetSelection()
+                errorText = "Couldn’t scan this folder. Check access and choose a folder without linked files."
+            } finally {
+                isBusy = false
+            }
         }
     }
 
     fun applyChanges() {
-        val h = shiftHoursText.trim().toIntOrNull() ?: 0
-        val m = shiftMinutesText.trim().toIntOrNull() ?: 0
-        val totalShiftMin = if (h < 0) h * 60 - kotlin.math.abs(m) else h * 60 + m
+        if (appState.activeTaskCount > 0 || appState.activePreparationCount > 0) return
+        val h = shiftHoursText.trim().ifBlank { "0" }.toIntOrNull()
+        val m = shiftMinutesText.trim().ifBlank { "0" }.toIntOrNull()
+        if (h == null || m == null || m !in -59..59 || (h > 0 && m < 0)) {
+            errorText = "Enter whole hours and up to 59 minutes. Put the minus sign on the first nonzero value."
+            return
+        }
+        val shift = h * 60L + if (h < 0) -kotlin.math.abs(m) else m
+        if (shift !in -Int.MAX_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
+            errorText = "The time shift is too large. Check the hours and minutes."
+            return
+        }
         val patch = MetadataEditorService.MetadataPatch(
             dateTimeOriginal, gpsLatitude, gpsLongitude, cameraMake, cameraModel, description, copyright,
-            totalShiftMin, stripGps
+            shift.toInt(), stripGps
         )
         if (patch.isEmpty()) {
             errorText = "Enter at least one metadata field to write."
@@ -128,8 +177,8 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
         val targets: List<File> = when (mode) {
             EditorMode.Solo -> {
                 val f = File(soloPath.trim())
-                if (!f.isFile) {
-                    errorText = "Select a valid file first."
+                if (f != loadedFile || !f.isFile) {
+                    errorText = "Load the photo or video before applying changes."
                     return
                 }
                 listOf(f)
@@ -147,19 +196,29 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
         errorText = null
         isBusy = true
         progressPct = 0
+        statusText = "Saving changes…"
+        val backup = keepBackups
         appState.activeTaskCount = 1
         appState.statusMessage = "Writing metadata..."
 
         scope.launch {
             try {
                 val updated = withContext(Dispatchers.IO) {
-                    service.applyMetadata(targets, patch, keepBackups) { pct ->
+                    service.applyMetadata(targets, patch, backup) { pct ->
                         scope.launch { progressPct = pct }
                     }
                 }
-                statusText = "Updated metadata on $updated of ${targets.size} file(s)."
-            } catch (e: Exception) {
-                errorText = e.message ?: "Failed to write metadata."
+                if (updated == targets.size) {
+                    statusText = if (updated == 1) "Updated one file." else "Updated $updated files."
+                } else {
+                    statusText = null
+                    errorText = "Updated $updated of ${targets.size} files. Check which files changed before trying again."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                statusText = null
+                errorText = "Saving stopped. Check which files changed before trying again."
             } finally {
                 isBusy = false
                 appState.activeTaskCount = 0
@@ -180,7 +239,7 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
             Column {
                 Text("Edit metadata", style = TakeoutTextStyles.pageHeading, color = colors.textPrimary)
                 Text(
-                    "Inspect and write genuine EXIF, XMP, and QuickTime tags in Solo or Batch mode.",
+                    "Change dates, locations and camera details for one file or a folder.",
                     style = TakeoutTextStyles.body,
                     color = colors.textSecondary
                 )
@@ -188,23 +247,25 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
             Row(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)) {
                 EditorMode.entries.forEach { m ->
                     if (mode == m) {
-                        PrimaryButton(m.label, onClick = { mode = m; errorText = null }, compact = true)
+                        PrimaryButton(m.label, enabled = !isBusy, onClick = { errorText = null }, compact = true)
                     } else {
-                        SecondaryButton(m.label, onClick = { mode = m; errorText = null }, compact = true)
+                        SecondaryButton(m.label, enabled = !isBusy, onClick = { resetSelection(); mode = m }, compact = true)
                     }
                 }
             }
         }
 
-        SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+        val picker = Modifier.fillMaxWidth()
+        SurfaceCard(modifier = if (appState.reduceMotion) picker else picker.animateContentSize()) {
             if (mode == EditorMode.Solo) {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)) {
                     FolderPickerField(
                         label = "Media file",
                         path = soloPath,
                         placeholder = "Select a photo or video (.jpg, .heic, .png, .mp4, .mov)",
-                        onPathChange = { soloPath = it },
-                        onBrowse = {
+                        onPathChange = { if (!isBusy && soloPath != it) { resetSelection(); soloPath = it } },
+                        onBrowse = browse@{
+                            if (isBusy) return@browse
                             pickMediaFile("Select media file", soloPath)?.let {
                                 soloPath = it.absolutePath
                                 loadSolo(it)
@@ -213,7 +274,7 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
                         modifier = Modifier.weight(1f)
                     )
                     SecondaryButton(
-                        text = "Load tags",
+                        text = "Load details",
                         enabled = soloPath.isNotBlank() && !isBusy,
                         onClick = { loadSolo(File(soloPath.trim())) }
                     )
@@ -224,8 +285,9 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
                         label = "Batch folder",
                         path = batchFolderPath,
                         placeholder = "Select a folder of photos/videos",
-                        onPathChange = { batchFolderPath = it },
-                        onBrowse = {
+                        onPathChange = { if (!isBusy && batchFolderPath != it) { resetSelection(); batchFolderPath = it } },
+                        onBrowse = browse@{
+                            if (isBusy) return@browse
                             pickDirectory("Select batch folder", batchFolderPath)?.let {
                                 batchFolderPath = it.absolutePath
                                 loadBatchFolder(it)
@@ -240,9 +302,13 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
                     )
                 }
             }
-            if (isBusy && mode == EditorMode.Batch) {
+            if (isBusy) {
                 Spacer(Modifier.height(TakeoutSpacing.sm))
-                LinearProgressIndicator(
+                if (progressPct == 0) LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    color = colors.accent,
+                    trackColor = colors.elevated
+                ) else LinearProgressIndicator(
                     progress = { progressPct / 100f },
                     modifier = Modifier.fillMaxWidth().height(4.dp),
                     color = colors.accent,
@@ -251,7 +317,7 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
             }
             statusText?.let {
                 Spacer(Modifier.height(TakeoutSpacing.sm))
-                Text(it, style = TakeoutTextStyles.secondary, color = colors.success)
+                Text(it, style = TakeoutTextStyles.secondary, color = colors.textSecondary)
             }
             errorText?.let {
                 Spacer(Modifier.height(TakeoutSpacing.sm))
@@ -273,8 +339,8 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
                     ) {
                         Text("Files ($selectedCount / ${batchFiles.size})", style = TakeoutTextStyles.cardHeading, color = colors.textPrimary)
                         Row(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.xs)) {
-                            SecondaryButton("All", compact = true, onClick = { batchFiles.forEach { selectedBatch[it] = true } })
-                            SecondaryButton("None", compact = true, onClick = { batchFiles.forEach { selectedBatch[it] = false } })
+                            SecondaryButton("All", enabled = !isBusy, compact = true, onClick = { batchFiles.forEach { selectedBatch[it] = true } })
+                            SecondaryButton("None", enabled = !isBusy, compact = true, onClick = { batchFiles.forEach { selectedBatch[it] = false } })
                         }
                     }
                     Spacer(Modifier.height(TakeoutSpacing.sm))
@@ -285,11 +351,12 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(6.dp))
-                                    .clickable { selectedBatch[file] = !checked }
+                                    .heightIn(min = 44.dp)
+                                    .toggleable(value = checked, enabled = !isBusy, role = Role.Checkbox) { selectedBatch[file] = it }
                                     .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Checkbox(checked = checked, onCheckedChange = { selectedBatch[file] = it })
+                                Checkbox(checked = checked, enabled = !isBusy, onCheckedChange = null, modifier = Modifier.padding(horizontal = 10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(file.name, style = TakeoutTextStyles.bodyMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(file.parentFile?.name ?: "", style = TakeoutTextStyles.secondary, color = colors.textSecondary, maxLines = 1)
@@ -325,11 +392,12 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        val label = "Remove GPS coordinates"
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Strip GPS / Location tags (Privacy)", style = TakeoutTextStyles.bodyMedium, color = colors.textPrimary)
+                            Text(label, style = TakeoutTextStyles.bodyMedium, color = colors.textPrimary)
                             Text("Remove embedded GPS coordinates before sharing publicly.", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
                         }
-                        Switch(checked = stripGps, onCheckedChange = { stripGps = it })
+                        Switch(checked = stripGps, enabled = !isBusy, onCheckedChange = { stripGps = it }, modifier = Modifier.semantics { contentDescription = label })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.md)) {
                         MetadataField("Camera Make", cameraMake, { cameraMake = it }, "e.g. Google / Apple", Modifier.weight(1f))
@@ -343,25 +411,23 @@ fun MetadataEditorWorkspace(appState: TakeoutAppState) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        val label = "Keep backup copies"
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Keep _original backup files", style = TakeoutTextStyles.bodyMedium, color = colors.textPrimary)
-                            Text("ExifTool preserves original files as *_original when enabled.", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
+                            Text(label, style = TakeoutTextStyles.bodyMedium, color = colors.textPrimary)
+                            Text("Edits are saved to the selected files. When enabled, each original is backed up in the same folder.", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
                         }
-                        Switch(checked = keepBackups, onCheckedChange = { keepBackups = it })
+                        Switch(checked = keepBackups, enabled = !isBusy, onCheckedChange = { keepBackups = it }, modifier = Modifier.semantics { contentDescription = label })
                     }
                 }
 
                 Spacer(Modifier.height(TakeoutSpacing.md))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    SecondaryButton("Clear fields", onClick = {
-                        dateTimeOriginal = ""; gpsLatitude = ""; gpsLongitude = ""
-                        cameraMake = ""; cameraModel = ""; description = ""; copyright = ""
-                    })
+                    SecondaryButton("Clear fields", enabled = !isBusy, onClick = { clearFields(); errorText = null; statusText = null })
                     Spacer(Modifier.width(TakeoutSpacing.sm))
                     val targetCount = if (mode == EditorMode.Solo) 1 else batchFiles.count { selectedBatch[it] == true }
                     PrimaryButton(
-                        text = if (isBusy) "Writing..." else if (mode == EditorMode.Solo) "Apply metadata" else "Apply to $targetCount file(s)",
-                        enabled = !isBusy,
+                        text = if (mode == EditorMode.Solo) "Apply metadata" else if (targetCount == 1) "Apply to one file" else "Apply to $targetCount files",
+                        enabled = !isBusy && (if (mode == EditorMode.Solo) loadedFile != null else targetCount > 0) && appState.activeTaskCount == 0 && appState.activePreparationCount == 0,
                         icon = Icons.Outlined.Save,
                         onClick = { applyChanges() }
                     )
@@ -387,7 +453,8 @@ private fun MetadataField(
             value = value,
             onValueChange = onValueChange,
             placeholder = placeholder,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            accessibleName = label
         )
     }
 }

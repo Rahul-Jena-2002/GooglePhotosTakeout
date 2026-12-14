@@ -15,6 +15,22 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("FileOperationService File Copy & Organization Tests")
 public class FileOperationServiceTest {
     @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    void deletingTreeDoesNotFollowJunction(@TempDir Path tempDir) throws Exception {
+        Path source = Files.createDirectory(tempDir.resolve("delete-tree"));
+        Path outside = Files.createDirectory(tempDir.resolve("outside"));
+        Path original = Files.writeString(outside.resolve("photo.jpg"), "keep");
+        Path junction = source.resolve("linked");
+        Process process = new ProcessBuilder("cmd", "/c", "mklink", "/J", junction.toString(), outside.toString())
+                .redirectErrorStream(true).start();
+        assertTrue(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(0, process.exitValue(), "Could not create a temporary junction");
+        assertTrue(new FileOperationService().deleteDirectory(source.toFile()));
+        assertFalse(Files.exists(source));
+        assertEquals("keep", Files.readString(original));
+    }
+
+    @Test
     void resolvesTheSameResultsFolderForAnArchiveAndItsExtractedFolder(@TempDir Path root) {
         Path destination = root.resolve("output");
         Path restoreBase = destination.resolve("TakeoutFix Restore");
@@ -154,10 +170,44 @@ public class FileOperationServiceTest {
             assertThrows(IOException.class, () -> service.prepareOutputDirectory(output, junction.resolve("results")));
             assertFalse(Files.exists(outside.resolve("results")));
             assertThrows(IOException.class, () -> service.copyToOutput(media.toFile(), input.toFile(), output.toFile()));
+            assertThrows(IOException.class, () -> service.copyToChronologicalOutput(
+                    media.toFile(), input.toFile(), output.toFile(), Instant.parse("2023-08-15T12:00:00Z")));
+            assertFalse(Files.exists(outside.resolve("2023")));
             assertFalse(Files.exists(outside.resolve("photo.jpg")));
             assertEquals("original", Files.readString(media));
         } finally {
             Files.deleteIfExists(junction);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    void reviewFolderReplacedByJunctionCannotReceiveCopiesOrResume(@TempDir Path root) throws Exception {
+        Path input = Files.createDirectory(root.resolve("input"));
+        Path output = Files.createDirectory(root.resolve("output"));
+        Path original = Files.writeString(input.resolve("photo.jpg"), "original");
+        FileOperationService service = new FileOperationService();
+        File copy = service.copyToUnmatched(original.toFile(), input.toFile(), output.toFile());
+        RestorationCheckpoint checkpoint = RestorationCheckpoint.load(output.toFile(), input.toFile());
+        checkpoint.recordCompletedFile("photo.jpg", false, true, false, Files.size(original), copy.toPath());
+        checkpoint.flush(false);
+        assertTrue(RestorationCheckpoint.load(output.toFile(), input.toFile()).isFileAlreadyProcessed("photo.jpg"));
+
+        // Keep file size and timestamps intact so only the directory boundary changes.
+        Path review = copy.toPath().getParent();
+        Path outside = Files.move(review, root.resolve("outside"));
+        Process process = new ProcessBuilder("cmd", "/c", "mklink", "/J", review.toString(), outside.toString())
+                .redirectErrorStream(true).start();
+        assertTrue(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(0, process.exitValue(), "Could not create a temporary junction");
+        try {
+            assertThrows(IllegalStateException.class, () -> RestorationCheckpoint.load(output.toFile(), input.toFile()));
+            Path next = Files.writeString(input.resolve("next.jpg"), "next");
+            assertThrows(IOException.class, () -> service.copyToUnmatched(next.toFile(), input.toFile(), output.toFile()));
+            assertFalse(Files.exists(outside.resolve("next.jpg")));
+            assertEquals("original", Files.readString(outside.resolve("photo.jpg")));
+        } finally {
+            Files.deleteIfExists(review);
         }
     }
 
@@ -207,6 +257,45 @@ public class FileOperationServiceTest {
         }
         assertThrows(IOException.class, () -> new FileOperationService().copyToUnmatched(source.toFile(), input.toFile(), output.toFile()));
         assertFalse(Files.exists(outside.resolve("photo.jpg")));
+    }
+
+    @Test
+    void interruptedFolderCopyCanBeRetried(@TempDir Path root) throws IOException {
+        Path input = Files.createDirectory(root.resolve("input"));
+        Path source = Files.writeString(input.resolve("movie.mp4"), "complete video");
+        Path output = Files.createDirectory(root.resolve("output"));
+        FileOperationService interrupted = new FileOperationService() {
+            @Override void copyBytes(Path src, Path partial) throws IOException {
+                Files.writeString(partial, "incomplete");
+                assertFalse(Files.exists(output.resolve("movie.mp4")));
+                throw new IOException("Simulated write failure");
+            }
+        };
+
+        assertThrows(IOException.class, () -> interrupted.copyToOutput(source.toFile(), input.toFile(), output.toFile()));
+        try (var remaining = Files.list(output)) {
+            assertEquals(0, remaining.count());
+        }
+        new FileOperationService().copyToOutput(source.toFile(), input.toFile(), output.toFile());
+        assertEquals("complete video", Files.readString(source));
+        assertEquals(-1L, Files.mismatch(source, output.resolve("movie.mp4")));
+    }
+
+    @Test
+    void preservesDestinationCreatedDuringCopy(@TempDir Path root) throws IOException {
+        Path source = Files.writeString(root.resolve("input.jpg"), "source");
+        Path destination = root.resolve("output.jpg");
+        FileOperationService service = new FileOperationService() {
+            @Override void copyBytes(Path src, Path partial) throws IOException {
+                super.copyBytes(src, partial);
+                Files.writeString(destination, "previously restored");
+            }
+        };
+        assertThrows(java.nio.file.FileAlreadyExistsException.class, () -> service.fastCopy(source, destination));
+        assertEquals("previously restored", Files.readString(destination));
+        try (var remaining = Files.list(root)) {
+            assertEquals(2, remaining.count());
+        }
     }
 
     @Test

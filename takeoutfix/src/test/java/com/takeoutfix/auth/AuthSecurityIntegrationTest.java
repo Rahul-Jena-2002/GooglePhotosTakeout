@@ -65,14 +65,15 @@ public class AuthSecurityIntegrationTest {
         FirebaseTokenService mockTokenService = new FirebaseTokenService() {
             @Override
             public AuthSession refreshAndVerify(AuthSession session) throws AuthException {
-                throw new AuthException("This user account has been disabled or revoked.");
+                checkRefreshResponse(400, "{\"error\":{\"message\":\"USER_DISABLED\"}}");
+                throw new AssertionError("Expected disabled account rejection");
             }
         };
 
         SessionManager manager = new SessionManager(credentialStore, mockTokenService);
 
         // Seed a stored session
-        AuthSession stored = new AuthSession("uid-1", testEmail, "User", "", "", "bad-refresh-token", "free", 0L);
+        AuthSession stored = new AuthSession("uid-1", testEmail, "User", "", "", "bad-refresh-token", 0L);
         credentialStore.saveSession(stored);
         assertTrue(credentialStore.hasStoredCredential());
 
@@ -90,12 +91,13 @@ public class AuthSecurityIntegrationTest {
         FirebaseTokenService mockTokenService = new FirebaseTokenService() {
             @Override
             public AuthSession refreshAndVerify(AuthSession session) throws AuthException {
-                throw new AuthException("Firebase refresh token rejected (HTTP 400)");
+                checkRefreshResponse(400, "{\"error\":{\"message\":\"INVALID_REFRESH_TOKEN\"}}");
+                throw new AssertionError("Expected invalid token rejection");
             }
         };
 
         SessionManager manager = new SessionManager(credentialStore, mockTokenService);
-        AuthSession stored = new AuthSession("uid-2", testEmail, "User 2", "", "", "expired-refresh", "free", 0L);
+        AuthSession stored = new AuthSession("uid-2", testEmail, "User 2", "", "", "expired-refresh", 0L);
         credentialStore.saveSession(stored);
 
         SessionRestoreResult result = manager.restore();
@@ -104,17 +106,81 @@ public class AuthSecurityIntegrationTest {
     }
 
     @Test
+    void refreshFailuresOnlyEraseCredentialsForConfirmedAccountRejections() {
+        for (String code : new String[]{"TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND", "INVALID_REFRESH_TOKEN"}) {
+            AuthException error = assertThrows(AuthException.class, () ->
+                    FirebaseTokenService.checkRefreshResponse(400, new JSONObject().put("error", new JSONObject().put("message", code)).toString()));
+            assertInstanceOf(AuthException.RefreshRejected.class, error);
+        }
+        for (int status : new int[]{302, 429, 500, 503}) {
+            AuthException error = assertThrows(AuthException.class, () ->
+                    FirebaseTokenService.checkRefreshResponse(status, "{\"error\":{\"message\":\"USER_DISABLED\"}}"));
+            assertFalse(error instanceof AuthException.RefreshRejected);
+        }
+        AuthException configurationError = assertThrows(AuthException.class, () ->
+                FirebaseTokenService.checkRefreshResponse(400, "{\"error\":{\"message\":\"INVALID_API_KEY\"}}"));
+        assertFalse(configurationError instanceof AuthException.RefreshRejected);
+        assertDoesNotThrow(() -> FirebaseTokenService.checkRefreshResponse(200, "{}"));
+    }
+
+    @Test
+    void ambiguousRefreshFailuresNeverEraseCredentialsOrGrantAccess() {
+        credentialStore.saveSession(new AuthSession("uid-3", testEmail, "User", "", "", "refresh-token", 0L));
+        FirebaseTokenService tokens = new FirebaseTokenService() {
+            int attempt;
+            @Override public AuthSession refreshAndVerify(AuthSession session) throws AuthException {
+                return switch (attempt++) {
+                    case 0 -> throw new AuthException("Network disabled. Proxy rejected the request.");
+                    case 1 -> null;
+                    default -> AuthSession.unauthenticated();
+                };
+            }
+        };
+        SessionManager manager = new SessionManager(credentialStore, tokens);
+        for (int i = 0; i < 3; i++) {
+            assertInstanceOf(SessionRestoreResult.AuthUnavailable.class, manager.restore());
+            assertFalse(manager.isAuthenticated());
+            assertEquals("refresh-token", credentialStore.loadSession().getRefreshToken());
+        }
+    }
+
+    @Test
+    void temporaryFirebaseFailurePreservesTheSavedSession() {
+        FirebaseTokenService unavailable = new FirebaseTokenService() {
+            @Override public AuthSession refreshAndVerify(AuthSession session) throws AuthException {
+                checkRefreshResponse(503, "{}");
+                throw new AssertionError("Expected a service error");
+            }
+        };
+        SessionManager manager = new SessionManager(credentialStore, unavailable);
+        credentialStore.saveSession(new AuthSession("uid-3", testEmail, "User", "", "", "refresh-token", 0L));
+        assertInstanceOf(SessionRestoreResult.AuthUnavailable.class, manager.restore());
+        assertTrue(credentialStore.hasStoredCredential());
+    }
+
+    @Test
+    void sessionJsonOmitsTokensAndKeepsProfile() {
+        var session = new AuthSession("uid", testEmail, "User", "", "private-id-token",
+                "private-refresh-token", 123L);
+        for (JSONObject json : java.util.List.of(session.toJson(), session.toPublicJson())) {
+            assertEquals(testEmail, json.getString("email"));
+            assertFalse(json.has("token") || json.has("idToken") || json.has("refreshToken"));
+            assertFalse(json.toString().contains("private-"));
+        }
+    }
+
+    @Test
     public void testNetworkOutagePreservesSessionWithoutLogout() {
         // Mock token service simulating offline / network failure
         FirebaseTokenService mockTokenService = new FirebaseTokenService() {
             @Override
             public AuthSession refreshAndVerify(AuthSession session) throws AuthException {
-                throw new AuthException("Connection timed out to Firebase server", new ConnectException("Network unreachable"));
+                throw new AuthException("Connection timed out for " + testEmail, new ConnectException("Network unreachable"));
             }
         };
 
         SessionManager manager = new SessionManager(credentialStore, mockTokenService);
-        AuthSession stored = new AuthSession("uid-3", testEmail, "Offline User", "", "", "good-refresh-token", "pro", 0L);
+        AuthSession stored = new AuthSession("uid-3", testEmail, "Offline User", "", "", "good-refresh-token", 0L);
         credentialStore.saveSession(stored);
 
         // Restore should return AuthUnavailable
@@ -122,7 +188,9 @@ public class AuthSecurityIntegrationTest {
         assertInstanceOf(SessionRestoreResult.AuthUnavailable.class, result);
 
         SessionRestoreResult.AuthUnavailable unavailable = (SessionRestoreResult.AuthUnavailable) result;
-        assertTrue(unavailable.reason().contains("Connection timed out"));
+        assertFalse(unavailable.reason().contains(testEmail));
+        assertFalse(unavailable.toString().contains(testEmail));
+        assertInstanceOf(ConnectException.class, unavailable.cause().getCause());
 
         // Crucial test: Local credentials MUST be preserved so user is not logged out while offline!
         assertTrue(credentialStore.hasStoredCredential());
@@ -165,7 +233,7 @@ public class AuthSecurityIntegrationTest {
 
             HttpResponse<String> response = client.send(badRequest, HttpResponse.BodyHandlers.ofString());
             assertEquals(400, response.statusCode());
-            assertTrue(response.body().contains("OAuth State Mismatch"));
+            assertTrue(response.body().contains("Return to TakeoutFix and start sign-in again."));
 
             assertFalse(future.isDone());
             HttpRequest validRequest = HttpRequest.newBuilder()
@@ -190,15 +258,11 @@ public class AuthSecurityIntegrationTest {
                         .put("displayName", "Real User");
             }
 
-            @Override
-            public String fetchPlanFromFirestore(String uid, String idToken) {
-                return "free";
-            }
         };
         AuthSession session = service.exchangeGoogleCredential(Map.of(
                 "idToken", "test-token", "refreshToken", "fixture-refresh", "uid", "verified-uid", "email", "fake@example.com", "plan", "pro"));
         assertEquals("real@example.com", session.getEmail());
-        assertEquals("free", session.getPlan());
+        assertFalse(session.toMap().containsKey("plan"));
         assertThrows(AuthException.class, () -> service.exchangeGoogleCredential(Map.of(
                 "idToken", "test-token", "refreshToken", "fixture-refresh", "uid", "other-uid")));
         FirebaseTokenService unavailable = new FirebaseTokenService() {
@@ -212,15 +276,8 @@ public class AuthSecurityIntegrationTest {
     }
 
     @Test
-    void directGoogleSignInRequiresACompleteResponseBeforeLoadingPlan() throws Exception {
-        FirebaseTokenService service = new FirebaseTokenService() {
-            @Override
-            public String fetchPlanFromFirestore(String uid, String idToken) {
-                assertEquals("fixture-user", uid);
-                assertEquals("fixture-id", idToken);
-                return "free";
-            }
-        };
+    void directGoogleSignInRequiresACompleteResponse() throws Exception {
+        FirebaseTokenService service = new FirebaseTokenService();
         JSONObject response = new JSONObject().put("localId", "fixture-user").put("email", "fixture@example.test")
                 .put("idToken", "fixture-id").put("mfaPendingCredential", "fixture-pending");
         assertTrue(assertThrows(AuthException.class, () -> service.sessionFromGoogleResponse(response))
@@ -244,6 +301,10 @@ public class AuthSecurityIntegrationTest {
                     .GET().build();
             HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
             assertEquals(400, response.statusCode());
+            assertEquals("nosniff", response.headers().firstValue("X-Content-Type-Options").orElseThrow());
+            assertTrue(response.headers().firstValue("Content-Security-Policy").orElseThrow().contains("frame-ancestors 'none'"));
+            assertTrue(response.body().contains("Return to TakeoutFix and start sign-in again."));
+            assertFalse(response.body().contains("testToken"));
             assertFalse(future.isDone());
         } finally {
             server.stop();
@@ -282,7 +343,7 @@ public class AuthSecurityIntegrationTest {
 
     @Test
     public void testSyncPersistsRefreshedTokensOnlyForStoredAccount() {
-        AuthSession stored = new AuthSession("uid-1", "user@example.com", "User", "", "old-id", "old-refresh", "free", 0);
+        AuthSession stored = new AuthSession("uid-1", "user@example.com", "User", "", "old-id", "old-refresh", 0);
         AuthSession[] saved = { null };
         CredentialStore store = new CredentialStore(tempDir.toFile()) {
             @Override

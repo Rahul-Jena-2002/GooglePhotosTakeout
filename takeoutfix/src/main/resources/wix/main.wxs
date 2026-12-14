@@ -19,11 +19,6 @@
   <?else?>
     <?define JpUpgradeVersionOnlyDetectUpgrade="yes"?>
   <?endif?>
-  <?ifdef JpAllowDowngrades ?>
-    <?define JpUpgradeVersionOnlyDetectDowngrade="no"?>
-  <?else?>
-    <?define JpUpgradeVersionOnlyDetectDowngrade="yes"?>
-  <?endif?>
 
   <Product
     Id="$(var.JpProductCode)"
@@ -51,19 +46,15 @@
         MigrateFeatures="yes"
         IncludeMaximum="$(var.JpUpgradeVersionOnlyDetectUpgrade)" />
       <UpgradeVersion
-        OnlyDetect="$(var.JpUpgradeVersionOnlyDetectDowngrade)"
+        OnlyDetect="yes"
         Property="JP_DOWNGRADABLE_FOUND"
-        Minimum="$(var.JpAppVersion)"
-        MigrateFeatures="yes"
-        IncludeMinimum="$(var.JpUpgradeVersionOnlyDetectDowngrade)" />
+        Minimum="$(var.JpAppVersion)" />
     </Upgrade>
 
     <?ifndef JpAllowUpgrades ?>
     <CustomAction Id="JpDisallowUpgrade" Error="!(loc.DisallowUpgradeErrorMessage)" />
     <?endif?>
-    <?ifndef JpAllowDowngrades ?>
     <CustomAction Id="JpDisallowDowngrade" Error="!(loc.DowngradeErrorMessage)" />
-    <?endif?>
 
     <Binary Id="JpCaDll" SourceFile="wixhelper.dll"/>
 
@@ -122,9 +113,7 @@
       <?ifndef JpAllowUpgrades ?>
       <Custom Action="JpDisallowUpgrade" After="JpFindRelatedProducts">JP_UPGRADABLE_FOUND</Custom>
       <?endif?>
-      <?ifndef JpAllowDowngrades ?>
       <Custom Action="JpDisallowDowngrade" After="JpFindRelatedProducts">JP_DOWNGRADABLE_FOUND</Custom>
-      <?endif?>
       <RemoveExistingProducts Before="CostInitialize"/>
       <Custom Action="JpFindRelatedProducts" After="FindRelatedProducts"/>
     </InstallExecuteSequence>

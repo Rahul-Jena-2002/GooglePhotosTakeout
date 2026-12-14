@@ -19,12 +19,16 @@ public class AuthSession implements Serializable {
     private final String photoUrl;
     private final String idToken;
     private final String refreshToken;
-    private final String plan;
     private final long expiresAt;
     private final String provider;
 
     public AuthSession(String uid, String email, String displayName, String photoUrl,
-                       String idToken, String refreshToken, String plan, long expiresAt) {
+                       String idToken, String refreshToken, long expiresAt) {
+        this(uid, email, displayName, photoUrl, idToken, refreshToken, expiresAt, "google");
+    }
+
+    public AuthSession(String uid, String email, String displayName, String photoUrl,
+                       String idToken, String refreshToken, long expiresAt, String provider) {
         this.uid = uid != null ? uid.trim() : "";
         this.email = email != null ? email.trim().toLowerCase() : "";
         this.displayName = displayName != null && !displayName.isBlank()
@@ -33,13 +37,12 @@ public class AuthSession implements Serializable {
         this.photoUrl = photoUrl != null ? photoUrl.trim() : "";
         this.idToken = idToken != null ? idToken.trim() : "";
         this.refreshToken = refreshToken != null ? refreshToken.trim() : "";
-        this.plan = plan != null && !plan.isBlank() ? plan.trim() : "free";
         this.expiresAt = expiresAt;
-        this.provider = "google";
+        this.provider = "password".equals(provider) || "google".equals(provider) ? provider : "unknown";
     }
 
     public static AuthSession unauthenticated() {
-        return new AuthSession("", "", "", "", "", "", "none", 0L);
+        return new AuthSession("", "", "", "", "", "", 0L, "unknown");
     }
 
     public String getUid() {
@@ -64,10 +67,6 @@ public class AuthSession implements Serializable {
 
     public String getRefreshToken() {
         return refreshToken;
-    }
-
-    public String getPlan() {
-        return plan;
     }
 
     public long getExpiresAt() {
@@ -111,7 +110,6 @@ public class AuthSession implements Serializable {
         map.put("idToken", idToken);
         map.put("token", idToken);
         map.put("refreshToken", refreshToken);
-        map.put("plan", plan);
         map.put("expiresAt", expiresAt);
         map.put("provider", provider);
         return map;
@@ -125,7 +123,6 @@ public class AuthSession implements Serializable {
         String photoUrl = String.valueOf(map.getOrDefault("photoURL", map.getOrDefault("photoUrl", "")));
         String idToken = String.valueOf(map.getOrDefault("idToken", map.getOrDefault("token", "")));
         String refreshToken = String.valueOf(map.getOrDefault("refreshToken", ""));
-        String plan = String.valueOf(map.getOrDefault("plan", "free"));
         long expiresAt = 0L;
         Object expObj = map.get("expiresAt");
         if (expObj instanceof Number n) {
@@ -133,7 +130,8 @@ public class AuthSession implements Serializable {
         } else if (expObj != null) {
             try { expiresAt = Long.parseLong(expObj.toString()); } catch (Exception ignored) {}
         }
-        return new AuthSession(uid, email, displayName, photoUrl, idToken, refreshToken, plan, expiresAt);
+        return new AuthSession(uid, email, displayName, photoUrl, idToken, refreshToken, expiresAt,
+                String.valueOf(map.get("provider")));
     }
 
     public JSONObject toPublicJson() {
@@ -147,17 +145,13 @@ public class AuthSession implements Serializable {
         json.put("email", email);
         json.put("displayName", displayName);
         json.put("photoURL", photoUrl);
-        json.put("plan", plan);
         json.put("provider", provider);
-        json.put("idToken", idToken);
-        json.put("token", idToken);
-        json.put("refreshToken", refreshToken);
         json.put("expiresAt", expiresAt);
         json.put("lastActive", System.currentTimeMillis());
         return json;
     }
 
-    public AuthSession withNewTokens(String newIdToken, String newRefreshToken, long newExpiresAt, String updatedPlan) {
+    public AuthSession withNewTokens(String newIdToken, String newRefreshToken, long newExpiresAt) {
         return new AuthSession(
                 this.uid,
                 this.email,
@@ -165,8 +159,8 @@ public class AuthSession implements Serializable {
                 this.photoUrl,
                 newIdToken != null && !newIdToken.isBlank() ? newIdToken : this.idToken,
                 newRefreshToken != null && !newRefreshToken.isBlank() ? newRefreshToken : this.refreshToken,
-                updatedPlan != null && !updatedPlan.isBlank() ? updatedPlan : this.plan,
-                newExpiresAt > 0 ? newExpiresAt : this.expiresAt
+                newExpiresAt > 0 ? newExpiresAt : this.expiresAt,
+                provider
         );
     }
 

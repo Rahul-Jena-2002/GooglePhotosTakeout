@@ -22,7 +22,7 @@ import java.util.function.Consumer;
 
 /**
  * Native Pure JavaFX Sign-In Dialog for TakeoutFix Desktop.
- * Supports email and Google sign-in for TakeoutFix Desktop.
+ * Supports browser-based Google sign-in for TakeoutFix Desktop.
  */
 public class FxSignInDialog extends Stage {
 
@@ -32,13 +32,7 @@ public class FxSignInDialog extends Stage {
     private CompletableFuture<AuthSession> browserSignIn;
 
     // Inputs
-    private final TextField emailField = new TextField();
-    private final PasswordField passwordField = new PasswordField();
-    private final Button btnSignIn = new Button("Sign In");
     private final Button btnGoogleSignIn = new Button("Continue with Google");
-    private final Hyperlink websiteSignInLink = new Hyperlink("Sign in on the website");
-    private final Hyperlink forgotLink = new Hyperlink("Forgot?");
-    private final Hyperlink manualCodeLink = new Hyperlink("Trouble connecting? Use an ID token");
 
     // Status feedback
     private final Label statusLabel = new Label();
@@ -91,72 +85,6 @@ public class FxSignInDialog extends Stage {
         // Spacer
         root.getChildren().add(createSpacer(18));
 
-        // 2. Email Field
-        VBox emailBox = new VBox(4);
-        Label emailLabel = new Label("Email");
-        emailLabel.setLabelFor(emailField);
-        emailLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700;");
-        emailField.setPromptText("name@example.com");
-        emailField.setPrefHeight(36);
-        emailField.setStyle("-fx-font-size: 12px; -fx-background-radius: 6;");
-        emailBox.getChildren().addAll(emailLabel, emailField);
-        root.getChildren().add(emailBox);
-
-        // Spacer
-        root.getChildren().add(createSpacer(12));
-
-        // 3. Password Field with "Forgot?" link
-        VBox passBox = new VBox(4);
-        HBox passHeader = new HBox();
-        Label passLabel = new Label("Password");
-        passLabel.setLabelFor(passwordField);
-        passLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: 700;");
-        Region sp1 = new Region();
-        HBox.setHgrow(sp1, Priority.ALWAYS);
-
-        forgotLink.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-accent-emphasis; -fx-padding: 0;");
-        forgotLink.setOnAction(e -> handleForgotPassword());
-        passHeader.getChildren().addAll(passLabel, sp1, forgotLink);
-
-        passwordField.setPromptText("••••••••••••");
-        passwordField.setPrefHeight(36);
-        passwordField.setStyle("-fx-font-size: 12px; -fx-background-radius: 6;");
-        passBox.getChildren().addAll(passHeader, passwordField);
-        root.getChildren().add(passBox);
-
-        // Enter key triggers sign in
-        emailField.setOnAction(e -> passwordField.requestFocus());
-        passwordField.setOnAction(e -> handleEmailSignIn());
-
-        // Spacer
-        root.getChildren().add(createSpacer(16));
-
-        // 4. Primary Sign In Button
-        btnSignIn.setMaxWidth(Double.MAX_VALUE);
-        btnSignIn.setPrefHeight(38);
-        btnSignIn.getStyleClass().add("btn-primary");
-        btnSignIn.setStyle("-fx-font-size: 13px; -fx-font-weight: 700; -fx-background-radius: 6;");
-        btnSignIn.setOnAction(e -> handleEmailSignIn());
-        root.getChildren().add(btnSignIn);
-
-        // Spacer
-        root.getChildren().add(createSpacer(12));
-
-        // 5. "── or ──" Divider
-        HBox divider = new HBox(8);
-        divider.setAlignment(Pos.CENTER);
-        Separator sep1 = new Separator();
-        HBox.setHgrow(sep1, Priority.ALWAYS);
-        Label orLabel = new Label("or");
-        orLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-fg-muted;");
-        Separator sep2 = new Separator();
-        HBox.setHgrow(sep2, Priority.ALWAYS);
-        divider.getChildren().addAll(sep1, orLabel, sep2);
-        root.getChildren().add(divider);
-
-        // Spacer
-        root.getChildren().add(createSpacer(12));
-
         // 6. Continue with Google Button
         btnGoogleSignIn.setMaxWidth(Double.MAX_VALUE);
         btnGoogleSignIn.setPrefHeight(38);
@@ -164,9 +92,8 @@ public class FxSignInDialog extends Stage {
         btnGoogleSignIn.setStyle("-fx-font-size: 13px; -fx-font-weight: 700; -fx-background-radius: 6;");
         btnGoogleSignIn.setGraphic(UiIcons.createGoogleIcon(18));
         btnGoogleSignIn.setGraphicTextGap(10);
-        btnGoogleSignIn.setOnAction(e -> handleBrowserSignIn(false));
-        websiteSignInLink.setOnAction(e -> handleBrowserSignIn(true));
-        root.getChildren().addAll(btnGoogleSignIn, createSpacer(6), websiteSignInLink);
+        btnGoogleSignIn.setOnAction(e -> handleBrowserSignIn());
+        root.getChildren().add(btnGoogleSignIn);
 
         // Continue as Guest Option
         Button btnContinueGuest = new Button("Continue as guest");
@@ -183,9 +110,6 @@ public class FxSignInDialog extends Stage {
         root.getChildren().add(createSpacer(10));
 
         // 7. Manual Token Link
-        manualCodeLink.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-accent-emphasis; -fx-padding: 0;");
-        manualCodeLink.setOnAction(e -> handleManualToken());
-        root.getChildren().add(manualCodeLink);
 
         // Spacer
         root.getChildren().add(createSpacer(10));
@@ -229,52 +153,19 @@ public class FxSignInDialog extends Stage {
         return r;
     }
 
-    private void handleEmailSignIn() {
-        String email = emailField.getText() != null ? emailField.getText().trim() : "";
-        String password = passwordField.getText() != null ? passwordField.getText() : "";
-
-        if (email.isEmpty() || password.isEmpty()) {
-            showError("Please enter both email and password.");
-            return;
-        }
-
-        setLoading(true, "Signing in...");
-
-        CompletableFuture.supplyAsync(() -> {
-            try {
-                return DirectAuthHttpsService.authenticateWithEmailPassword(email, password);
-            } catch (Exception ex) {
-                throw new java.util.concurrent.CompletionException(ex);
-            }
-        }).whenComplete((session, error) -> Platform.runLater(() -> {
-            if (!isShowing()) return;
-            setLoading(false, "");
-            if (error != null) {
-                Throwable cause = error.getCause() != null ? error.getCause() : error;
-                showError(cause.getMessage() != null ? cause.getMessage() : "Authentication failed.");
-            } else if (session != null && session.isAuthenticated()) {
-                saveAndCompleteAuth(session);
-            } else {
-                showError("Authentication failed. Please verify credentials.");
-            }
-        }));
-    }
-
-    private void handleBrowserSignIn(boolean viaWebsite) {
-        if (viaWebsite) passwordField.clear();
-        setLoading(true, viaWebsite ? "Opening TakeoutFix sign-in in your browser…" : "Opening Google sign-in in your browser…");
+    private void handleBrowserSignIn() {
+        setLoading(true, "Opening Google sign-in in your browser…");
         AuthSession previousSession = userService.getSessionManager().getCurrentSession();
 
         var authService = userService.getGoogleAuthService();
-        browserSignIn = viaWebsite ? authService.authenticateOnWebsite() : authService.authenticate(false);
+        browserSignIn = authService.authenticateOnWebsite();
         browserSignIn.whenComplete((session, error) -> Platform.runLater(() -> {
             if (!isShowing()) return;
             toFront();
             requestFocus();
             setLoading(false, "");
             if (error != null) {
-                Throwable cause = error.getCause() != null ? error.getCause() : error;
-                showError("Browser sign-in could not finish. " + cause.getMessage());
+                showError("Browser sign-in didn’t finish. Please try again.");
             } else if (session != null && session.isAuthenticated()) {
                 if (userService.getSessionManager().getCurrentSession() != previousSession) {
                     showError("Your sign-in session changed. Please try again.");
@@ -285,73 +176,6 @@ public class FxSignInDialog extends Stage {
                 showError("Google Sign-In failed.");
             }
         }));
-    }
-
-    private void handleForgotPassword() {
-        String email = emailField.getText() != null ? emailField.getText().trim() : "";
-        if (email.isEmpty() || !email.contains("@")) {
-            showError("Enter your email address to reset password.");
-            emailField.requestFocus();
-            return;
-        }
-
-        setLoading(true, "Sending password reset email...");
-
-        CompletableFuture.runAsync(() -> {
-            try {
-                DirectAuthHttpsService.sendPasswordReset(email);
-                Platform.runLater(() -> {
-                    setLoading(false, "");
-                    statusLabel.setText(DirectAuthHttpsService.PASSWORD_RESET_MESSAGE);
-                    statusLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: #10b981;");
-                });
-            } catch (Exception ex) {
-                Platform.runLater(() -> {
-                    setLoading(false, "");
-                    showError(ex.getMessage() != null ? ex.getMessage() : "Failed to send reset email.");
-                });
-            }
-        });
-    }
-
-    private void handleManualToken() {
-        TextInputDialog dialog = new TextInputDialog();
-        dialog.initOwner(this);
-        dialog.setTitle("Manual Sign-In");
-        dialog.setHeaderText("Paste a Firebase ID token. Treat it like a password.");
-        dialog.setContentText("ID token:");
-
-        var result = dialog.showAndWait();
-        if (result.isPresent() && !result.get().trim().isEmpty()) {
-            String input = result.get().trim();
-            setLoading(true, "Verifying ID token...");
-
-            CompletableFuture.<AuthSession>supplyAsync(() -> {
-                try {
-                    Map<String, Object> map = DirectAuthHttpsService.parseAndAuthenticate(input);
-                    String uid = String.valueOf(map.getOrDefault("uid", ""));
-                    String email = String.valueOf(map.getOrDefault("email", ""));
-                    String name = String.valueOf(map.getOrDefault("displayName", email.contains("@") ? email.split("@")[0] : "User"));
-                    String token = String.valueOf(map.getOrDefault("token", map.getOrDefault("idToken", "")));
-                    String refreshToken = String.valueOf(map.getOrDefault("refreshToken", ""));
-                    String plan = String.valueOf(map.getOrDefault("plan", "free"));
-                    long expiresAt = System.currentTimeMillis() + 3600_000L;
-                    return new AuthSession(uid, email, name, "", token, refreshToken, plan, expiresAt);
-                } catch (Exception ex) {
-                    throw new java.util.concurrent.CompletionException(ex);
-                }
-            }).whenComplete((session, error) -> Platform.runLater(() -> {
-                if (!isShowing()) return;
-                setLoading(false, "");
-                if (error != null) {
-                    showError("The ID token could not be verified. Please sign in again.");
-                } else if (session != null && session.isAuthenticated()) {
-                    saveAndCompleteAuth(session);
-                } else {
-                    showError("The ID token could not be verified. Please sign in again.");
-                }
-            }));
-        }
     }
 
     private void saveAndCompleteAuth(AuthSession session) {
@@ -373,13 +197,7 @@ public class FxSignInDialog extends Stage {
     }
 
     private void setLoading(boolean loading, String message) {
-        btnSignIn.setDisable(loading);
         btnGoogleSignIn.setDisable(loading);
-        websiteSignInLink.setDisable(loading);
-        emailField.setDisable(loading);
-        passwordField.setDisable(loading);
-        forgotLink.setDisable(loading);
-        manualCodeLink.setDisable(loading);
         progressSpinner.setVisible(loading);
         progressSpinner.setManaged(loading);
         statusLabel.setText(message);

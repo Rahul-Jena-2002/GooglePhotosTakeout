@@ -238,7 +238,7 @@ public class FxOtaUpdateDialog extends Stage {
                         return;
                     }
                     try {
-                        UpdateInstaller.launchAndExit(installer);
+                        UpdateInstaller.launchAndExit(installer, updateInfo.sha256());
                         downloadedFile = null; // The installer owns the file after handoff.
                     } catch (Exception ex) {
                         progressStatusLabel.setText("Could not open the installer. Try again or use the release page.");

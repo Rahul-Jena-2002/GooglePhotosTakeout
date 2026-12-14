@@ -17,10 +17,14 @@ import com.takeoutfix.compose.theme.TakeoutTextStyles
 import com.takeoutfix.compose.ui.components.*
 import com.takeoutfix.compose.ui.shell.TakeoutAppState
 import com.takeoutfix.compose.ui.shell.pickDirectory
+import com.takeoutfix.restore.infrastructure.MediaScanner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 data class VideoEncodeEntry(
@@ -44,7 +48,16 @@ class VideoEncoderPlugin : TakeoutPlugin {
         var results by remember { mutableStateOf<List<VideoEncodeEntry>>(emptyList()) }
         var statusText by remember { mutableStateOf<String?>(null) }
 
+        fun changeFolder(path: String) {
+            if (isRunning || folderPath == path) return
+            folderPath = path
+            results = emptyList()
+            statusText = null
+            progress = 0
+        }
+
         fun runEncode() {
+            if (appState.activeTaskCount > 0 || appState.activePreparationCount > 0) return
             val dir = File(folderPath.trim())
             if (!dir.isDirectory) {
                 statusText = "Select an existing folder containing videos."
@@ -57,35 +70,34 @@ class VideoEncoderPlugin : TakeoutPlugin {
             appState.activeTaskCount = 1
             appState.statusMessage = "Encoding videos..."
 
+            val reencode = modeIndex == 1
             scope.launch {
-                val (ffmpegAvailable, items) = withContext(Dispatchers.IO) {
-                    val hasFfmpeg = checkFfmpegAvailable()
-                    if (!hasFfmpeg) {
-                        return@withContext false to emptyList<VideoEncodeEntry>()
+                try {
+                    val batch = withContext(Dispatchers.IO) {
+                        if (!checkFfmpegAvailable()) null else encodeBatch(dir, reencode) { pct ->
+                            scope.launch { progress = pct }
+                        }
                     }
-                    val exts = setOf("mp4", "mov", "avi", "3gp", "wmv", "flv", "mkv", "m4v")
-                    val videos = dir.walkTopDown().filter { it.isFile && it.extension.lowercase() in exts }.toList()
-                    val outDir = File(dir, "_TakeoutFix_EncodedVideos").apply { mkdirs() }
-                    val list = mutableListOf<VideoEncodeEntry>()
-                    videos.forEachIndexed { idx, file ->
-                        val outFile = File(outDir, file.nameWithoutExtension + ".mp4")
-                        val ok = encodeVideo(file, outFile, reencode = modeIndex == 1)
-                        list.add(VideoEncodeEntry(file.name, if (ok) "Saved -> ${outFile.name}" else "FFmpeg failed", ok))
-                        val pct = if (videos.isNotEmpty()) ((idx + 1) * 100) / videos.size else 100
-                        scope.launch { progress = pct }
+                    if (batch == null) {
+                        statusText = "FFmpeg could not start. Check that it is installed and available on your system path."
+                    } else {
+                        val (output, items) = batch
+                        results = items
+                        val saved = items.count { it.ok }
+                        statusText = if (output == null) "No supported videos found."
+                        else "Saved $saved of ${items.size} videos to ${output.name}."
                     }
-                    true to list
+                } catch (_: IOException) {
+                    statusText = "Could not save the batch. Check free space and folder permissions."
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    statusText = "Couldn’t finish. Check folder access and choose a folder without linked files."
+                } finally {
+                    isRunning = false
+                    appState.activeTaskCount = 0
+                    appState.statusMessage = "Ready"
                 }
-                if (!ffmpegAvailable) {
-                    statusText = "FFmpeg was not found on PATH. Install FFmpeg (free & open-source) to repair or convert videos."
-                } else {
-                    results = items
-                    val okCount = items.count { it.ok }
-                    statusText = "Processed ${items.size} video(s): $okCount succeeded."
-                }
-                isRunning = false
-                appState.activeTaskCount = 0
-                appState.statusMessage = "Ready"
             }
         }
 
@@ -97,7 +109,7 @@ class VideoEncoderPlugin : TakeoutPlugin {
                 Text("Plugins / Video Encoder", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
                 Text("Video Encoder", style = TakeoutTextStyles.pageHeading, color = colors.textPrimary)
                 Text(
-                    "Repairs broken video containers and converts legacy formats (.avi, .3gp, .wmv, .mov) to modern MP4 via FFmpeg.",
+                    "Save a playable MP4 copy of each video. Originals stay in place. Requires FFmpeg.",
                     style = TakeoutTextStyles.body,
                     color = colors.textSecondary
                 )
@@ -109,13 +121,13 @@ class VideoEncoderPlugin : TakeoutPlugin {
                         label = "Video folder",
                         path = folderPath,
                         placeholder = "Select a folder with videos",
-                        onPathChange = { folderPath = it },
-                        onBrowse = { pickDirectory("Select video folder", folderPath)?.let { folderPath = it.absolutePath } },
+                        onPathChange = ::changeFolder,
+                        onBrowse = { if (!isRunning) pickDirectory("Select video folder", folderPath)?.let { changeFolder(it.absolutePath) } },
                         modifier = Modifier.weight(1f)
                     )
                     PrimaryButton(
                         text = if (isRunning) "Working $progress%" else "Start",
-                        enabled = folderPath.isNotBlank() && !isRunning,
+                        enabled = folderPath.isNotBlank() && !isRunning && appState.activeTaskCount == 0 && appState.activePreparationCount == 0,
                         onClick = { runEncode() }
                     )
                 }
@@ -129,7 +141,13 @@ class VideoEncoderPlugin : TakeoutPlugin {
                     SegmentedTabs(
                         options = listOf("Repair container (Fast)", "Convert to MP4 (H.264)"),
                         selectedIndex = modeIndex,
-                        onSelect = { modeIndex = it }
+                        onSelect = {
+                            if (!isRunning && modeIndex != it) {
+                                modeIndex = it
+                                results = emptyList()
+                                statusText = null
+                            }
+                        }
                     )
                 }
                 if (isRunning) {
@@ -171,21 +189,66 @@ class VideoEncoderPlugin : TakeoutPlugin {
     }
 }
 
+private fun encodeBatch(dir: File, reencode: Boolean, onProgress: (Int) -> Unit): Pair<File?, List<VideoEncodeEntry>> {
+    val outputPrefix = "_TakeoutFix_EncodedVideos"
+    val extensions = setOf("mp4", "mov", "avi", "3gp", "wmv", "flv", "mkv", "m4v")
+    val videos = MediaScanner().listMediaFiles(dir).filter { file ->
+        file.extension.lowercase() in extensions && file.relativeTo(dir).toPath().none {
+            it.toString().startsWith(outputPrefix, ignoreCase = true) ||
+                it.toString().equals("_TakeoutFix_Quarantine", ignoreCase = true)
+        }
+    }
+    if (videos.isEmpty()) return null to emptyList()
+
+    val output = Files.createTempDirectory(dir.toPath(), "$outputPrefix-").toFile()
+    val entries = videos.mapIndexed { index, file ->
+        var destination = File(output, "${file.nameWithoutExtension}.mp4")
+        var suffix = 2
+        while (destination.exists()) {
+            destination = File(output, "${file.nameWithoutExtension} ($suffix).mp4")
+            suffix++
+        }
+        val ok = encodeVideo(file, destination, reencode)
+        onProgress((index + 1) * 100 / videos.size)
+        VideoEncodeEntry(file.relativeTo(dir).path, if (ok) "Saved ${destination.name}" else "FFmpeg failed", ok)
+    }
+    return output to entries
+}
+
 private fun checkFfmpegAvailable(): Boolean = try {
-    val p = ProcessBuilder("ffmpeg", "-version").redirectErrorStream(true).start()
-    p.waitFor(5, TimeUnit.SECONDS) && p.exitValue() == 0
-} catch (_: Exception) {
+    runFfmpeg(listOf("ffmpeg", "-version"), 5)
+} catch (_: IOException) {
     false
 }
 
-private fun encodeVideo(src: File, dst: File, reencode: Boolean): Boolean = try {
-    val cmd = if (reencode) {
-        listOf("ffmpeg", "-y", "-i", src.absolutePath, "-c:v", "libx264", "-c:a", "aac", "-movflags", "+faststart", dst.absolutePath)
+private fun encodeVideo(src: File, dst: File, reencode: Boolean): Boolean {
+    val codec = if (reencode) {
+        listOf("-c:v", "libx264", "-c:a", "aac")
     } else {
-        listOf("ffmpeg", "-y", "-i", src.absolutePath, "-c", "copy", "-movflags", "+faststart", dst.absolutePath)
+        listOf("-c", "copy")
     }
-    val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
-    p.waitFor(5, TimeUnit.MINUTES) && p.exitValue() == 0
-} catch (_: Exception) {
-    false
+    // Keep playlist and network inputs out of local video processing.
+    val staging = Files.createTempDirectory(dst.parentFile.toPath(), ".encoding-")
+    val partial = staging.resolve("copy.mp4")
+    try {
+        val command = listOf("ffmpeg", "-nostdin", "-n", "-protocol_whitelist", "file",
+            "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,avi,asf,flv,matroska,webm,m4v",
+            "-i", src.absolutePath) + codec + listOf("-movflags", "+faststart", partial.toString())
+        if (!runFfmpeg(command, 300)) return false
+        Files.move(partial, dst.toPath())
+        return true
+    } finally {
+        Files.deleteIfExists(partial)
+        Files.deleteIfExists(staging)
+    }
+}
+
+private fun runFfmpeg(command: List<String>, timeoutSeconds: Long): Boolean {
+    val process = ProcessBuilder(command).redirectErrorStream(true)
+        .redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+    try {
+        return process.waitFor(timeoutSeconds, TimeUnit.SECONDS) && process.exitValue() == 0
+    } finally {
+        if (process.isAlive) process.destroyForcibly().waitFor()
+    }
 }

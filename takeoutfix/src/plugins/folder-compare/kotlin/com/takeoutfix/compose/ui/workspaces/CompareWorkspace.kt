@@ -7,6 +7,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import com.takeoutfix.compare.ArchiveCompareService
 import com.takeoutfix.compose.theme.LocalTakeoutColors
 import com.takeoutfix.compose.theme.TakeoutDimens
@@ -16,10 +18,12 @@ import com.takeoutfix.compose.ui.components.*
 import com.takeoutfix.compose.ui.shell.TakeoutAppState
 import com.takeoutfix.compose.ui.shell.pickDirectory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CompareWorkspace(appState: TakeoutAppState) {
     val colors = LocalTakeoutColors.current
@@ -33,22 +37,39 @@ fun CompareWorkspace(appState: TakeoutAppState) {
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var filterKind by remember { mutableStateOf<ArchiveCompareService.Outcome?>(null) }
 
-    fun runCompare() {
-        val orig = File(originalPath.trim())
-        val back = File(backupPath.trim())
-        if (!orig.isDirectory || !back.isDirectory) {
-            errorMessage = "Select two valid folders to compare."
-            return
-        }
+    fun changeFolders(original: String = originalPath, backup: String = backupPath) {
+        originalPath = original
+        backupPath = backup
+        result = null
         errorMessage = null
+    }
+
+    fun runCompare() {
+        if (isComparing || appState.activeTaskCount > 0 || appState.activePreparationCount > 0) return
+        val original = originalPath.trim()
+        val backup = backupPath.trim()
+        fun stillSelected() = originalPath.trim() == original && backupPath.trim() == backup
+        errorMessage = null
+        result = null
+        filterKind = null
         isComparing = true
         appState.activeTaskCount = 1
         appState.statusMessage = "Comparing folders..."
         scope.launch {
             try {
-                result = withContext(Dispatchers.IO) { service.compare(orig, back) }
-            } catch (e: Exception) {
-                errorMessage = e.message ?: "Comparison failed."
+                val comparison = withContext(Dispatchers.IO) {
+                    val orig = File(original)
+                    val back = File(backup)
+                    if (orig.isDirectory && back.isDirectory) service.compare(orig, back) else null
+                }
+                if (stillSelected()) {
+                    result = comparison
+                    if (comparison == null) errorMessage = "Select two valid folders to compare."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (stillSelected()) errorMessage = "Couldn’t compare the folders. Check that both are readable and contain no linked folders."
             } finally {
                 isComparing = false
                 appState.activeTaskCount = 0
@@ -68,7 +89,7 @@ fun CompareWorkspace(appState: TakeoutAppState) {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.xs)) {
             Text("Compare folders", style = TakeoutTextStyles.pageHeading, color = colors.textPrimary)
-            Text("Verify restored libraries against your original archive or backup.", style = TakeoutTextStyles.body, color = colors.textSecondary)
+            Text("Compare supported photos and videos in two folders.", style = TakeoutTextStyles.body, color = colors.textSecondary)
         }
 
         SurfaceCard(modifier = Modifier.fillMaxWidth()) {
@@ -76,26 +97,26 @@ fun CompareWorkspace(appState: TakeoutAppState) {
                 FolderPickerField(
                     label = "Original folder",
                     path = originalPath,
-                    placeholder = "Select source archive",
-                    onPathChange = { originalPath = it },
-                    onBrowse = { pickDirectory("Select original folder", originalPath)?.let { originalPath = it.absolutePath } },
+                    placeholder = "Select original folder",
+                    onPathChange = { changeFolders(original = it) },
+                    onBrowse = { pickDirectory("Select original folder", originalPath)?.let { changeFolders(original = it.absolutePath) } },
                     modifier = Modifier.weight(1f)
                 )
                 FolderPickerField(
                     label = "Backup / Restored folder",
                     path = backupPath,
                     placeholder = "Select restored or backup folder",
-                    onPathChange = { backupPath = it },
-                    onBrowse = { pickDirectory("Select backup folder", backupPath)?.let { backupPath = it.absolutePath } },
+                    onPathChange = { changeFolders(backup = it) },
+                    onBrowse = { pickDirectory("Select backup folder", backupPath)?.let { changeFolders(backup = it.absolutePath) } },
                     modifier = Modifier.weight(1f)
                 )
             }
             Spacer(Modifier.height(TakeoutSpacing.md))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(errorMessage ?: "Compares relative paths and file sizes.", style = TakeoutTextStyles.secondary, color = if (errorMessage != null) colors.error else colors.textSecondary)
+                Text(errorMessage ?: "Checks files with the same name and folder path for differences.", modifier = Modifier.weight(1f).padding(end = TakeoutSpacing.md), style = TakeoutTextStyles.secondary, color = if (errorMessage != null) colors.error else colors.textSecondary)
                 PrimaryButton(
                     text = if (isComparing) "Comparing..." else "Compare folders",
-                    enabled = originalPath.isNotBlank() && backupPath.isNotBlank() && !isComparing,
+                    enabled = originalPath.isNotBlank() && backupPath.isNotBlank() && !isComparing && appState.activeTaskCount == 0 && appState.activePreparationCount == 0,
                     onClick = { runCompare() }
                 )
             }
@@ -112,7 +133,7 @@ fun CompareWorkspace(appState: TakeoutAppState) {
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm), verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)) {
                 FilterChipButton("All (${res.differences().size})", filterKind == null) { filterKind = null }
                 FilterChipButton("Only in original", filterKind == ArchiveCompareService.Outcome.ORIGINAL_ONLY) {
                     filterKind = ArchiveCompareService.Outcome.ORIGINAL_ONLY
@@ -125,6 +146,16 @@ fun CompareWorkspace(appState: TakeoutAppState) {
                 }
             }
 
+            if (filteredDiffs.isEmpty()) {
+                Text(
+                    when {
+                        res.differences().isNotEmpty() -> "No files match this filter."
+                        res.identical() == 0 -> "No supported photos or videos were found in either folder."
+                        else -> "All compared files match."
+                    },
+                    style = TakeoutTextStyles.body, color = colors.textSecondary
+                )
+            }
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)
@@ -158,9 +189,10 @@ fun CompareWorkspace(appState: TakeoutAppState) {
 
 @Composable
 private fun FilterChipButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    val modifier = Modifier.semantics { this.selected = selected }
     if (selected) {
-        PrimaryButton(text = label, onClick = onClick, compact = true)
+        PrimaryButton(text = label, onClick = onClick, compact = true, modifier = modifier)
     } else {
-        SecondaryButton(text = label, onClick = onClick, compact = true)
+        SecondaryButton(text = label, onClick = onClick, compact = true, modifier = modifier)
     }
 }

@@ -86,7 +86,6 @@ public class UserRepository {
                         u.setEmail(obj.optString("email", ""));
                         u.setName(obj.optString("name", ""));
                         u.setProfilePicture(obj.optString("profilePicture", ""));
-                        u.setPlan(obj.optString("plan", "free"));
                         u.setAccountStatus(obj.optString("accountStatus", "ACTIVE"));
                         u.setUsedFiles(obj.optLong("usedFiles", 0));
                         u.setUsedBytes(obj.optLong("usedBytes", 0));
@@ -121,7 +120,6 @@ public class UserRepository {
                 obj.put("email", u.getEmail());
                 obj.put("name", u.getName());
                 obj.put("profilePicture", u.getProfilePicture());
-                obj.put("plan", u.getPlan());
                 obj.put("accountStatus", u.getAccountStatus());
                 obj.put("usedFiles", u.getUsedFiles());
                 obj.put("usedBytes", u.getUsedBytes());

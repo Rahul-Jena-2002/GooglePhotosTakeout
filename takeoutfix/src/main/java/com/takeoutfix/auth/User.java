@@ -15,7 +15,6 @@ public class User {
     private String email;
     private String name;
     private String profilePicture;
-    private String plan; // 'free', 'pro', 'super'
     private String accountStatus; // 'ACTIVE', 'SUSPENDED'
     private LocalDateTime createdAt;
     private LocalDateTime lastLogin;
@@ -23,7 +22,6 @@ public class User {
     private long usedBytes;
 
     public User() {
-        this.plan = "free";
         this.accountStatus = "ACTIVE";
         this.createdAt = LocalDateTime.now();
         this.lastLogin = LocalDateTime.now();
@@ -78,14 +76,6 @@ public class User {
         this.profilePicture = profilePicture;
     }
 
-    public String getPlan() {
-        return plan != null ? plan : "free";
-    }
-
-    public void setPlan(String plan) {
-        this.plan = plan;
-    }
-
     public String getAccountStatus() {
         return accountStatus != null ? accountStatus : "ACTIVE";
     }
@@ -133,7 +123,6 @@ public class User {
         map.put("email", email);
         map.put("name", name);
         map.put("profilePicture", profilePicture);
-        map.put("plan", getPlan());
         map.put("accountStatus", getAccountStatus());
         map.put("createdAt", createdAt != null ? createdAt.toString() : null);
         map.put("lastLogin", lastLogin != null ? lastLogin.toString() : null);

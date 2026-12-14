@@ -11,16 +11,10 @@ import java.util.concurrent.CompletableFuture;
 
 public final class RestoreTaskService {
     private final ExtractionService extractionService;
-    private final SessionStatsService statsService;
     private final UserSyncBridgeService userSyncBridgeService;
 
-    public RestoreTaskService(ExtractionService extractionService, SessionStatsService statsService) {
-        this(extractionService, statsService, null);
-    }
-
-    public RestoreTaskService(ExtractionService extractionService, SessionStatsService statsService, UserSyncBridgeService userSyncBridgeService) {
+    public RestoreTaskService(ExtractionService extractionService, UserSyncBridgeService userSyncBridgeService) {
         this.extractionService = extractionService;
-        this.statsService = statsService;
         this.userSyncBridgeService = userSyncBridgeService;
     }
 
@@ -45,7 +39,7 @@ public final class RestoreTaskService {
         );
     }
 
-    public void recordCompletion(int restored, long bytes, boolean needsReview, TakeoutRestoreTask task) {
+    public CompletableFuture<Void> recordCompletion(int restored, long bytes, boolean needsReview, TakeoutRestoreTask task) {
         var report = task.getReportPath();
         var completedAt = Instant.now();
         long startMs = task.getStartTimeMs();
@@ -53,18 +47,19 @@ public final class RestoreTaskService {
         var startedAt = startMs > 0
                 ? Instant.ofEpochMilli(startMs)
                 : (taskDurationMs > 0 ? completedAt.minusMillis(taskDurationMs) : completedAt);
-        CompletableFuture.runAsync(() -> {
+        return CompletableFuture.runAsync(() -> {
             try {
-                if (statsService != null) statsService.record(restored, bytes);
-                new OperationHistoryService().recordOperation(
+                SessionStatsService.forActivityDirectory(task.getActivityDirectory()).record(restored, bytes);
+                new OperationHistoryService(task.getActivityDirectory().resolve("operations_history.json").toFile()).recordOperation(
                         "Fix Google Photos", needsReview ? "NEEDS_REVIEW" : "SUCCESS", startedAt,
                         completedAt, restored, bytes,
                         needsReview ? "Restoration finished; some files need review." : "Google Photos Takeout restoration completed.",
                         report == null ? "" : report.toString()
                 );
-                if (userSyncBridgeService != null && userSyncBridgeService.isSignedIn()) {
+                if (userSyncBridgeService != null) {
                     long durationMs = Math.max(0L, completedAt.toEpochMilli() - startedAt.toEpochMilli());
-                    userSyncBridgeService.pushRecoveryToCloud(restored, restored, 0, needsReview ? 1 : 0, bytes, durationMs);
+                    userSyncBridgeService.pushRecoveryToCloud(task.getActivityDirectory(), restored, restored, 0,
+                            needsReview ? 1 : 0, bytes, durationMs);
                 }
             } catch (Exception error) {
                 System.err.println("Could not save restoration history: " + error.getClass().getSimpleName());

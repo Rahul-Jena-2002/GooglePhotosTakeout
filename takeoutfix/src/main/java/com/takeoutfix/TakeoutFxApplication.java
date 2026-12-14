@@ -2,7 +2,6 @@ package com.takeoutfix;
 
 import com.takeoutfix.auth.UserSyncBridgeService;
 import com.takeoutfix.network.NetworkMonitorService;
-import com.takeoutfix.restore.SessionStatsService;
 import com.takeoutfix.restore.infrastructure.ExtractionService;
 import com.takeoutfix.restore.infrastructure.NativeExifToolEngine;
 import com.takeoutfix.shared.theme.AppTheme;
@@ -50,7 +49,6 @@ public class TakeoutFxApplication extends Application {
 
     private SidebarNav sidebarNav;
     private HeaderBar headerBar;
-    private DesktopPromotionBanner desktopPromotion;
     private StackPane workspaceContainer;
     private AppTheme lastAppliedTheme;
     private Boolean lastAppliedDark;
@@ -61,7 +59,6 @@ public class TakeoutFxApplication extends Application {
     // Core Backend Services
     private UserSyncBridgeService userSyncBridgeService;
     private NetworkMonitorService networkMonitorService;
-    private SessionStatsService sessionStatsService;
     private NativeExifToolEngine exifToolEngine;
     private ExtractionService extractionService;
     private com.takeoutfix.updates.UpdateCheckerService updateCheckerService;
@@ -86,7 +83,6 @@ public class TakeoutFxApplication extends Application {
             this.networkMonitorService.addListener(online -> {
                 if (online) userSyncBridgeService.syncIfOnline();
             });
-            this.sessionStatsService = new SessionStatsService();
             this.exifToolEngine = NativeExifToolEngine.getDefault();
             this.extractionService = new ExtractionService(exifToolEngine);
             this.updateCheckerService = new com.takeoutfix.updates.UpdateCheckerService();
@@ -105,7 +101,7 @@ public class TakeoutFxApplication extends Application {
 
     private void initWorkspaces() {
         TakeoutRestoreView restoreView = new TakeoutRestoreView(
-                stage, extractionService, userSyncBridgeService, sessionStatsService, this::switchWorkspace);
+                stage, extractionService, userSyncBridgeService, this::switchWorkspace);
         workspaces.put(WorkspaceType.TAKEOUT_RESTORE, restoreView);
         workspaceContainer.getChildren().add(restoreView);
 
@@ -139,7 +135,7 @@ public class TakeoutFxApplication extends Application {
     /** Creates the given workspace on first access. Returns null for unknown types. */
     private javafx.scene.Node createWorkspace(WorkspaceType type) {
         return switch (type) {
-            case TAKEOUT_RESTORE -> new TakeoutRestoreView(stage, extractionService, userSyncBridgeService, sessionStatsService, this::switchWorkspace);
+            case TAKEOUT_RESTORE -> new TakeoutRestoreView(stage, extractionService, userSyncBridgeService, this::switchWorkspace);
             case PLUGINS -> new PluginsView(stage);
             case HISTORY -> new HistoryView();
             case SETTINGS -> new SettingsView(exifToolEngine, userSyncBridgeService, this::switchWorkspace, headerBar::showUpdate);
@@ -172,11 +168,10 @@ public class TakeoutFxApplication extends Application {
             root.getStyleClass().add("app-shell");
 
             // 1. Top Header Bar (Brand + Nav Pills + Theme + Online + User Auth + OTA Updates)
-            headerBar = new HeaderBar(primaryStage, userSyncBridgeService, networkMonitorService, sessionStatsService, updateCheckerService, this::applyTheme, this::switchWorkspace);
-            desktopPromotion = new DesktopPromotionBanner();
+            headerBar = new HeaderBar(primaryStage, userSyncBridgeService, networkMonitorService, updateCheckerService, this::applyTheme, this::switchWorkspace);
 
             // 2. Left Session & Telemetry Sidebar
-            sidebarNav = new SidebarNav(this::switchWorkspace, sessionStatsService, userSyncBridgeService, () -> {
+            sidebarNav = new SidebarNav(this::switchWorkspace, userSyncBridgeService, () -> {
                 if (headerBar != null) headerBar.updateUserProfile();
             });
             sidebarNav.setCache(true);
@@ -186,7 +181,7 @@ public class TakeoutFxApplication extends Application {
                 switchWorkspace(WorkspaceType.SETTINGS);
                 ((SettingsView) workspaces.get(WorkspaceType.SETTINGS)).selectCategory("About");
             }, headerBar::checkForUpdates);
-            root.setTop(new javafx.scene.layout.VBox(appMenu, desktopPromotion));
+            root.setTop(appMenu);
 
             // 3. Center Content Area (StackPane of Workspaces)
             workspaceContainer = new StackPane();
@@ -212,17 +207,14 @@ public class TakeoutFxApplication extends Application {
 
             // Restore session silently — no mandatory prompt on startup
             userSyncBridgeService.addListener(profile -> Platform.runLater(() -> {
-                if (desktopPromotion != null) {
-                    boolean suppress = !userSyncBridgeService.isPaymentsEnabled()
-                            || (userSyncBridgeService.isSignedIn() && userSyncBridgeService.isSuper());
-                    desktopPromotion.setSuppressed(suppress);
+                if (workspaces.get(WorkspaceType.HISTORY) instanceof HistoryView historyView) {
+                    historyView.refreshActivityOwner();
                 }
             }));
             userSyncBridgeService.verifyStartupSession(authenticated -> {
                 Platform.runLater(() -> {
                     if (authenticated) {
                         userSyncBridgeService.syncIfOnline();
-                        primaryStage.setTitle("TakeoutFix - Google Takeout Restorer — " + userSyncBridgeService.getCurrentName());
                         AppTheme current = ThemeManager.getCurrentTheme();
                         WindowsTitleBarTheme.applyTheme(primaryStage, current);
                     }
@@ -318,7 +310,6 @@ public class TakeoutFxApplication extends Application {
     public void stop() {
         if (updateCheckerService != null) updateCheckerService.shutdown();
         if (headerBar != null) headerBar.discardUpdate();
-        if (desktopPromotion != null) desktopPromotion.stop();
         if (springContext != null) springContext.close();
         if (taskManager != null) {
             taskManager.shutdown();

@@ -12,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.takeoutfix.compose.theme.LocalTakeoutColors
@@ -23,16 +25,18 @@ import com.takeoutfix.compose.ui.components.PrimaryButton
 import com.takeoutfix.compose.ui.components.SecondaryButton
 import com.takeoutfix.compose.ui.components.SurfaceCard
 import com.takeoutfix.updates.FeedbackService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 
 @Composable
 fun FeedbackDialog(
     feedbackService: FeedbackService,
     defaultEmail: String = "",
+    owner: java.nio.file.Path,
     onDismiss: () -> Unit
-) {
+) = key(owner, defaultEmail) {
     val colors = LocalTakeoutColors.current
     val scope = rememberCoroutineScope()
     var category by remember { mutableStateOf("general") }
@@ -77,17 +81,18 @@ fun FeedbackDialog(
                     onValueChange = { message = it; errorText = null },
                     textStyle = TakeoutTextStyles.body.copy(color = colors.textPrimary),
                     cursorBrush = SolidColor(colors.accent),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().semantics { contentDescription = "Feedback message" }
                 )
             }
             Spacer(Modifier.height(TakeoutSpacing.sm))
 
             CompactTextField(
                 value = email,
-                onValueChange = { email = it },
+                onValueChange = { email = it; errorText = null },
                 placeholder = "Reply email (optional)",
                 leadingIcon = Icons.Outlined.Email,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                accessibleName = "Reply email (optional)"
             )
 
             sentNotice?.let {
@@ -107,16 +112,29 @@ fun FeedbackDialog(
                     text = if (sending) "Sending..." else "Send feedback",
                     enabled = !sending && message.isNotBlank() && sentNotice == null,
                     onClick = {
+                        val text = message.trim()
+                        val reply = email.trim()
+                        val topic = category
+                        if (text.length > 4000) {
+                            errorText = "Use 4,000 characters or fewer."
+                            return@PrimaryButton
+                        }
+                        if (reply.isNotEmpty() && (reply.length > 320 || !reply.matches(Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")))) {
+                            errorText = "Enter a valid reply email address or leave it blank."
+                            return@PrimaryButton
+                        }
                         sending = true
                         errorText = null
                         scope.launch {
                             try {
-                                withContext(Dispatchers.IO) {
-                                    feedbackService.submitFeedback(category, message, email)
+                                runInterruptible(Dispatchers.IO) {
+                                    feedbackService.submitFeedback(topic, text, reply)
                                 }
                                 sentNotice = "Thank you! Your feedback has been received."
-                            } catch (e: Exception) {
-                                errorText = e.message ?: "Failed to send feedback."
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                errorText = "Couldn’t send your feedback. Please try again."
                             } finally {
                                 sending = false
                             }

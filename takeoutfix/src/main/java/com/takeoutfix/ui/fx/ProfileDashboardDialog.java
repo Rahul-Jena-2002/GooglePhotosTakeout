@@ -16,13 +16,12 @@ import javafx.stage.StageStyle;
 /**
  * Interactive Personal Dashboard & Profile Flyout for TakeoutFix Desktop.
  * Opens when the user clicks their profile pill in the header.
- * Centralizes user identity, plan tier, lifetime restoration stats, hardware specs, and sign-out controls.
+ * Centralizes user identity, lifetime restoration stats, hardware specs, and sign-out controls.
  */
 public class ProfileDashboardDialog extends Stage {
 
     public ProfileDashboardDialog(Stage owner,
                                   UserSyncBridgeService userService,
-                                  SessionStatsService statsService,
                                   Runnable onSignOut) {
         initOwner(owner);
         initModality(Modality.APPLICATION_MODAL);
@@ -34,6 +33,7 @@ public class ProfileDashboardDialog extends Stage {
         root.setPadding(new Insets(22, 26, 22, 26));
         root.setPrefWidth(420);
         root.getStyleClass().add("glass-card");
+        ContinuousCorners.apply(root);
 
         boolean signedIn = userService != null && userService.isSignedIn();
         String name = signedIn ? userService.getCurrentName() : "Guest User";
@@ -57,19 +57,10 @@ public class ProfileDashboardDialog extends Stage {
         Label emailLbl = new Label(email);
         emailLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-fg-muted;");
 
-        String planLabelText = "GUEST MODE";
-        if (signedIn) {
-            if (!userService.isPaymentsEnabled() || userService.isFreeUnlimited()) {
-                planLabelText = userService.isSuper() ? "SUPER PLAN" : "UNLIMITED ACCESS";
-            } else {
-                String plan = userService.getCurrentPlan().toUpperCase().replace("_", " ");
-                planLabelText = plan + " PLAN";
-            }
-        }
-        Label tierBadge = new Label(planLabelText);
-        tierBadge.setStyle("-fx-font-size: 10px; -fx-font-weight: 700; -fx-text-fill: -color-fg-muted; -fx-background-color: -color-bg-default; -fx-padding: 2 6 2 6; -fx-background-radius: 4;");
+        Label accountBadge = new Label(signedIn ? "SIGNED IN" : "GUEST MODE");
+        accountBadge.setStyle("-fx-font-size: 10px; -fx-font-weight: 700; -fx-text-fill: -color-fg-muted; -fx-background-color: -color-bg-default; -fx-padding: 2 6 2 6; -fx-background-radius: 4;");
 
-        userDetails.getChildren().addAll(nameLbl, emailLbl, tierBadge);
+        userDetails.getChildren().addAll(nameLbl, emailLbl, accountBadge);
         userRow.getChildren().addAll(avatarLabel, userDetails);
         root.getChildren().add(userRow);
 
@@ -83,8 +74,9 @@ public class ProfileDashboardDialog extends Stage {
         statsGrid.setHgap(10);
         statsGrid.setVgap(10);
 
-        long files = statsService != null ? statsService.getTotalFiles() : 0;
-        long bytes = statsService != null ? statsService.getTotalBytes() : 0;
+        var activity = SessionStatsService.forActivityDirectory(com.takeoutfix.auth.UserController.activityDirectory());
+        long files = activity.getTotalFiles();
+        long bytes = activity.getTotalBytes();
         double mb = bytes / (1024.0 * 1024.0);
         String storageStr = (mb > 1024.0) ? String.format("%.2f GB", mb / 1024.0) : String.format("%.1f MB", mb);
 

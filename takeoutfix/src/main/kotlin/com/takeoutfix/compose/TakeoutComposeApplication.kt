@@ -1,6 +1,16 @@
 package com.takeoutfix.compose
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.toArgb
+import com.formdev.flatlaf.FlatDarkLaf
+import com.formdev.flatlaf.FlatLightLaf
+import com.formdev.flatlaf.ui.FlatNativeWindowsLibrary as Windows
+import com.formdev.flatlaf.util.SystemInfo
+import com.takeoutfix.compose.theme.DarkTakeoutColors
+import com.takeoutfix.compose.theme.LightTakeoutColors
+import javax.swing.SwingUtilities
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
@@ -35,6 +45,7 @@ fun main() {
                 exitApplication()
             },
             state = windowState,
+            icon = com.takeoutfix.compose.ui.shell.takeoutLogo,
             title = "TakeoutFix ${AppVersion.getVersion()}",
             onPreviewKeyEvent = { event ->
                 if (event.type == KeyEventType.KeyDown && (event.isCtrlPressed || event.isMetaPressed)) {
@@ -89,17 +100,44 @@ fun main() {
                 Menu("Help") {
                     Item("TakeoutFix Website") { openExternalUrl(CANONICAL_WEBSITE) }
                     Item("Guides & Documentation") { openExternalUrl("$CANONICAL_WEBSITE/guides") }
-                    if (appState.pricingEnabled) {
-                        Item("View Plans & Pricing") { openExternalUrl("$CANONICAL_WEBSITE/pricing") }
-                    }
                     Item("Support") { openExternalUrl("$CANONICAL_WEBSITE/support") }
+                    Separator()
+                    Item("Privacy Policy") { openExternalUrl("$CANONICAL_WEBSITE/privacy") }
+                    Item("Terms of Service") { openExternalUrl("$CANONICAL_WEBSITE/terms") }
                     Separator()
                     Item("Send Feedback...") { appState.feedbackDialogOpen = true }
                     Item("Check for Updates...") { appState.otaDialogOpen = true }
                 }
             }
 
+            if (SystemInfo.isWindows) {
+                val dark = appState.darkTheme
+                LaunchedEffect(window, dark) {
+                    // The native handle is available only after Compose attaches the window.
+                    while (!window.isDisplayable) withFrameNanos { }
+                    applyWindowTheme(window, dark)
+                }
+            }
             TakeoutFixRoot(springContext = springContext, appState = appState)
         }
+    }
+}
+
+internal fun applyWindowTheme(window: javax.swing.JFrame, dark: Boolean) {
+    val colors = if (dark) DarkTakeoutColors else LightTakeoutColors
+    val background = java.awt.Color(colors.sidebar.toArgb())
+    if (dark) FlatDarkLaf.setup() else FlatLightLaf.setup()
+    window.jMenuBar?.let { bar ->
+        SwingUtilities.updateComponentTreeUI(bar)
+        bar.isOpaque = true
+        bar.background = background
+        bar.revalidate()
+        bar.repaint()
+    }
+    if (Windows.isLoaded()) {
+        val handle = Windows.getHWND(window)
+        Windows.dwmSetWindowAttributeBOOL(handle, Windows.DWMWA_USE_IMMERSIVE_DARK_MODE, dark)
+        Windows.dwmSetWindowAttributeCOLORREF(handle, Windows.DWMWA_CAPTION_COLOR, background)
+        Windows.dwmSetWindowAttributeCOLORREF(handle, Windows.DWMWA_TEXT_COLOR, java.awt.Color(colors.textPrimary.toArgb()))
     }
 }

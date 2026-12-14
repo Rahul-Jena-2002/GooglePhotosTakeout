@@ -31,7 +31,7 @@ import java.util.Base64;
  * Production-Grade Secure Credential Storage for TakeoutFix Desktop.
  *
  * Architecture:
- * - Public metadata (~/.takeoutfix/session.json): Non-sensitive account descriptors (uid, email, displayName, plan).
+ * - Public metadata (~/.takeoutfix/session.json): Non-sensitive account descriptors (uid, email, displayName).
  * - Ephemeral ID token & Long-Lived Refresh Token:
  *     * Primary: Native OS Credential Facility via Keyring (Windows Credential Manager, macOS Keychain, Linux Secret Service)
  *     * Fallback: Windows DPAPI. On other platforms an unavailable keyring leaves tokens in memory.
@@ -83,41 +83,54 @@ public class CredentialStore {
      * Loads session credentials. Reads metadata from session.json and tokens from OS Keyring.
      */
     public synchronized AuthSession loadSession() {
+        StoredSession stored = readSession(true);
+        return stored == null ? null : stored.session();
+    }
+
+    private record StoredSession(AuthSession session, StorageTier tier) {}
+
+    // Status checks must validate the same identity as startup without migrating any files.
+    private StoredSession readSession(boolean migrate) {
         try {
-            if (!sessionMetadataFile.exists()) {
-                return null;
-            }
-
-            String metaContent = Files.readString(sessionMetadataFile.toPath(), StandardCharsets.UTF_8);
-            if (metaContent == null || metaContent.isBlank()) {
-                return null;
-            }
-
-            JSONObject meta = new JSONObject(metaContent);
-            if (StorageTier.NONE.name().equals(meta.optString("tokenStorage"))) return null;
+            if (!sessionMetadataFile.isFile()) return null;
+            JSONObject meta = new JSONObject(Files.readString(sessionMetadataFile.toPath(), StandardCharsets.UTF_8));
             String uid = meta.optString("uid", meta.optString("localId", ""));
             String email = meta.optString(KEY_EMAIL, "");
-            if (email.isBlank()) {
-                return null;
-            }
+            if (uid.isBlank() || email.isBlank()) return null;
+
+            boolean legacy = !meta.has("tokenStorage");
+            StorageTier tier = legacy ? StorageTier.OS_KEYRING : StorageTier.valueOf(meta.getString("tokenStorage"));
+            if (tier == StorageTier.NONE) return null;
 
             String displayName = meta.optString("displayName", email.split("@")[0]);
             String photoUrl = meta.optString("photoURL", meta.optString("photoUrl", ""));
-            String plan = meta.optString("plan", "free");
             long expiresAt = meta.optLong("expiresAt", 0L);
 
             // Fetch tokens from secure OS Keyring (or encrypted fallback)
             String refreshToken = null;
             String idToken = null;
 
-            JSONObject securePayload = loadTokensFromSecureStore(email, meta.optString("tokenStorage", ""));
+            JSONObject securePayload = tier == StorageTier.OS_KEYRING ? loadFromKeyring(email) : loadEncryptedBackup();
+            if (legacy && securePayload == null) {
+                tier = StorageTier.ENCRYPTED_VAULT_FALLBACK;
+                securePayload = loadEncryptedBackup();
+            }
             if (securePayload != null) {
+                // A crash can leave the previous session.json beside another account's new backup.
+                // Older protected records lack identity fields until the next successful save.
+                if ((securePayload.has("uid") || securePayload.has(KEY_EMAIL))
+                        && (!uid.equals(securePayload.optString("uid", ""))
+                        || !email.equals(securePayload.optString(KEY_EMAIL, "")))) {
+                    log.warn("[CredentialStore] Account details do not match saved credentials. Sign in again.");
+                    return null;
+                }
                 refreshToken = securePayload.optString(KEY_REFRESH_TOKEN, "");
                 idToken = securePayload.optString(KEY_ID_TOKEN, "");
             }
 
             // Compatibility fallback if migrating from older plaintext session.json
-            if ((refreshToken == null || refreshToken.isBlank()) && meta.has(KEY_REFRESH_TOKEN)) {
+            if ((refreshToken == null || refreshToken.isBlank()) && legacy && meta.has(KEY_REFRESH_TOKEN)) {
+                tier = StorageTier.NONE;
                 refreshToken = meta.optString(KEY_REFRESH_TOKEN, "");
                 if (idToken == null || idToken.isBlank()) {
                     idToken = meta.optString(KEY_ID_TOKEN, meta.optString("token", ""));
@@ -128,7 +141,34 @@ public class CredentialStore {
                 return null;
             }
 
-            return new AuthSession(uid, email, displayName, photoUrl, idToken != null ? idToken : "", refreshToken, plan, expiresAt);
+            AuthSession session = new AuthSession(uid, email, displayName, photoUrl, idToken != null ? idToken : "",
+                    refreshToken, expiresAt, meta.optString("provider", "unknown"));
+            if (!migrate) return new StoredSession(session, tier);
+
+            boolean legacyBackup = false;
+            try {
+                legacyBackup = securePayload != null && encryptedCredentialsFile.isFile()
+                        && tier == StorageTier.ENCRYPTED_VAULT_FALLBACK
+                        && !Files.readString(encryptedCredentialsFile.toPath(), StandardCharsets.UTF_8).startsWith(DPAPI_PREFIX);
+            } catch (IOException e) {
+                log.warn("[CredentialStore] Could not inspect legacy credential backup: {}", e.getClass().getSimpleName());
+            }
+            if (session.isAuthenticated() && (legacyBackup || meta.has(KEY_REFRESH_TOKEN) || meta.has(KEY_ID_TOKEN) || meta.has("token"))) {
+                try {
+                    tier = saveTokensToSecureStore(session);
+                    if (tier != StorageTier.NONE) {
+                        meta.remove(KEY_REFRESH_TOKEN);
+                        meta.remove(KEY_ID_TOKEN);
+                        meta.remove("token");
+                        meta.put("tokenStorage", tier.name());
+                        writeAtomically(sessionMetadataFile.toPath(), meta.toString(2));
+                        if (tier == StorageTier.OS_KEYRING) Files.deleteIfExists(encryptedCredentialsFile.toPath());
+                    }
+                } catch (Exception e) {
+                    log.warn("[CredentialStore] Could not migrate legacy session credentials: {}", e.getClass().getSimpleName());
+                }
+            }
+            return new StoredSession(session, tier);
         } catch (Exception e) {
             log.error("[CredentialStore] Failed to load session: {}", e.getClass().getSimpleName());
         }
@@ -149,7 +189,7 @@ public class CredentialStore {
             }
 
             // 1. Securely store tokens in OS Keyring / Encrypted Vault
-            StorageTier storageTier = saveTokensToSecureStore(session.getEmail(), session.getRefreshToken(), session.getIdToken());
+            StorageTier storageTier = saveTokensToSecureStore(session);
 
             // 2. Persist public metadata ONLY to session.json (No plaintext tokens)
             JSONObject meta = new JSONObject();
@@ -158,7 +198,7 @@ public class CredentialStore {
             meta.put(KEY_EMAIL, session.getEmail());
             meta.put("displayName", session.getDisplayName());
             meta.put("photoURL", session.getPhotoUrl());
-            meta.put("plan", session.getPlan());
+            meta.put("provider", session.getProvider());
             meta.put("expiresAt", session.getExpiresAt());
             meta.put("lastActive", System.currentTimeMillis());
             meta.put("tokenStorage", storageTier.name());
@@ -245,54 +285,15 @@ public class CredentialStore {
     }
 
     public synchronized boolean hasStoredCredential() {
-        if (!sessionMetadataFile.exists()) {
-            return false;
-        }
-        try {
-            String metaContent = Files.readString(sessionMetadataFile.toPath(), StandardCharsets.UTF_8);
-            if (metaContent == null || metaContent.isBlank()) {
-                return false;
-            }
-            JSONObject meta = new JSONObject(metaContent);
-            String email = meta.optString(KEY_EMAIL, "");
-            if (email.isBlank() || StorageTier.NONE.name().equals(meta.optString("tokenStorage"))) {
-                return false;
-            }
-
-            JSONObject tokens = loadTokensFromSecureStore(email, meta.optString("tokenStorage", ""));
-            if (tokens != null && !tokens.optString(KEY_REFRESH_TOKEN, "").isBlank()) return true;
-            return !meta.optString(KEY_REFRESH_TOKEN, "").isBlank();
-        } catch (Exception e) {
-            return false;
-        }
+        return readSession(false) != null;
     }
 
-    /**
-     * Determines which storage tier is currently safeguarding credentials for the given account.
-     */
-    public StorageTier getStorageTier(String account) {
-        String declaredTier = "";
-        try {
-            if (sessionMetadataFile.exists()) {
-                JSONObject meta = new JSONObject(Files.readString(sessionMetadataFile.toPath(), StandardCharsets.UTF_8));
-                if (meta.optString(KEY_EMAIL, "").equalsIgnoreCase(account)) {
-                    declaredTier = meta.optString("tokenStorage", "");
-                }
-            }
-        } catch (Exception e) {
-            log.warn("[CredentialStore] Could not read credential storage metadata: {}", e.getClass().getSimpleName());
-        }
-        if (StorageTier.NONE.name().equals(declaredTier)) return StorageTier.NONE;
-        if (StorageTier.ENCRYPTED_VAULT_FALLBACK.name().equals(declaredTier)) {
-            return encryptedCredentialsFile.exists() ? StorageTier.ENCRYPTED_VAULT_FALLBACK : StorageTier.NONE;
-        }
-        if (account != null && !account.isBlank() && loadFromKeyring(account) != null) {
-            return StorageTier.OS_KEYRING;
-        }
-        if (!StorageTier.OS_KEYRING.name().equals(declaredTier) && encryptedCredentialsFile.exists()) {
-            return StorageTier.ENCRYPTED_VAULT_FALLBACK;
-        }
-        return StorageTier.NONE;
+    /** Returns the verified storage tier for the current account only. */
+    public synchronized StorageTier getStorageTier(String account) {
+        if (account == null || account.isBlank()) return StorageTier.NONE;
+        StoredSession stored = readSession(false);
+        return stored != null && stored.session().getEmail().equalsIgnoreCase(account)
+                ? stored.tier() : StorageTier.NONE;
     }
 
     private static final java.util.concurrent.atomic.AtomicBoolean KEYRING_LOGGED = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -306,15 +307,17 @@ public class CredentialStore {
 
     // ── OS Keyring & Authenticated AES-GCM Storage ───────────────────────────
 
-    private StorageTier saveTokensToSecureStore(String account, String refreshToken, String idToken) throws IOException {
+    private StorageTier saveTokensToSecureStore(AuthSession session) throws IOException {
         JSONObject payload = new JSONObject();
-        payload.put(KEY_REFRESH_TOKEN, refreshToken != null ? refreshToken : "");
-        payload.put(KEY_ID_TOKEN, idToken != null ? idToken : "");
+        payload.put("uid", session.getUid());
+        payload.put(KEY_EMAIL, session.getEmail());
+        payload.put(KEY_REFRESH_TOKEN, session.getRefreshToken());
+        payload.put(KEY_ID_TOKEN, session.getIdToken());
         payload.put("savedAt", System.currentTimeMillis());
 
         String serialized = payload.toString();
 
-        if (saveToKeyring(account, serialized)) {
+        if (saveToKeyring(session.getEmail(), serialized)) {
             return StorageTier.OS_KEYRING;
         }
         if (!supportsWindowsBackup()) return StorageTier.NONE;
@@ -336,13 +339,6 @@ public class CredentialStore {
             logKeyringSaveFailure(error);
             return false;
         }
-    }
-
-    private JSONObject loadTokensFromSecureStore(String account, String storageTier) {
-        if (StorageTier.ENCRYPTED_VAULT_FALLBACK.name().equals(storageTier)) return loadEncryptedBackup();
-        JSONObject keyring = loadFromKeyring(account);
-        if (keyring != null || StorageTier.OS_KEYRING.name().equals(storageTier)) return keyring;
-        return loadEncryptedBackup();
     }
 
     JSONObject loadFromKeyring(String account) {

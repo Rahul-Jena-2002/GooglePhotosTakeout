@@ -44,12 +44,19 @@ public class SessionManager {
      * - RequiresLogin: No credentials, or token permanently revoked/disabled.
      * - AuthUnavailable: Network failure or timeout (preserves local session, does NOT log user out).
      */
-    public synchronized SessionRestoreResult restore() {
+    public SessionRestoreResult restore() {
+        return restore(currentSession);
+    }
+
+    SessionRestoreResult restore(AuthSession expected) {
         AuthSession stored;
         try {
-            stored = credentialStore.loadSession();
+            synchronized (this) {
+                if (currentSession != expected) return superseded();
+                stored = credentialStore.loadSession();
+            }
         } catch (Exception e) {
-            return new SessionRestoreResult.RequiresLogin("Failed to read credential storage: " + e.getMessage());
+            return new SessionRestoreResult.RequiresLogin("Could not read the saved sign-in on this device.");
         }
 
         if (stored == null || !stored.isAuthenticated()) {
@@ -57,33 +64,35 @@ public class SessionManager {
         }
 
         try {
-            // Fast startup: exchange durable refresh token for fresh ephemeral ID token in RAM
+            // Never hold the session lock during network I/O. A new sign-in or
+            // logout replaces the session object, even for the same account.
             AuthSession refreshed = tokenService.refreshAndVerify(stored);
             if (refreshed != null && refreshed.isAuthenticated()) {
-                credentialStore.saveSession(refreshed);
-                this.currentSession = refreshed;
-                notifyListeners(refreshed);
-                return new SessionRestoreResult.Authenticated(refreshed);
-            } else {
-                logout();
-                return new SessionRestoreResult.RequiresLogin("Session was revoked or expired.");
+                synchronized (this) {
+                    if (currentSession != expected) return superseded();
+                    save(refreshed);
+                    return new SessionRestoreResult.Authenticated(refreshed);
+                }
             }
+            return new SessionRestoreResult.AuthUnavailable("Could not verify your account. Try again later.", null);
+        } catch (AuthException.RefreshRejected rejection) {
+            synchronized (this) {
+                if (currentSession != expected) return superseded();
+                logout();
+            }
+            return new SessionRestoreResult.RequiresLogin(rejection.getMessage());
         } catch (AuthException ae) {
-            String msg = ae.getMessage() != null ? ae.getMessage() : "";
-            // Distinguish permanent account rejection from network/transient issues
-            if (msg.contains("disabled") || msg.contains("revoked") || msg.contains("rejected") || msg.contains("No user record")) {
-                logout();
-                return new SessionRestoreResult.RequiresLogin(msg);
-            }
-
-            // Transient or network error: DO NOT log user out
-            return new SessionRestoreResult.AuthUnavailable(msg, ae);
+            return new SessionRestoreResult.AuthUnavailable("Could not verify your account. Try again later.", ae);
         } catch (IllegalStateException e) {
             return new SessionRestoreResult.AuthUnavailable("Could not save the refreshed sign-in on this device.", e);
         } catch (Exception e) {
             // Network outage (DNS, Timeout, Offline)
-            return new SessionRestoreResult.AuthUnavailable("Network error during session validation: " + e.getMessage(), e);
+            return new SessionRestoreResult.AuthUnavailable("Could not verify your account. Try again later.", e);
         }
+    }
+
+    private static SessionRestoreResult superseded() {
+        return new SessionRestoreResult.RequiresLogin("The sign-in changed during verification.");
     }
 
     /**

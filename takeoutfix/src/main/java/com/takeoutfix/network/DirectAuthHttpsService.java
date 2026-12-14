@@ -19,6 +19,15 @@ import java.util.Map;
  * without requiring a browser redirect loop.
  */
 public class DirectAuthHttpsService {
+    // Only locally written guidance may cross the authentication UI boundary.
+    private static final class UserMessage extends IllegalArgumentException {
+        private UserMessage(String message) { super(message); }
+    }
+
+    public static String displayMessage(Throwable error, String fallback) {
+        return error instanceof UserMessage ? error.getMessage() : fallback;
+    }
+
     public static final String PASSWORD_RESET_MESSAGE = "If an account exists for that email, you’ll receive a password reset link.";
 
     private static String getFirebaseApiKey() {
@@ -80,10 +89,10 @@ public class DirectAuthHttpsService {
                 case "WEAK_PASSWORD" -> "Choose a stronger password and try again.";
                 default -> signup ? "Could not create an account." : "Could not sign in.";
             };
-            throw new IllegalArgumentException(message);
+            throw new UserMessage(message);
         }
         if (!response.isNull("mfaPendingCredential")) {
-            throw new IllegalArgumentException("This account requires a second factor. Choose Sign in on the website.");
+            throw new UserMessage("This account requires a second factor. Choose Sign in on the website.");
         }
         for (String field : new String[]{"localId", "idToken", "refreshToken"}) {
             if (!(response.opt(field) instanceof String value) || value.isBlank()) {
@@ -98,7 +107,7 @@ public class DirectAuthHttpsService {
      */
     public static Map<String, Object> signInWithEmailPassword(String email, String password) throws Exception {
         if (email == null || email.trim().isEmpty() || password == null || password.isEmpty()) {
-            throw new IllegalArgumentException("Email and password cannot be empty.");
+            throw new UserMessage("Email and password cannot be empty.");
         }
 
         JSONObject req = new JSONObject();
@@ -127,7 +136,7 @@ public class DirectAuthHttpsService {
         profile.put("token", idToken);
         profile.put("idToken", idToken);
         profile.put("refreshToken", refreshToken);
-        profile.put("plan", "free");
+        profile.put("provider", "password");
 
         enrichFromFirestoreIfPresent(profile);
         return profile;
@@ -145,10 +154,9 @@ public class DirectAuthHttpsService {
         String displayName = String.valueOf(profile.getOrDefault("displayName", cleanEmail.split("@")[0]));
         String idToken = String.valueOf(profile.getOrDefault("idToken", ""));
         String refreshToken = String.valueOf(profile.getOrDefault("refreshToken", ""));
-        String plan = String.valueOf(profile.getOrDefault("plan", "free"));
         long expiresAt = System.currentTimeMillis() + 3600_000L;
 
-        return new com.takeoutfix.auth.AuthSession(uid, cleanEmail, displayName, "", idToken, refreshToken, plan, expiresAt);
+        return new com.takeoutfix.auth.AuthSession(uid, cleanEmail, displayName, "", idToken, refreshToken, expiresAt, "password");
     }
 
     /**
@@ -156,10 +164,10 @@ public class DirectAuthHttpsService {
      */
     public static Map<String, Object> signUpWithEmailPassword(String email, String password) throws Exception {
         if (email == null || email.trim().isEmpty() || password == null || password.isEmpty()) {
-            throw new IllegalArgumentException("Email and password cannot be empty.");
+            throw new UserMessage("Email and password cannot be empty.");
         }
         if (password.length() < 6) {
-            throw new IllegalArgumentException("Password must be at least 6 characters.");
+            throw new UserMessage("Password must be at least 6 characters.");
         }
 
         JSONObject req = new JSONObject();
@@ -188,7 +196,7 @@ public class DirectAuthHttpsService {
         profile.put("token", idToken);
         profile.put("idToken", idToken);
         profile.put("refreshToken", refreshToken);
-        profile.put("plan", "free");
+        profile.put("provider", "password");
         profile.put("usedFiles", 0L);
         profile.put("usedBytes", 0L);
 
@@ -200,7 +208,7 @@ public class DirectAuthHttpsService {
      */
     public static void sendPasswordReset(String email) throws Exception {
         if (email == null || email.trim().isEmpty()) {
-            throw new IllegalArgumentException("Please enter your email address.");
+            throw new UserMessage("Please enter your email address.");
         }
 
         JSONObject req = new JSONObject();
@@ -219,7 +227,7 @@ public class DirectAuthHttpsService {
         if (response.statusCode() != 200) {
             String code = errorCode(readAuthResponse(response.statusCode(), response.body()));
             if ("EMAIL_NOT_FOUND".equals(code)) return;
-            throw new IllegalArgumentException("TOO_MANY_ATTEMPTS_TRY_LATER".equals(code)
+            throw new UserMessage("TOO_MANY_ATTEMPTS_TRY_LATER".equals(code)
                     ? "Too many attempts. Wait a few minutes and try again."
                     : "Could not request a password reset. Please try again.");
         }
@@ -230,7 +238,7 @@ public class DirectAuthHttpsService {
      */
     public static Map<String, Object> parseAndAuthenticate(String input) throws Exception {
         if (input == null || input.trim().isEmpty()) {
-            throw new IllegalArgumentException("Link or token cannot be empty.");
+            throw new UserMessage("Link or token cannot be empty.");
         }
 
         String raw = input.trim();
@@ -253,7 +261,7 @@ public class DirectAuthHttpsService {
 
         Object value = profile.getOrDefault("idToken", profile.get("token"));
         if (!(value instanceof String token) || token.isBlank()) {
-            throw new IllegalArgumentException("A Firebase ID token is required for manual sign-in.");
+            throw new UserMessage("A Firebase ID token is required for manual sign-in.");
         }
         Map<String, Object> verified = lookupUserByToken(token);
         enrichFromFirestoreIfPresent(verified);
@@ -322,12 +330,6 @@ public class DirectAuthHttpsService {
                 if (doc.has("fields")) {
                     JSONObject fields = doc.getJSONObject("fields");
 
-                    boolean pricingEnabled = Boolean.TRUE.equals(profile.get("enablePricingAndPayments"));
-                    if (!pricingEnabled) {
-                        profile.put("plan", "free");
-                    } else if (fields.has("plan") && fields.getJSONObject("plan").has("stringValue")) {
-                        profile.put("plan", fields.getJSONObject("plan").getString("stringValue"));
-                    }
                     if (fields.has("displayName") && fields.getJSONObject("displayName").has("stringValue")) {
                         profile.put("displayName", fields.getJSONObject("displayName").getString("stringValue"));
                     }

@@ -28,48 +28,85 @@ import com.takeoutfix.updates.UpdateDownloader
 import com.takeoutfix.updates.UpdateInstaller
 import com.takeoutfix.updates.UpdateVerifier
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.system.exitProcess
 
+internal class VerifiedUpdate private constructor(val info: UpdateCheckerService.UpdateInfo, val file: File) {
+    private val modifiedAt = file.lastModified()
+
+    fun matches(candidate: UpdateCheckerService.UpdateInfo?): Boolean =
+        candidate?.isUpdateAvailable == true && candidate.versionTag == info.versionTag &&
+            candidate.sha256 == info.sha256 && candidate.downloadUrl == info.downloadUrl &&
+            candidate.sizeBytes == info.sizeBytes && file.isFile && file.length() == info.sizeBytes &&
+            file.lastModified() == modifiedAt
+
+    companion object {
+        fun verify(info: UpdateCheckerService.UpdateInfo, file: File): VerifiedUpdate? =
+            if (info.isUpdateAvailable && info.sizeBytes > 0 && file.isFile && file.length() == info.sizeBytes &&
+                UpdateInstaller.supportsPackage(file) && UpdateVerifier.verifyFile(file, info.sha256)) VerifiedUpdate(info, file) else null
+    }
+}
+
 @Composable
-fun OtaUpdateDialog(
-    initialUpdate: UpdateCheckerService.UpdateInfo?,
+internal fun OtaUpdateDialog(
+    updateInfo: UpdateCheckerService.UpdateInfo?,
+    onChecked: (UpdateCheckerService.UpdateInfo) -> Unit,
+    verified: VerifiedUpdate?,
+    onVerified: (VerifiedUpdate?) -> Unit,
     updateChecker: UpdateCheckerService,
+    visible: Boolean = true,
+    autoDownload: Boolean = true,
+    canRestart: () -> Boolean = { true },
+    restart: (VerifiedUpdate) -> Unit = { update ->
+        UpdateInstaller.launchPackage(update.file, update.info.sha256)
+        exitProcess(0)
+    },
     onDismiss: () -> Unit
 ) {
     val colors = LocalTakeoutColors.current
     val scope = rememberCoroutineScope()
     val downloader = remember { UpdateDownloader() }
 
-    var updateInfo by remember(initialUpdate) { mutableStateOf(initialUpdate ?: updateChecker.latestUpdate) }
+    DisposableEffect(downloader) { onDispose { downloader.cancel() } }
     var isChecking by remember { mutableStateOf(false) }
     var isDownloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf(0f) }
-    var downloadedFile by remember { mutableStateOf<File?>(null) }
+    var installing by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    val currentUpdate by rememberUpdatedState(updateInfo)
+    var automaticallyAttempted by remember { mutableStateOf<UpdateCheckerService.UpdateInfo?>(null) }
 
     fun checkNow() {
         isChecking = true
         errorText = null
         statusText = "Checking for updates..."
-        updateChecker.addListener { info ->
-            scope.launch {
+        scope.launch {
+            try {
+                val info = withContext(Dispatchers.IO) { updateChecker.checkForUpdates() }
+                if (info == null) {
+                    statusText = null
+                    errorText = "Could not check for updates. Try again when online."
+                } else {
+                    onChecked(info)
+                    statusText = if (info.isUpdateAvailable) null else "You are running the latest version."
+                }
+            } finally {
                 isChecking = false
-                updateInfo = info
-                statusText = if (info.isUpdateAvailable) null else "You are running the latest version."
             }
         }
-        updateChecker.checkForUpdates()
     }
 
     fun startDownload(info: UpdateCheckerService.UpdateInfo) {
+        if (isDownloading) return
         if (info.downloadUrl.isNullOrBlank()) {
             openExternalUrl(info.htmlUrl)
             return
         }
+        downloadProgress = 0f
         isDownloading = true
         errorText = null
         statusText = "Downloading ${info.versionTag}..."
@@ -78,37 +115,69 @@ fun OtaUpdateDialog(
             info.downloadUrl,
             fileName,
             info.sizeBytes,
-            UpdateDownloader.DownloadProgressListener { bytesRead, totalBytes, percentage, speedMbPerSec ->
+            UpdateDownloader.DownloadProgressListener { bytesRead, totalBytes, fraction, speedMbPerSec ->
                 scope.launch {
-                    if (totalBytes > 0) {
-                        downloadProgress = (percentage.toFloat() / 100f).coerceIn(0f, 1f)
+                    if (isDownloading && currentUpdate == info && totalBytes > 0) {
+                        downloadProgress = fraction.toFloat().coerceIn(0f, 1f)
                         statusText = String.format("Downloading %s / %s (%.1f MB/s)", formatBytes(bytesRead), formatBytes(totalBytes), speedMbPerSec)
                     }
                 }
             }
         ).whenComplete { file, err ->
             scope.launch {
-                isDownloading = false
                 if (err != null || file == null) {
-                    errorText = err?.message ?: "Could not download update."
+                    isDownloading = false
+                    statusText = null
+                    errorText = "Couldn’t download the update. Check your connection and try again."
                     return@launch
                 }
-                if (!withContext(Dispatchers.IO) { UpdateVerifier.verifyFile(file, info.sha256) }) {
-                    errorText = "Installer checksum verification failed. Please download directly from GitHub Releases."
+                val prepared = withContext(Dispatchers.IO) { VerifiedUpdate.verify(info, file) }
+                if (currentUpdate != info) {
+                    file.delete()
+                    isDownloading = false
                     return@launch
                 }
-                downloadedFile = file
+                if (prepared == null) {
+                    file.delete()
+                    isDownloading = false
+                    statusText = null
+                    errorText = "Installer verification failed. Please download directly from GitHub Releases."
+                    return@launch
+                }
+                isDownloading = false
+                onVerified(prepared)
                 downloadProgress = 1f
-                statusText = "Verified and ready to install."
+                statusText = null
             }
         }
     }
 
+    LaunchedEffect(updateInfo, isDownloading) {
+        if (autoDownload && !isDownloading && updateInfo != automaticallyAttempted && updateInfo?.isUpdateAvailable == true && !updateInfo.downloadUrl.isNullOrBlank() && verified?.matches(updateInfo) != true) {
+            automaticallyAttempted = updateInfo
+            startDownload(updateInfo)
+        }
+    }
+
+    // File changes do not trigger recomposition. Monitor only a staged installer,
+    // leaving the full digest check to the restart action.
+    LaunchedEffect(verified) {
+        val staged = verified ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            while (staged.matches(staged.info)) delay(2_000)
+        }
+        onVerified(null)
+        statusText = null
+        errorText = "The installer changed or was removed. Download the update again."
+    }
+
+    if (!visible) return
+
     Dialog(onDismissRequest = {
-        if (isDownloading) downloader.cancel()
         onDismiss()
     }) {
         val info = updateInfo
+        val ready = verified?.takeIf { it.matches(info) }
         SurfaceCard(modifier = Modifier.width(520.dp), padding = TakeoutSpacing.xl) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -131,7 +200,7 @@ fun OtaUpdateDialog(
                 ) {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                         Text(
-                            info.releaseNotes?.takeIf { it.isNotBlank() } ?: info.releaseName ?: "New release ready to install.",
+                            info.releaseNotes?.takeIf { it.isNotBlank() } ?: info.releaseName ?: "A new release is available.",
                             style = TakeoutTextStyles.body,
                             color = colors.textPrimary
                         )
@@ -139,7 +208,7 @@ fun OtaUpdateDialog(
                 }
             } else {
                 Text(
-                    statusText ?: "You are on the latest version of TakeoutFix.",
+                    if (info == null) "Check for a newer version of TakeoutFix." else "Installed version is up to date.",
                     style = TakeoutTextStyles.body,
                     color = colors.textSecondary
                 )
@@ -155,7 +224,7 @@ fun OtaUpdateDialog(
                 )
             }
 
-            statusText?.let {
+            (statusText ?: if (ready != null && errorText == null) "Verified and ready to install." else null)?.let {
                 Spacer(Modifier.height(TakeoutSpacing.sm))
                 Text(it, style = TakeoutTextStyles.secondary, color = colors.textSecondary)
             }
@@ -164,33 +233,61 @@ fun OtaUpdateDialog(
                 Text(it, style = TakeoutTextStyles.secondary, color = colors.error)
             }
 
+            if (ready != null) {
+                Spacer(Modifier.height(TakeoutSpacing.sm))
+                Text("TakeoutFix will close and open the installer. The installed Windows app will reopen after a successful update.", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
+            }
+            if (ready != null && !canRestart()) {
+                Spacer(Modifier.height(TakeoutSpacing.sm))
+                Text("Wait for the current restore to finish before updating.", style = TakeoutTextStyles.secondary, color = colors.textSecondary)
+            }
+
             Spacer(Modifier.height(TakeoutSpacing.xl))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 SecondaryButton(
                     text = if (isChecking) "Checking..." else "Check again",
-                    enabled = !isChecking && !isDownloading,
+                    enabled = !isChecking && !isDownloading && !installing,
                     onClick = { checkNow() }
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(TakeoutSpacing.sm)) {
                     SecondaryButton("Close", onClick = {
-                        if (isDownloading) downloader.cancel()
                         onDismiss()
                     })
-                    if (downloadedFile != null) {
+                    if (!isChecking && !isDownloading && ready != null) {
                         PrimaryButton(
-                            text = "Install & Restart",
+                            text = "Restart to update",
+                            enabled = !installing && canRestart(),
                             icon = Icons.Outlined.RestartAlt,
                             onClick = {
-                                runCatching {
-                                    UpdateInstaller.launchAndExit(downloadedFile)
-                                    exitProcess(0)
-                                }.onFailure { errorText = it.message ?: "Failed to launch installer." }
+                                installing = true
+                                scope.launch {
+                                    try {
+                                        val valid = withContext(Dispatchers.IO) {
+                                            ready.matches(info) && UpdateVerifier.verifyFile(ready.file, ready.info.sha256)
+                                        }
+                                        if (currentUpdate != info) return@launch
+                                        if (valid && !canRestart()) {
+                                            errorText = "Wait for the current restore to finish before updating."
+                                        } else if (valid) {
+                                            restart(ready)
+                                        } else {
+                                            onVerified(null)
+                                            statusText = null
+                                            errorText = "Installer verification failed. Download the update again."
+                                        }
+                                    } catch (_: java.io.IOException) {
+                                        statusText = null
+                                        errorText = "Couldn’t open the installer. Try again or download the update from GitHub Releases."
+                                    } finally {
+                                        installing = false
+                                    }
+                                }
                             }
                         )
                     } else if (info != null && info.isUpdateAvailable) {
                         PrimaryButton(
                             text = if (isDownloading) "Downloading..." else "Download update",
-                            enabled = !isDownloading,
+                            enabled = !isDownloading && !isChecking,
                             icon = Icons.Outlined.Download,
                             onClick = { startDownload(info) }
                         )

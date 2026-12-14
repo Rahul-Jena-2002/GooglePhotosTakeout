@@ -5,6 +5,18 @@ package com.takeoutfix.auth;
  */
 public class AuthException extends Exception {
 
+    public static final class RefreshRejected extends AuthException {
+        public RefreshRejected() {
+            super("Your session has ended. Sign in again.");
+        }
+    }
+
+    public static final class SecondFactorRequired extends AuthException {
+        public SecondFactorRequired() {
+            super("This account requires a second factor. Choose Sign in on the website.");
+        }
+    }
+
     public AuthException(String message) {
         super(message);
     }

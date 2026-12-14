@@ -13,7 +13,12 @@ public sealed interface SessionRestoreResult permits
 
     record Authenticated(AuthSession session) implements SessionRestoreResult {}
     record RequiresLogin(String reason) implements SessionRestoreResult {}
-    record AuthUnavailable(String reason, Throwable cause) implements SessionRestoreResult {}
+    record AuthUnavailable(String reason, Throwable cause) implements SessionRestoreResult {
+        @Override
+        public String toString() {
+            return "AuthUnavailable";
+        }
+    }
 
     default boolean isAuthenticated() {
         return this instanceof Authenticated;

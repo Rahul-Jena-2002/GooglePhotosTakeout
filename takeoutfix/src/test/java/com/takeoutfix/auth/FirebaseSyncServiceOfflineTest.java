@@ -35,6 +35,25 @@ class FirebaseSyncServiceOfflineTest {
     }
 
     @Test
+    void switchingAccountsNeverReusesAnotherOwnersSessionDocument() {
+        String first = syncService.desktopSessionFields("first", 1).getJSONObject("sessionId").getString("stringValue");
+        String second = syncService.desktopSessionFields("second", 2).getJSONObject("sessionId").getString("stringValue");
+        assertNotEquals(first, second);
+        assertEquals(first, syncService.desktopSessionFields("first", 3).getJSONObject("sessionId").getString("stringValue"));
+    }
+
+    @Test
+    void desktopSessionOmitsPersonalAndDeviceDetails() {
+        UserController.getCurrentUserProfile().put("email", "private@example.invalid");
+        var fields = syncService.desktopSessionFields("fixture", 123L);
+        assertEquals(java.util.Set.of("uid", "sessionId", "status", "createdAt", "lastSeen"), fields.keySet());
+        assertEquals("fixture", fields.getJSONObject("uid").getString("stringValue"));
+        assertTrue(fields.getJSONObject("sessionId").getString("stringValue").matches("desktop-[a-f0-9]{16}"));
+        assertEquals("active", fields.getJSONObject("status").getString("stringValue"));
+        assertEquals("123", fields.getJSONObject("lastSeen").getString("integerValue"));
+    }
+
+    @Test
     @DisplayName("Should not sync when user is not logged in")
     void testNoSyncWhenLoggedOut() {
         assertFalse(UserController.isLoggedIn(), "User should be logged out initially");
@@ -96,9 +115,16 @@ class FirebaseSyncServiceOfflineTest {
     }
 
     @Test
+    void accountVerificationDoesNotUseACachedIdTokenWithoutARefreshToken() {
+        UserController.syncUser(Map.of("uid", "fixture", "email", "fixture@example.invalid", "idToken", "cached-token"));
+        assertFalse(syncService.verifyCurrentAccountForRestore());
+        assertTrue(UserController.hasSignedInCredentials());
+    }
+
+    @Test
     void tokenFallbackDoesNotReloadSignedOutCredentials() throws Exception {
         UserController.setProfileUpdateListener(null);
-        AuthSession session = new AuthSession("user", "user@example.test", "User", "", "token", "refresh", "free", Long.MAX_VALUE);
+        AuthSession session = new AuthSession("user", "user@example.test", "User", "", "token", "refresh", Long.MAX_VALUE);
         CredentialStore store = new CredentialStore(tempDir.toFile()) {
             @Override public synchronized AuthSession loadSession() { return session; }
         };
@@ -163,7 +189,7 @@ class FirebaseSyncServiceOfflineTest {
     void tokenRefreshIsDiscardedAfterSignOutOrNewSession() {
         UserController.setProfileUpdateListener(null);
         var saves = new java.util.concurrent.atomic.AtomicInteger();
-        AuthSession session = new AuthSession("user", "user@example.test", "User", "", "old-token", "old-refresh", "free", Long.MAX_VALUE);
+        AuthSession session = new AuthSession("user", "user@example.test", "User", "", "old-token", "old-refresh", Long.MAX_VALUE);
         CredentialStore store = new CredentialStore(tempDir.toFile()) {
             @Override public synchronized AuthSession loadSession() { return session; }
             @Override public synchronized void saveSession(AuthSession updated) { saves.incrementAndGet(); }
@@ -197,29 +223,6 @@ class FirebaseSyncServiceOfflineTest {
         assertNull(service.applyRefreshedTokens("user", currentVersion, "old-refresh", response));
         assertEquals("rotated-refresh", UserController.getCurrentUserProfile().get("refreshToken"));
         assertEquals(1, saves.get());
-    }
-
-    @Test
-    void globalSettingsApplyOnlyToTheAccountThatRequestedThem() {
-        UserController.setProfileUpdateListener(null);
-        UserController.updateUserProfile(Map.of("uid", "old-user", "email", "old@example.test", "idToken", "old-token"));
-        long version = UserController.sessionVersion();
-        syncService.applyGlobalSettings(new org.json.JSONObject(), "old-user", version);
-        assertEquals(false, UserController.getCurrentUserProfile().get("enablePricingAndPayments"));
-        syncService.applyGlobalSettings(new org.json.JSONObject().put("enablePricingAndPayments",
-                new org.json.JSONObject().put("booleanValue", true)), "old-user", version);
-        assertEquals(true, UserController.getCurrentUserProfile().get("enablePricingAndPayments"));
-
-        UserController.logout();
-        UserController.syncUser(Map.of("uid", "old-user", "email", "old@example.test", "idToken", "new-token"));
-        syncService.applyGlobalSettings(new org.json.JSONObject(), "old-user", version);
-        assertFalse(UserController.getCurrentUserProfile().containsKey("enablePricingAndPayments"));
-        UserController.syncUser(Map.of("uid", "new-user", "email", "new@example.test", "idToken", "new-token"));
-        syncService.applyGlobalSettings(new org.json.JSONObject(), "old-user", version);
-        assertFalse(UserController.getCurrentUserProfile().containsKey("enablePricingAndPayments"));
-        UserController.logout();
-        syncService.applyGlobalSettings(new org.json.JSONObject(), "old-user", version);
-        assertTrue(UserController.getCurrentUserProfile().isEmpty());
     }
 
     @Test
