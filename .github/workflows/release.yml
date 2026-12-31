@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name != '' && format('refs/tags/{0}', inputs.tag_name) || github.event_name == 'release' && format('refs/tags/{0}', github.event.release.tag_name) || github.sha }}
+          ref: ${{ github.event_name == 'release' && format('refs/tags/{0}', github.event.release.tag_name) || github.sha }}
 
       - name: Verify bundled ExifTool archives
         shell: pwsh
@@ -73,20 +73,12 @@ jobs:
               release-out/TakeoutFix-Setup.exe
               release-out/TakeoutFix-Setup.msi
               release-out/plugins/*.jar
-          - os: macos-latest
-            artifact_name: macos
-            upload_paths: |
-              release-out/TakeoutFix.dmg
-          - os: ubuntu-latest
-            artifact_name: linux
-            upload_paths: |
-              release-out/TakeoutFix.deb
 
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name != '' && format('refs/tags/{0}', inputs.tag_name) || github.event_name == 'release' && format('refs/tags/{0}', github.event.release.tag_name) || github.sha }}
+          ref: ${{ github.event_name == 'release' && format('refs/tags/{0}', github.event.release.tag_name) || github.sha }}
 
       - uses: actions/setup-java@v4
         with:
@@ -184,9 +176,7 @@ jobs:
         run: |
           $packages = @(
             'TakeoutFix-Setup.exe',
-            'TakeoutFix-Setup.msi',
-            'TakeoutFix.dmg',
-            'TakeoutFix.deb'
+            'TakeoutFix-Setup.msi'
           )
           $checksums = foreach ($package in $packages) {
             $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
@@ -196,8 +186,6 @@ jobs:
 
           $base = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
           $msi = Get-Item -LiteralPath 'TakeoutFix-Setup.msi' -ErrorAction Stop
-          $dmg = Get-Item -LiteralPath 'TakeoutFix.dmg' -ErrorAction Stop
-          $deb = Get-Item -LiteralPath 'TakeoutFix.deb' -ErrorAction Stop
           $manifest = @{
             version = $env:RELEASE_TAG
             platforms = @{
@@ -205,21 +193,6 @@ jobs:
                 url = "$base/$($msi.Name)"
                 sha256 = (Get-FileHash -LiteralPath $msi.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
                 size = $msi.Length
-              }
-              'macos-x64' = @{
-                url = "$base/$($dmg.Name)"
-                sha256 = (Get-FileHash -LiteralPath $dmg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-                size = $dmg.Length
-              }
-              'macos-arm64' = @{
-                url = "$base/$($dmg.Name)"
-                sha256 = (Get-FileHash -LiteralPath $dmg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-                size = $dmg.Length
-              }
-              'linux-x64' = @{
-                url = "$base/$($deb.Name)"
-                sha256 = (Get-FileHash -LiteralPath $deb.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-                size = $deb.Length
               }
             }
           }
@@ -232,20 +205,17 @@ jobs:
           subject-path: |
             release-artifacts/TakeoutFix-Setup.exe
             release-artifacts/TakeoutFix-Setup.msi
-            release-artifacts/TakeoutFix.dmg
-            release-artifacts/TakeoutFix.deb
 
       - name: Attach Installers to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
             release-artifacts/TakeoutFix-Setup.exe
             release-artifacts/TakeoutFix-Setup.msi
-            release-artifacts/TakeoutFix.dmg
-            release-artifacts/TakeoutFix.deb
             release-artifacts/SHA256SUMS.txt
             release-artifacts/update.json
             release-artifacts/plugins/*.jar

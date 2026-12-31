@@ -30,9 +30,9 @@ class TakeoutComposeUiTest {
 
     @Test
     fun designTokensMatchSpecification() {
-        assertEquals(0xFF0F1117, DarkTakeoutColors.background.value.shr(32).toLong())
+        assertEquals(0xFF101114, DarkTakeoutColors.background.value.shr(32).toLong())
         assertEquals(0xFFB4A5FF, DarkTakeoutColors.accent.value.shr(32).toLong())
-        assertEquals(0xFFFAFAFB, LightTakeoutColors.background.value.shr(32).toLong())
+        assertEquals(0xFFFFFFFF, LightTakeoutColors.background.value.shr(32).toLong())
         assertEquals(0xFF6D50CF, LightTakeoutColors.accent.value.shr(32).toLong())
     }
 

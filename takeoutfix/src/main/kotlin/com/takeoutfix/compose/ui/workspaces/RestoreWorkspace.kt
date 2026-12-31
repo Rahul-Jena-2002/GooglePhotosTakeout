@@ -343,6 +343,9 @@ fun RestoreWorkspace(
         appState.statusMessage = "Restoring metadata..."
 
         val startedAt = Instant.now()
+        val activityOwner = synchronized(UserController::class.java) {
+            if (UserController.hasSignedInCredentials()) UserController.activityDirectory() else null
+        }
         val usageOwner = synchronized(UserController::class.java) {
             if (UserController.hasSignedInCredentials()) {
                 val profile = UserController.getCurrentUserProfile()
@@ -430,6 +433,11 @@ fun RestoreWorkspace(
                     outcome = if (needsReview) "Needs review" else "Completed"
                     var historySaveFailed = false
                     var totalsSaveFailed = false
+                    var cloudSyncFailed = false
+                    val completedScanned = processedCount
+                    val completedRestored = restoredCount
+                    val completedUnmatched = unmatchedCount
+                    val completedErrors = errorCount
                     try {
                         withContext(Dispatchers.IO) {
                             checkpointUsage()
@@ -451,6 +459,11 @@ fun RestoreWorkspace(
                             } finally {
                                 cleanupTempUnpack()
                             }
+                            if (activityOwner != null && userSync != null) {
+                                cloudSyncFailed = !userSync.pushRecoveryToCloud(activityOwner, completedScanned,
+                                    completedRestored, completedUnmatched, completedErrors, completedBytes,
+                                    java.time.Duration.between(startedAt, completedAt).toMillis())
+                            }
                         }
                         appendLog("INFO", "Restoration finished. Review the results and restored files.")
                         if (historySaveFailed) {
@@ -461,6 +474,7 @@ fun RestoreWorkspace(
                             totalsWarning = true
                             appendLog("WARN", "Activity totals could not be saved. They may be lost when you close the app.")
                         }
+                        if (cloudSyncFailed) appendLog("WARN", "Restore completed, but account history could not be synced.")
                     } finally {
                         appState.activeTaskCount = 0
                         appState.statusMessage = when {
