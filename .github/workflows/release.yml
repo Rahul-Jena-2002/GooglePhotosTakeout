@@ -18,7 +18,7 @@ on:
       tag_name:
         description: 'Release tag name (e.g. v3.0.0)'
         required: false
-        default: 'v3.0.0'
+        default: 'v3.0.3'
 
 permissions:
   contents: read
@@ -59,9 +59,34 @@ jobs:
         working-directory: takeoutfix
         run: ./gradlew.bat test --no-daemon
 
+  desktop-config:
+    # Only release builds need the website's public Firebase settings.
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    environment: production
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      api_key: ${{ steps.config.outputs.api_key }}
+      project_id: ${{ steps.config.outputs.project_id }}
+    steps:
+      - id: config
+        env:
+          API_KEY: ${{ vars.PUBLIC_FIREBASE_API_KEY }}
+          PROJECT_ID: ${{ vars.PUBLIC_FIREBASE_PROJECT_ID }}
+        run: |
+          if [[ "$PROJECT_ID" != takeout-fix || ! "$API_KEY" =~ ^AIza[A-Za-z0-9_-]{35}$ ]]; then
+            echo "Missing or invalid production Firebase client settings." >&2
+            exit 1
+          fi
+          echo "api_key=$API_KEY" >> "$GITHUB_OUTPUT"
+          echo "project_id=$PROJECT_ID" >> "$GITHUB_OUTPUT"
+
   build-desktop:
     name: Build Installer (${{ matrix.os }})
-    needs: test-compose-desktop
+    needs: [test-compose-desktop, desktop-config]
+    if: >-
+      !cancelled() && needs.test-compose-desktop.result == 'success' &&
+      (needs.desktop-config.result == 'success' || needs.desktop-config.result == 'skipped')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -92,26 +117,16 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Inject Firebase & OAuth build credentials
+      - name: Bundle public Firebase settings for website sign-in
+        if: needs.desktop-config.result == 'success'
         shell: bash
         env:
-          FIREBASE_WEB_API_KEY: ${{ secrets.FIREBASE_WEB_API_KEY }}
-          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
-          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
-          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          FIREBASE_WEB_API_KEY: ${{ needs.desktop-config.outputs.api_key }}
+          FIREBASE_PROJECT_ID: ${{ needs.desktop-config.outputs.project_id }}
         run: |
-          if [ -z "$FIREBASE_WEB_API_KEY" ] || [ -z "$FIREBASE_PROJECT_ID" ]; then
-            echo "Firebase configuration is required for desktop account sync." >&2
-            exit 1
-          fi
-          if [ -n "$FIREBASE_WEB_API_KEY" ]; then
-            {
-              echo "firebase.web.api.key=$FIREBASE_WEB_API_KEY"
-              echo "firebase.project.id=${FIREBASE_PROJECT_ID:-takeout-fix}"
-              [ -n "$GOOGLE_OAUTH_CLIENT_ID" ] && echo "google.oauth.client.id=$GOOGLE_OAUTH_CLIENT_ID"
-              [ -n "$GOOGLE_OAUTH_CLIENT_SECRET" ] && echo "google.oauth.client.secret=$GOOGLE_OAUTH_CLIENT_SECRET"
-            } > takeoutfix/src/main/resources/credentials.properties
-          fi
+          test -n "$FIREBASE_WEB_API_KEY"
+          test "$FIREBASE_PROJECT_ID" = takeout-fix
+          printf 'firebase.web.api.key=%s\nfirebase.project.id=%s\n' "$FIREBASE_WEB_API_KEY" "$FIREBASE_PROJECT_ID" > takeoutfix/src/main/resources/credentials.properties
 
       - name: Build Windows Installers (.exe & .msi) + Plugin JARs
         if: matrix.os == 'windows-latest'
@@ -127,7 +142,7 @@ jobs:
 
       - name: Install Linux packaging tools
         if: matrix.os == 'ubuntu-22.04'
-        run: sudo apt-get update && sudo apt-get install -y rpm
+        run: sudo apt-get update && sudo apt-get install -y rpm cpio xvfb xauth
 
       - name: Build Linux beta packages
         if: matrix.os == 'ubuntu-22.04'
@@ -135,6 +150,14 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew packageDeb packageRpm createDistributable --no-daemon
+
+      - name: Verify packaged Firebase configuration
+        if: needs.desktop-config.result == 'success'
+        shell: bash
+        run: |
+          jar=$(find takeoutfix/build/compose/binaries/main/app -iname 'takeoutfix-*.jar' -print -quit)
+          test -n "$jar"
+          unzip -p "$jar" credentials.properties | cmp - takeoutfix/src/main/resources/credentials.properties
 
       - name: Clean temporary credentials file
         if: always()
@@ -157,6 +180,21 @@ jobs:
             tar -C takeoutfix/build/compose/binaries/main/app -czf release-out/TakeoutFix-linux-x86_64.tar.gz TakeoutFix
           fi
           ls -lh release-out/
+
+      - name: Verify Linux payloads and launch the packaged app
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          dpkg-deb -x release-out/TakeoutFix.deb deb-root
+          mkdir rpm-root
+          rpm2cpio release-out/TakeoutFix.rpm | (cd rpm-root && cpio -idm --quiet)
+          tar -xzf release-out/TakeoutFix-linux-x86_64.tar.gz
+          for root in deb-root/opt/takeoutfix rpm-root/opt/takeoutfix TakeoutFix; do
+            test -x "$root/bin/TakeoutFix"
+            cmp "$root"/lib/app/takeoutfix-*.jar takeoutfix/build/compose/binaries/main/app/TakeoutFix/lib/app/takeoutfix-*.jar
+            status=0
+            xvfb-run -a timeout 12s "$root/bin/TakeoutFix" || status=$?
+            test "$status" = 124
+          done
 
       - name: Upload Desktop Artifact
         uses: actions/upload-artifact@v4
