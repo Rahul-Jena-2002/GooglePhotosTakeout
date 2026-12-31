@@ -27,11 +27,8 @@ final class UsageBatchClient {
     boolean apply(UsageJournal.Batch batch, String token) throws IOException, InterruptedException {
         String uid = URLEncoder.encode(batch.uid(), StandardCharsets.UTF_8).replace("+", "%20");
         String userName = documentsName + "/users/" + batch.uid();
-        String markerName = userName + "/usageBatches/" + batch.id();
         JSONObject fields = new JSONObject().put("files", integer(batch.files())).put("bytes", integer(batch.bytes()));
-        JSONObject marker = new JSONObject()
-                .put("update", new JSONObject().put("name", markerName).put("fields", fields))
-                .put("currentDocument", new JSONObject().put("exists", false));
+        JSONObject marker = createDocument("/users/" + batch.uid() + "/usageBatches/" + batch.id(), fields);
         JSONArray transforms = new JSONArray()
                 .put(increment("usedFiles", batch.files())).put(increment("totalFilesProcessed", batch.files()))
                 .put(increment("usedBytes", batch.bytes())).put(increment("totalBytesProcessed", batch.bytes()));
@@ -56,6 +53,41 @@ final class UsageBatchClient {
         } catch (RuntimeException e) {
             return false;
         }
+    }
+
+    boolean saveRecovery(String uid, String token, int scanned, int matched, int unmatched, int errors,
+                         long bytes, long durationMs) throws IOException, InterruptedException {
+        String id = java.util.UUID.randomUUID().toString();
+        JSONObject summary = new JSONObject()
+                .put("uid", new JSONObject().put("stringValue", uid))
+                .put("timestamp", integer(System.currentTimeMillis()))
+                .put("scanned", integer(Math.max(0, scanned)))
+                .put("matched", integer(Math.max(0, matched)))
+                .put("unmatched", integer(Math.max(0, unmatched)))
+                .put("errors", integer(Math.max(0, errors)))
+                .put("bytesProcessed", integer(Math.max(0L, bytes)))
+                .put("duration", integer(Math.max(0L, durationMs)));
+        JSONObject history = new JSONObject(summary, "timestamp", "matched", "bytesProcessed", "duration")
+                .put("archiveName", new JSONObject().put("stringValue", "Google Takeout export"))
+                .put("filesProcessed", summary.get("scanned"))
+                .put("recovered", summary.get("matched"))
+                .put("failed", summary.get("errors"))
+                .put("status", new JSONObject().put("stringValue", "completed"));
+        JSONArray writes = new JSONArray()
+                .put(createDocument("/recoveries/" + id, summary))
+                .put(createDocument("/recoveryHistory/" + uid + "/sessions/" + id, history));
+        HttpRequest request = HttpRequest.newBuilder(URI.create(documentsUrl + ":commit"))
+                .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(8))
+                .POST(HttpRequest.BodyPublishers.ofString(new JSONObject().put("writes", writes).toString())).build();
+        int status = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+        return status >= 200 && status < 300;
+    }
+
+    private JSONObject createDocument(String path, JSONObject fields) {
+        return new JSONObject()
+                .put("update", new JSONObject().put("name", documentsName + path).put("fields", fields))
+                .put("currentDocument", new JSONObject().put("exists", false));
     }
 
     private static JSONObject integer(long value) {

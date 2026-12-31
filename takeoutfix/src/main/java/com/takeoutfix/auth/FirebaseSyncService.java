@@ -640,7 +640,7 @@ public class FirebaseSyncService {
     }
 
     /**
-     * Syncs a completed desktop restoration summary to Firestore recoveries/{uuid}.
+     * Saves the signed-in account history and admin summary together.
      */
     public boolean pushRecoveryToCloud(java.nio.file.Path activityOwner, int scanned, int matched, int unmatched, int errors, long bytesProcessed, long durationMs) {
         final String uid;
@@ -661,27 +661,10 @@ public class FirebaseSyncService {
             }
             if (token == null || token.isBlank() || !UserController.isCurrentSession(uid, version)) return false;
 
-            String docId = java.util.UUID.randomUUID().toString();
-            String url = getFirestoreBaseUrl() + "/recoveries?documentId=" + URLEncoder.encode(docId, StandardCharsets.UTF_8);
-            JSONObject fields = new JSONObject();
-            fields.put("uid", new JSONObject().put("stringValue", uid));
-            fields.put("timestamp", new JSONObject().put("integerValue", String.valueOf(System.currentTimeMillis())));
-            fields.put("scanned", new JSONObject().put("integerValue", String.valueOf(Math.max(0, scanned))));
-            fields.put("matched", new JSONObject().put("integerValue", String.valueOf(Math.max(0, matched))));
-            fields.put("unmatched", new JSONObject().put("integerValue", String.valueOf(Math.max(0, unmatched))));
-            fields.put("errors", new JSONObject().put("integerValue", String.valueOf(Math.max(0, errors))));
-            fields.put("bytesProcessed", new JSONObject().put("integerValue", String.valueOf(Math.max(0L, bytesProcessed))));
-            fields.put("duration", new JSONObject().put("integerValue", String.valueOf(Math.max(0L, durationMs))));
-
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .header("Authorization", "Bearer " + token)
-                    .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(8))
-                    .POST(HttpRequest.BodyPublishers.ofString(new JSONObject().put("fields", fields).toString()))
-                    .build();
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
-            return resp.statusCode() >= 200 && resp.statusCode() < 300;
+            return usageBatchClient.saveRecovery(uid, token, scanned, matched, unmatched, errors, bytesProcessed, durationMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         } catch (Exception e) {
             log.debug("Recovery cloud sync skipped: {}", e.getClass().getSimpleName());
             return false;
