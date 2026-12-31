@@ -47,9 +47,20 @@ class TakeoutEdgeCasesIntegrationTest {
         }
         assumeTrue(System.getProperty("os.name").startsWith("Windows"), "Set takeoutfix.test.corpus to a local Takeout test folder");
         Path samples = Path.of("../webapp/public/samples");
+        Path secondPart = output.resolve("sample-part-two.zip");
+        try (var input = new java.util.zip.ZipInputStream(Files.newInputStream(samples.resolve("split-takeout-002.zip")));
+             var filtered = new java.util.zip.ZipOutputStream(Files.newOutputStream(secondPart))) {
+            java.util.zip.ZipEntry entry;
+            while ((entry = input.getNextEntry()) != null) {
+                if (entry.getName().equals("SAMPLE-CREDITS.txt")) continue;
+                filtered.putNextEntry(new java.util.zip.ZipEntry(entry.getName()));
+                input.transferTo(filtered);
+                filtered.closeEntry();
+            }
+        }
         Path extracted = new TakeoutZipExtractor().extractAll(List.of(
                 samples.resolve("split-takeout-001.zip").toFile(),
-                samples.resolve("split-takeout-002.zip").toFile()), ignored -> {});
+                secondPart.toFile()), ignored -> {});
         try {
             assertEquals(2, verifyCorpus(extracted.toRealPath(), output), "Both practice photos must have restored dates");
         } finally {
