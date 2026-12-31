@@ -131,14 +131,14 @@ jobs:
       - name: Build Windows Installers (.exe & .msi) + Plugin JARs
         if: matrix.os == 'windows-latest'
         working-directory: takeoutfix
-        run: ./gradlew.bat packageExe packageMsi buildPluginJars --no-daemon
+        run: ./gradlew.bat packageExe packageMsi buildPluginJars createDistributable --no-daemon
 
       - name: Build macOS Installer (.dmg)
         if: matrix.os == 'macos-latest'
         working-directory: takeoutfix
         run: |
           chmod +x gradlew
-          ./gradlew packageDmg --no-daemon
+          ./gradlew packageDmg createDistributable --no-daemon
 
       - name: Install Linux packaging tools
         if: matrix.os == 'ubuntu-22.04'
@@ -153,11 +153,16 @@ jobs:
 
       - name: Verify packaged Firebase configuration
         if: needs.desktop-config.result == 'success'
-        shell: bash
+        shell: python
         run: |
-          jar=$(find takeoutfix/build/compose/binaries/main/app -iname 'takeoutfix-*.jar' -print -quit)
-          test -n "$jar"
-          unzip -p "$jar" credentials.properties | cmp - takeoutfix/src/main/resources/credentials.properties
+          from pathlib import Path
+          from zipfile import ZipFile
+          root = Path('takeoutfix')
+          app = root / 'build/compose/binaries/main/app'
+          jar, = app.rglob('takeoutfix-*.jar')
+          with ZipFile(jar) as archive:
+              if archive.read('credentials.properties') != (root / 'src/main/resources/credentials.properties').read_bytes():
+                  raise SystemExit('Packaged Firebase configuration does not match the release settings.')
 
       - name: Clean temporary credentials file
         if: always()
