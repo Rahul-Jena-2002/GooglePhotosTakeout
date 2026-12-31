@@ -73,6 +73,12 @@ jobs:
               release-out/TakeoutFix-Setup.exe
               release-out/TakeoutFix-Setup.msi
               release-out/plugins/*.jar
+          - os: ubuntu-22.04
+            artifact_name: linux
+            upload_paths: |
+              release-out/TakeoutFix.deb
+              release-out/TakeoutFix.rpm
+              release-out/TakeoutFix-linux-x86_64.tar.gz
 
     steps:
       - uses: actions/checkout@v4
@@ -94,6 +100,10 @@ jobs:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
         run: |
+          if [ -z "$FIREBASE_WEB_API_KEY" ] || [ -z "$FIREBASE_PROJECT_ID" ]; then
+            echo "Firebase configuration is required for desktop account sync." >&2
+            exit 1
+          fi
           if [ -n "$FIREBASE_WEB_API_KEY" ]; then
             {
               echo "firebase.web.api.key=$FIREBASE_WEB_API_KEY"
@@ -115,12 +125,16 @@ jobs:
           chmod +x gradlew
           ./gradlew packageDmg --no-daemon
 
-      - name: Build Linux Installer (.deb)
-        if: matrix.os == 'ubuntu-latest'
+      - name: Install Linux packaging tools
+        if: matrix.os == 'ubuntu-22.04'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - name: Build Linux beta packages
+        if: matrix.os == 'ubuntu-22.04'
         working-directory: takeoutfix
         run: |
           chmod +x gradlew
-          ./gradlew packageDeb --no-daemon
+          ./gradlew packageDeb packageRpm createDistributable --no-daemon
 
       - name: Clean temporary credentials file
         if: always()
@@ -137,8 +151,10 @@ jobs:
             cp webapp/public/plugins/*.jar release-out/plugins/
           elif [ "${{ matrix.os }}" = "macos-latest" ]; then
             cp takeoutfix/build/compose/binaries/main/dmg/*.dmg release-out/TakeoutFix.dmg
-          elif [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
+          elif [ "${{ matrix.os }}" = "ubuntu-22.04" ]; then
             cp takeoutfix/build/compose/binaries/main/deb/*.deb release-out/TakeoutFix.deb
+            cp takeoutfix/build/compose/binaries/main/rpm/*.rpm release-out/TakeoutFix.rpm
+            tar -C takeoutfix/build/compose/binaries/main/app -czf release-out/TakeoutFix-linux-x86_64.tar.gz TakeoutFix
           fi
           ls -lh release-out/
 
@@ -176,7 +192,10 @@ jobs:
         run: |
           $packages = @(
             'TakeoutFix-Setup.exe',
-            'TakeoutFix-Setup.msi'
+            'TakeoutFix-Setup.msi',
+            'TakeoutFix.deb',
+            'TakeoutFix.rpm',
+            'TakeoutFix-linux-x86_64.tar.gz'
           )
           $checksums = foreach ($package in $packages) {
             $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
@@ -186,6 +205,7 @@ jobs:
 
           $base = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
           $msi = Get-Item -LiteralPath 'TakeoutFix-Setup.msi' -ErrorAction Stop
+          $deb = Get-Item -LiteralPath 'TakeoutFix.deb' -ErrorAction Stop
           $manifest = @{
             version = $env:RELEASE_TAG
             platforms = @{
@@ -193,6 +213,11 @@ jobs:
                 url = "$base/$($msi.Name)"
                 sha256 = (Get-FileHash -LiteralPath $msi.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
                 size = $msi.Length
+              }
+              'linux-x64' = @{
+                url = "$base/$($deb.Name)"
+                sha256 = (Get-FileHash -LiteralPath $deb.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                size = $deb.Length
               }
             }
           }
@@ -205,17 +230,24 @@ jobs:
           subject-path: |
             release-artifacts/TakeoutFix-Setup.exe
             release-artifacts/TakeoutFix-Setup.msi
+            release-artifacts/TakeoutFix.deb
+            release-artifacts/TakeoutFix.rpm
+            release-artifacts/TakeoutFix-linux-x86_64.tar.gz
 
       - name: Attach Installers to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
+          draft: true
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
             release-artifacts/TakeoutFix-Setup.exe
             release-artifacts/TakeoutFix-Setup.msi
+            release-artifacts/TakeoutFix.deb
+            release-artifacts/TakeoutFix.rpm
+            release-artifacts/TakeoutFix-linux-x86_64.tar.gz
             release-artifacts/SHA256SUMS.txt
             release-artifacts/update.json
             release-artifacts/plugins/*.jar

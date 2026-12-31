@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "com.takeoutfix"
-version = "3.0.2"
+version = "3.0.3"
 
 java {
     toolchain {
@@ -113,7 +113,7 @@ compose.desktop {
             "-Dskiko.vsync.enabled=true"
         )
         nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Dmg, TargetFormat.Deb)
+            targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Dmg, TargetFormat.Deb, TargetFormat.Rpm)
             packageName = "TakeoutFix"
             packageVersion = project.version.toString()
             description = "TakeoutFix 3.0 — Photo Restoration, Migration & Data Integrity Workspace"
